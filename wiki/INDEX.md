@@ -28,7 +28,7 @@ Engineering notes and architecture contracts, one page per subject.
 | Plate generation or repair | `plate.md`, `judges.md` | `stages/plate_detail.py`, `stages/plate_repair.py`, `judges/twins.py` |
 | Static lamp split / lamp-off / tail | `proxy.md`, `plate.md` | `stages/split_lights.py`, `stages/extend_lights.py`, `judges/reach.py` |
 | Dynamic lights / headlights / events | `proxy.md`, `gbuffer.md` | `stages/event_headlights.py`, `stages/event_layers.py`, `web/render_webgpu.js` (`evLight`) |
-| 4K material buffers / hero objects / sky matting | `gbuffer.md`, `materials.md`, `sources.md` | `stages/objects.py`, `stages/gbuffer.py`, `tools/sky_matte.py`, `./harness/scene sky-matte` |
+| 4K material buffers / hero objects / sky matting / NB3 perception | `gbuffer.md`, `materials.md`, `sources.md` | `stages/objects.py`, `stages/gbuffer.py`, `lib/nano_banana_3.py`, `tools/sky_matte.py`, `./harness/scene nb3` |
 | Realistic 3D props / vehicles / PBR materials | `materials.md`, `machines.md`, `foliage.md` | `TRIPO_API_KEY` + `MARSO_API_KEY` (`api.marso.app/api/public/v1`), Blender 5.2 |
 | Fog / snow / wind / 4K FPS | `air.md`, `camera.md` | `stages/air.py`, `stages/wind.py`, `web/render_webgpu.js` (`FLY`/`CULL`/`SNOW`) |
 | Moving wires / thin objects | `cables.md` | `stages/cables.py`, `web/cables.js` |

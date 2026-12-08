@@ -22,10 +22,12 @@
                                    canonical production-settings (noise=1) deterministic live WebGPU event capture
   scene plate-probe <scene> [--lines J | --site-plan] [--out P]  3D-to-plate camera overlay or top-down site plan
 
-3. Media Pipelines (Audio & Matting)
+3. Media Pipelines (Audio, Matting & Nano Banana 3 Perception)
   scene soundscape <scene> [opts]  build & master declarative soundscape.json stems into bundle/ (--only id --force --dry-run)
   scene sky-matte <scene> [--image plate/albedo_dusk_hi.jpg] [--depth bundle/depth.png] [--out scratch/fg_alpha.png] [--max-sky-v 0.42] [--gpu N]
                                    GPU SegFormer-B5 + MoGe-2 depth + tiled 4K ViTMatte sub-pixel sky/silhouette alpha matte
+  scene nb3 <normals|depth|segment|cutout|hard-mask> [args]
+                                   Gemini Nano Banana 3 promptable visual perception (lossless PNG normals, through-glass metric depth, RGBA cutouts, hard-mask edits)
 
 4. Automated Judges & Autoresearch Loops
   scene judge <scene> [judge ...]  run judges and write score/<judge>.json; with none named, runs every worker judge
@@ -359,6 +361,8 @@ if __name__ == "__main__":
         if WORKER:
             (sd / out_rel).parent.mkdir(parents=True, exist_ok=True)
             sh(["rsync", "-a", f"{WORKER}:{WROOT}/scenes/{sd.name}/{out_rel}", str(sd / out_rel)])
+    elif cmd == "nb3":
+        sh([sys.executable, str(ROOT / "harness/lib/nano_banana_3.py"), *a])
     elif cmd == "botany-run": botany_run(scene_dir(a[0]), a[1:])
     elif cmd == "botany-judge": botany_judge(scene_dir(a[0]), a[1:])
     elif cmd == "botany-hillclimb":

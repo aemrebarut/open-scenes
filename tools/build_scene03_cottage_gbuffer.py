@@ -194,7 +194,7 @@ def nearest_valid_fill_and_dist(valid_mask, max_steps=28):
     return ny, nx, np.sqrt(np.minimum(dist2, 1e6))
 
 
-def fuse_photometric_gbuffer():
+def fuse_photometric_gbuffer(nb3_normals_path=None):
     with open(META_PATH) as f:
         meta = json.load(f)
     cam = meta["camera"]
@@ -294,12 +294,30 @@ def fuse_photometric_gbuffer():
     flip_b = np.sum(B_w * cam_U[None, None, :], axis=-1, keepdims=True) < 0
     B_w = np.where(flip_b, -B_w, B_w)
 
-    # Perturb macro world normal with photometric micro-slopes via exact RNM frame!
-    nx_ts = np.clip(-dh_du * rel_str, -0.75, 0.75)
-    ny_ts = np.clip( dh_dv * rel_str, -0.75, 0.75)
-    nz_ts = np.ones_like(nx_ts)
-    n_ts = norm3(np.stack([nx_ts, ny_ts, nz_ts], axis=-1))
-    nrm_final = norm3(n_ts[..., 0:1] * T_w + n_ts[..., 1:2] * B_w + n_ts[..., 2:3] * nrm_macro)
+    # Perturb macro world normal: prefer Nano Banana 3 true 3D geometric normals via Macro-Anchored RNM when supplied,
+    # otherwise fall back to zero-API multi-scale photometric Sobel relief!
+    if nb3_normals_path:
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harness", "lib"))
+        from nano_banana_3 import decode_nb3_normals, fuse_macro_with_nb3_normals
+        nb3_w, nb3_valid = decode_nb3_normals(nb3_normals_path, target_wh=(GW, GH), R_c2w=R_c2w, opengl_cam=True)
+        nrm_fused_in = fuse_macro_with_nb3_normals(
+            nrm_macro, nb3_w,
+            valid_mask=nb3_valid,
+            detail_sigma_px=16.0,
+            detail_gain=1.08,
+            meso_blend=0.22,
+            auto_flip_x=False,
+        )
+        # Preserve exact Jump Flooding Voronoi dilation outside cottage silhouette so roof/eave edges never bleed!
+        nrm_final = norm3(np.where(hit_m[..., None] > 0.5, nrm_fused_in, nrm_fused_in[ny_idx, nx_idx]))
+        print(f"Fused Nano Banana 3 geometric normals into 03H cottage G-buffer ({nb3_normals_path})")
+    else:
+        nx_ts = np.clip(-dh_du * rel_str, -0.75, 0.75)
+        ny_ts = np.clip( dh_dv * rel_str, -0.75, 0.75)
+        nz_ts = np.ones_like(nx_ts)
+        n_ts = norm3(np.stack([nx_ts, ny_ts, nz_ts], axis=-1))
+        nrm_final = norm3(n_ts[..., 0:1] * T_w + n_ts[..., 1:2] * B_w + n_ts[..., 2:3] * nrm_macro)
 
     # 3. Physically Calibrated Material Channels (Roughness, Metallic, Clearcoat/Wetness)!
     rough = np.full((GH, GW), 0.76, dtype=np.float32)
@@ -427,4 +445,8 @@ if __name__ == "__main__":
     if IN_BLENDER:
         run_blender_raycast()
     else:
-        fuse_photometric_gbuffer()
+        import argparse
+        ap = argparse.ArgumentParser()
+        ap.add_argument("--nb3-normals", default=None, help="Optional Nano Banana 3 camera-space normal PNG to fuse via Macro-Anchored RNM")
+        cli_args = ap.parse_args()
+        fuse_photometric_gbuffer(nb3_normals_path=cli_args.nb3_normals)

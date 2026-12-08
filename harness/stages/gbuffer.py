@@ -204,6 +204,7 @@ def main():
     ap.add_argument("--out", default="bundle/gbuffer.png")
     ap.add_argument("--base-out", default=None, help="Optional output path for albedo-enhanced base (regen mode)")
     ap.add_argument("--vis-out", default="proxy/gbuffer_vis.png")
+    ap.add_argument("--nb3-normals", default=None, help="Optional Nano Banana 3 camera-space normal PNG for Macro-Anchored RNM fusion")
     args = ap.parse_args()
 
     sd = Path(args.scene_dir)
@@ -255,7 +256,24 @@ def main():
     # Clamp gradients to avoid extreme spikes at hard albedo contrast edges (windows, cables, signs)
     du_glob = np.clip(du_glob, -1.4, 1.4)
     dv_glob = np.clip(dv_glob, -1.4, 1.4)
-    N = perturb_normal(N_macro, du_glob, dv_glob, strength=0.32)
+    if args.nb3_normals:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from nano_banana_3 import decode_nb3_normals, fuse_macro_with_nb3_normals
+        nb3_gl, nb3_valid = decode_nb3_normals(Path(args.nb3_normals), target_wh=(GW, GH))
+        # Macro normals in gbuffer.py are (+x right, +y up, +z forward); OpenGL camera space is (+x, +y, -z)
+        m_gl = np.stack([N_macro[..., 0], N_macro[..., 1], -N_macro[..., 2]], axis=-1)
+        n_gl = fuse_macro_with_nb3_normals(
+            m_gl, nb3_gl,
+            valid_mask=(nb3_valid & valid),
+            detail_sigma_px=max(12.0, 24.0 * GW / 4128.0),
+            detail_gain=1.0,
+            meso_blend=0.25,
+            auto_flip_x=True,
+            camera_space_z_floor=0.06,
+        )
+        N = np.stack([n_gl[..., 0], n_gl[..., 1], -n_gl[..., 2]], axis=-1)
+    else:
+        N = perturb_normal(N_macro, du_glob, dv_glob, strength=0.32)
 
     # Global roughness: matte plaster/snow (~0.86), damp darker surfaces/lower masonry (~0.66), sky=0
     snow_like = (N_macro[..., 1] > 0.65) & (lum > 0.06)

@@ -7,7 +7,7 @@ Open Scenes is a WebGPU engine and agent build harness for turning a single stil
 Before editing any subsystem, open **[`wiki/INDEX.md`](wiki/INDEX.md)** and follow its **"Before you touch X, read Y"** retrieval table. Each page documents measured invariants, physical units, shader contracts, and known failure modes.
 
 - **New scene from a single image:** [`docs/BUILDING_A_SCENE.md`](docs/BUILDING_A_SCENE.md) + [`wiki/build_dag.md`](wiki/build_dag.md) + [`wiki/live_world_v2.md`](wiki/live_world_v2.md)
-- **Relighting, plate splitting & 4K G-buffers:** [`wiki/plate.md`](wiki/plate.md), [`wiki/proxy.md`](wiki/proxy.md), [`wiki/gbuffer.md`](wiki/gbuffer.md)
+- **Relighting, plate splitting, 4K G-buffers & Nano Banana 3 perception:** [`wiki/plate.md`](wiki/plate.md), [`wiki/proxy.md`](wiki/proxy.md), [`wiki/gbuffer.md`](wiki/gbuffer.md), [`harness/lib/nano_banana_3.py`](harness/lib/nano_banana_3.py) (`./harness/scene nb3`)
 - **Weather, snow, volumetric fog & 3D smoke:** [`wiki/air.md`](wiki/air.md), [`wiki/camera.md`](wiki/camera.md)
 - **Foliage, Cosserat physics & hybrid 3DGS/meshlets:** [`wiki/foliage.md`](wiki/foliage.md)
 - **Articulated vehicles, drones & PBR materials:** [`wiki/machines.md`](wiki/machines.md), [`wiki/materials.md`](wiki/materials.md)
