@@ -1,0 +1,294 @@
+{
+ "name": "02a-night-laundry",
+ "stream": {
+  "tap_code": "02A",
+  "osd_cam": "CAM-07  COIN LAUNDRY",
+  "rtsp": "rtsp://10.41.18.204:554/stream2",
+  "tz_offset_h": -8,
+  "defaults": {
+   "snow": 0,
+   "fog": 0.85,
+   "shutter": 60
+  },
+  "camera": {
+   "wall_tint": [0.94, 0.96, 1.02],
+   "wall_clip": 0.0,
+   "far_tint": [0.97, 0.98, 1.0],
+   "far_clip": 0.25,
+   "sat": 0.92,
+   "iso": 1.55,
+   "night_cmos": 1.0
+  },
+  "audio_profile": "night_laundry"
+ },
+ "split_lights": {
+  "direct_hi": true,
+  "off_fix": false,
+  "match_color": false,
+  "wall_warm_only": true,
+  "far_warm_only": false,
+  "alley_warm_only": false,
+  "far_window_r": null,
+  "wall_floor": 0.0008,
+  "wall_reach_sigma": 16,
+  "wall_reach_thresh": 0.0020,
+  "wall_exclude_boxes": [
+   [0.710, 0.04, 1.0, 0.96],
+   [0.0, 0.0, 1.0, 0.415],
+   [0.64, 0.0, 1.0, 0.448]
+  ],
+  "wall_exclude_polys": [
+   [
+    [0.212, 0.392],
+    [0.272, 0.312],
+    [0.722, 0.340],
+    [0.716, 0.434],
+    [0.684, 0.476],
+    [0.560, 0.459],
+    [0.420, 0.443],
+    [0.285, 0.429],
+    [0.212, 0.423]
+   ]
+  ],
+  "wall_exclude_poly_feather": 3.5,
+  "far_exclude_boxes": [
+   [0.784, 0.14, 1.0, 0.355],
+   [0.768, 0.355, 1.0, 0.88]
+  ],
+  "far_floor": 0.0005,
+  "far_reach_sigma": 14,
+  "far_reach_thresh": 0.0009,
+  "alley_floor": 0.0005,
+  "alley_reach_sigma": 14,
+  "alley_reach_thresh": 0.0008
+ },
+ "proxy": {
+  "tag": "m1",
+  "samples": 256,
+  "sigma": 0.02,
+  "g": 0.68,
+  "model": 1
+ },
+ "extend_lights": {
+  "enabled": false,
+  "proxy_tag": "m1"
+ },
+ "cables": {
+  "enabled": false
+ },
+ "objects": [],
+ "events": [
+  {
+   "id": "headlights",
+   "name": "headlights",
+   "kind": "light_atlas",
+   "label": "Passing car headlights",
+   "hotkey": "1",
+   "url_param": "car",
+   "proxy_tag": "m1",
+   "gain": 2.4,
+   "keys": 12,
+   "samples": 128,
+   "car": {
+    "mode": "arc",
+    "xc": 3.5,
+    "zc": 4.2,
+    "radius": 6.5,
+    "y": -2.35,
+    "yaw_deg": [-76, 84],
+    "dip_deg": -8.5,
+    "edge_deg": 69,
+    "core_deg": 60,
+    "beam": "dipped",
+    "soft_size": 0.22
+   },
+   "lead_s": 1.2,
+   "duration_s": 7.8,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 420,
+    "offset_s": 55,
+    "jitter_s": 300,
+    "salt": 203
+   },
+   "audio": "car_engine",
+   "audio_file": "sfx_car_pass.mp3",
+   "tags": ["traffic", "light_sweep"]
+  },
+  {
+   "id": "interior_stutter",
+   "kind": "channel",
+   "label": "Interior ballast stutter",
+   "hotkey": "2",
+   "channel": "wall",
+   "effect": "stutter",
+   "lead_s": 0,
+   "duration_s": 1.4,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 22,
+    "prob": 0.25,
+    "offset_s": 4,
+    "jitter_s": 14,
+    "duration_range_s": [0.25, 1.8],
+    "salt": 211
+   },
+   "audio": "ballast_crackle",
+   "tags": ["electrical"]
+  },
+  {
+   "id": "interior_dropout",
+   "kind": "channel",
+   "label": "Interior power dip",
+   "hotkey": "3",
+   "channel": "wall",
+   "effect": "dropout",
+   "dark_s": 3.2,
+   "lead_s": 0,
+   "duration_s": 8.5,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 460,
+    "offset_s": 45,
+    "jitter_s": 360,
+    "dark_range_s": [2.2, 5.0],
+    "salt": 223
+   },
+   "audio": "ballast_crackle",
+   "tags": ["electrical", "darkness"]
+  },
+  {
+   "id": "sign_stutter",
+   "kind": "channel",
+   "label": "Sign ballast stutter",
+   "hotkey": "4",
+   "channel": "far",
+   "effect": "stutter",
+   "lead_s": 0,
+   "duration_s": 1.2,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 18,
+    "prob": 0.30,
+    "offset_s": 7,
+    "jitter_s": 11,
+    "duration_range_s": [0.2, 1.5],
+    "salt": 237
+   },
+   "audio": "ballast_crackle",
+   "tags": ["electrical"]
+  },
+  {
+   "id": "sign_dropout",
+   "kind": "channel",
+   "label": "Sign cutout",
+   "hotkey": "5",
+   "channel": "far",
+   "effect": "dropout",
+   "dark_s": 2.8,
+   "lead_s": 0,
+   "duration_s": 7.5,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 380,
+    "offset_s": 120,
+    "jitter_s": 290,
+    "dark_range_s": [2.0, 4.5],
+    "salt": 249
+   },
+   "audio": "ballast_crackle",
+   "tags": ["electrical", "darkness"]
+  },
+  {
+   "id": "alley_stutter",
+   "kind": "channel",
+   "label": "Alley bulb stutter",
+   "hotkey": "6",
+   "channel": "alley",
+   "effect": "stutter",
+   "lead_s": 0,
+   "duration_s": 1.3,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 26,
+    "prob": 0.25,
+    "offset_s": 9,
+    "jitter_s": 15,
+    "duration_range_s": [0.2, 1.6],
+    "salt": 261
+   },
+   "audio": "ballast_crackle",
+   "tags": ["electrical"]
+  },
+  {
+   "id": "alley_dropout",
+   "kind": "channel",
+   "label": "Alley bulb cutout",
+   "hotkey": "7",
+   "channel": "alley",
+   "effect": "dropout",
+   "dark_s": 3.4,
+   "lead_s": 0,
+   "duration_s": 8.0,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 440,
+    "offset_s": 180,
+    "jitter_s": 310,
+    "dark_range_s": [2.2, 5.0],
+    "salt": 273
+   },
+   "audio": "ballast_crackle",
+   "tags": ["electrical", "darkness"]
+  },
+  {
+   "id": "washer_spin",
+   "kind": "channel",
+   "label": "Washer spin cycle",
+   "hotkey": "8",
+   "channel": "spin",
+   "effect": "spin",
+   "lead_s": 0,
+   "duration_s": 22.0,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 360,
+    "offset_s": 95,
+    "jitter_s": 180,
+    "salt": 289
+   },
+   "tags": ["machinery", "interior"]
+  },
+  {
+   "id": "potted_palm",
+   "name": "potted_palm",
+   "kind": "actor",
+   "stage": "prebuilt",
+   "label": "Wind-driven potted palm",
+   "foliage": true,
+   "persistent": true,
+   "loop": true,
+   "duration_s": 16.0,
+   "tags": ["foliage", "wind"]
+  }
+ ],
+ "air": {
+  "proxy_tag": null,
+  "fog_sigma": 0.036,
+  "fog_scatter_min": 0.034
+ },
+ "wind": {
+  "dir": [0.88, -0.47]
+ },
+ "gbuffer": {
+  "width": 4128,
+  "variants": [
+   {
+    "mode": "plate",
+    "out": "bundle/gbuffer.png",
+    "vis_out": "proxy/gbuffer_vis.png"
+   }
+  ]
+ },
+ "verify_judges": []
+}

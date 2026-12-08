@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Botany Experiments</title>
+<style>
+:root {
+  --bg: #f4f3ef; --fg: #161616; --mute: #6b6a66; --rule: #d6d4cd; --panel: #ffffff;
+  --pass: #1f7a3a; --fail: #b3261e; --warn: #a15c00; --real: #0b5cad;
+  --mono: ui-monospace, "Geist Mono", "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #121211; --fg: #e9e7e1; --mute: #9a988f; --rule: #2f2e2b; --panel: #1a1a19;
+    --pass: #4cbf6b; --fail: #ff6b5e; --warn: #e0a040; --real: #6fb0ff; }
+}
+:root[data-theme="dark"] { --bg: #121211; --fg: #e9e7e1; --mute: #9a988f; --rule: #2f2e2b; --panel: #1a1a19;
+  --pass: #4cbf6b; --fail: #ff6b5e; --warn: #e0a040; --real: #6fb0ff; }
+* { box-sizing: border-box; border-radius: 0; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { padding: 20px 16px 8px; border-bottom: 1px solid var(--rule); }
+h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+h2 { font-size: 15px; margin: 24px 0 8px; font-weight: 600; }
+.mono, td.num, .num { font-family: var(--mono); font-size: 12px; }
+.mute { color: var(--mute); }
+.wrap { padding: 0 16px 48px; max-width: 1680px; margin: 0 auto; }
+nav.tabs { display: flex; gap: 0; border-bottom: 1px solid var(--rule); padding: 0 16px; overflow-x: auto; }
+nav.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 14px; font: inherit; color: var(--mute); cursor: pointer; white-space: nowrap; }
+nav.tabs button.on { color: var(--fg); border-bottom-color: var(--fg); }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 12px 0; }
+select, input[type=search], button.b { font: inherit; background: var(--panel); color: var(--fg); border: 1px solid var(--rule); padding: 5px 8px; }
+button.b { cursor: pointer; }
+button.b.on { border-color: var(--fg); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--rule); display: flex; flex-direction: column; }
+.card .imgs { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--rule); }
+.card .imgs figure { margin: 0; position: relative; background: #000; aspect-ratio: 1; }
+.card .imgs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+figure figcaption { position: absolute; left: 0; top: 0; font: 11px var(--mono); padding: 2px 5px; background: rgba(0,0,0,.6); color: #fff; }
+figure.real figcaption { background: var(--real); }
+.card .body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+.card .t { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.card .t b { font-family: var(--mono); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--rule); color: var(--mute); }
+.chip.pass { color: var(--pass); border-color: var(--pass); }
+.chip.fail { color: var(--fail); border-color: var(--fail); }
+.chip.warn { color: var(--warn); border-color: var(--warn); }
+.blocks { display: grid; grid-template-columns: 74px 1fr 38px; gap: 2px 6px; font: 11px var(--mono); align-items: center; }
+.blocks .track { height: 6px; background: var(--rule); position: relative; }
+.blocks .fill { position: absolute; inset: 0 auto 0 0; background: var(--fg); }
+.acts { display: flex; gap: 6px; }
+.acts button { flex: 1; }
+.reject { color: var(--fail); font-size: 12px; }
+table { border-collapse: collapse; width: 100%; background: var(--panel); }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); cursor: pointer; }
+td.num { text-align: right; }
+.scroll { overflow-x: auto; }
+.top-row { display: grid; grid-template-columns: 40px repeat(5, minmax(0, 1fr)) 230px; gap: 1px; background: var(--rule); border: 1px solid var(--rule); margin-bottom: 10px; }
+.top-row > * { background: var(--panel); }
+.top-row figure { margin: 0; position: relative; aspect-ratio: 1; background: #000; }
+.top-row figure img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.top-row .rk { font: 600 18px var(--mono); display: flex; align-items: center; justify-content: center; }
+.top-row .meta { padding: 8px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 900px) { .top-row { grid-template-columns: 32px repeat(3, minmax(0, 1fr)); } .top-row .hide-s { display: none; } .top-row .meta { grid-column: 1 / -1; } }
+/* comparator */
+.cmp { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1px; background: var(--rule); border: 1px solid var(--rule); }
+.cmp .pane { background: #000; position: relative; overflow: hidden; aspect-ratio: 1; cursor: grab; touch-action: none; }
+.cmp .pane img { position: absolute; left: 0; top: 0; transform-origin: 0 0; image-rendering: pixelated; user-select: none; -webkit-user-drag: none; }
+.cmp .label { position: absolute; left: 0; top: 0; font: 11px var(--mono); padding: 3px 6px; background: rgba(0,0,0,.65); color: #fff; z-index: 2; }
+.cmp .pane.real .label { background: var(--real); }
+.swipe { position: relative; aspect-ratio: 1; overflow: hidden; background: #000; max-width: 820px; touch-action: none; }
+.swipe img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.swipe .b-layer { clip-path: inset(0 0 0 50%); }
+.swipe .handle { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; left: 50%; pointer-events: none; }
+@media (max-width: 900px) { .cmp { grid-template-columns: 1fr; } }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; font-size: 12px; }
+.kv div:nth-child(odd) { color: var(--mute); }
+dialog { border: 1px solid var(--rule); background: var(--bg); color: var(--fg); max-width: min(1200px, 96vw); width: 96vw; padding: 0; }
+dialog::backdrop { background: rgba(0,0,0,.55); }
+dialog .dh { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--rule); position: sticky; top: 0; background: var(--bg); }
+dialog .dc { padding: 12px 14px 20px; }
+dialog img { max-width: 100%; display: block; }
+.note { border-left: 2px solid var(--rule); padding: 4px 10px; color: var(--mute); font-size: 13px; margin: 8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Scene 03 botany experiments</h1>
+  <div class="mute" id="summary">loading leaderboard.json …</div>
+</header>
+<nav class="tabs" id="tabs">
+  <button data-tab="top" class="on">Top 20 vs real</button>
+  <button data-tab="all">All candidates</button>
+  <button data-tab="cmp">Comparator</button>
+  <button data-tab="table">Table</button>
+  <button data-tab="notrun">Not run</button>
+  <button data-tab="method">How it is judged</button>
+</nav>
+<div class="wrap">
+  <section id="tab-top"></section>
+  <section id="tab-all" hidden>
+    <div class="bar">
+      <select id="f-subject"><option value="">all subjects</option></select>
+      <select id="f-family"><option value="">all families</option></select>
+      <select id="f-rep"><option value="">all representations</option></select>
+      <select id="f-sort">
+        <option value="rank">rank</option><option value="realism">realism</option><option value="silhouette">silhouette</option>
+        <option value="optical">optical</option><option value="shadow">shadow</option><option value="dynamics">dynamics</option><option value="performance">performance</option>
+      </select>
+      <label><input type="checkbox" id="f-rej"> show rejected</label>
+      <input type="search" id="f-q" placeholder="search id, species, name">
+      <span class="mute mono" id="f-n"></span>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+  <section id="tab-cmp" hidden>
+    <div class="bar">
+      <span>A</span><select id="c-a"></select>
+      <span>B</span><select id="c-b"></select>
+      <select id="c-rig"></select>
+      <span class="mute">zoom</span>
+      <button class="b" data-z="1">fit</button><button class="b" data-z="2">2×</button><button class="b" data-z="4">4×</button><button class="b" data-z="8">8×</button>
+      <button class="b" id="c-mode">A/B swipe</button>
+    </div>
+    <div class="note">Drag in any pane: the A and B renders pan together at the same zoom. The right pane is the real photograph judged closest to A (a real photo never shares our viewpoint, so it pans on its own).</div>
+    <div id="c-panes" class="cmp">
+      <div class="pane" id="pA"><div class="label" id="lA">A</div><img id="iA" alt=""></div>
+      <div class="pane" id="pB"><div class="label" id="lB">B</div><img id="iB" alt=""></div>
+      <div class="pane real" id="pR"><div class="label" id="lR">REAL</div><img id="iR" alt=""></div>
+    </div>
+    <div id="c-swipe" class="swipe" hidden>
+      <img id="sA" alt=""><img id="sB" class="b-layer" alt=""><div class="handle" id="sH"></div>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table id="c-table"></table></div>
+  </section>
+  <section id="tab-table" hidden><div class="scroll"><table id="tbl"></table></div></section>
+  <section id="tab-notrun" hidden></section>
+  <section id="tab-method" hidden></section>
+</div>
+<dialog id="dlg"><div class="dh"><b id="dlg-t" class="mono"></b><button class="b" id="dlg-x">close</button></div><div class="dc" id="dlg-c"></div></dialog>
+<script>
+const RIGS = ['overcast', 'porch', 'headlight', 'headlight_dry', 'backlight', 'macro', 'skyline', 'silhouette', 'classes', 'shadow_gt'];
+const BLOCKS = ['realism', 'silhouette', 'optical', 'shadow', 'dynamics', 'performance'];
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const f3 = (x) => x == null || Number.isNaN(x) ? '–' : (+x).toFixed(3);
+const f2 = (x) => x == null ? '–' : (+x).toFixed(2);
+const img = (id, rig) => `${encodeURIComponent(id)}/web/${rig}.jpg`;
+// leaderboard paths are repo-relative ("scenes/03-forest-house/botany_catalog/references/..."); this page sits in scenes/03-forest-house/experiments/
+const refUrl = (p) => p ? '../' + p.replace(/^scenes\/[^/]+\//, '') : '';
+let LB = null, ROWS = [], BYID = {};
+
+function gateChips(r) {
+  const g = r.gates || {}; const out = [];
+  for (const [k, v] of Object.entries(g)) {
+    if (k === 'cutout_cards') { out.push(`<span class="chip ${v === 'card' ? 'warn' : ''}">${v === 'card' ? 'alpha cards' : '3D geometry'}</span>`); continue; }
+    out.push(`<span class="chip ${v === 'pass' ? 'pass' : v === 'fail' ? 'fail' : ''}">${esc(k.replace('_', ' '))} ${esc(v)}</span>`);
+  }
+  return out.join('');
+}
+function blockBars(r) {
+  return '<div class="blocks">' + BLOCKS.map((b) => { const v = r.blocks?.[b];
+    return `<span>${b}</span><span class="track"><span class="fill" style="width:${v == null ? 0 : Math.max(0, Math.min(1, v)) * 100}%"></span></span><span>${f2(v)}</span>`; }).join('') + '</div>';
+}
+function realOf(r) { return r.realism?.closest_real; }
+
+function card(r) {
+  const real = realOf(r);
+  return `<div class="card">
+    <div class="imgs">
+      <figure><img loading="lazy" src="${img(r.id, 'overcast')}" alt="${esc(r.id)} overcast"><figcaption>render · overcast</figcaption></figure>
+      ${real ? `<figure class="real"><img loading="lazy" src="${esc(refUrl(real))}" alt="real photograph"><figcaption>REAL photo</figcaption></figure>`
+             : `<figure><img loading="lazy" src="${img(r.id, 'macro')}" alt=""><figcaption>render · macro</figcaption></figure>`}
+    </div>
+    <div class="body">
+      <div class="t"><b>#${r.rank} ${esc(r.id)}</b><span class="num">${f3(r.score)}</span></div>
+      <div class="mute" style="font-size:12px">${esc(r.subject || '')} · ${esc(r.species || r.generator || '')} · ${esc(r.representation || '')}${r.design_name ? ' · ' + esc(r.design_name) : ''}</div>
+      ${r.rejects?.length ? `<div class="reject">rejected: ${esc(r.rejects.join('; '))}</div>` : ''}
+      <div class="chips">${gateChips(r)}</div>
+      ${blockBars(r)}
+      <div class="acts"><button class="b" data-a="${esc(r.id)}">A</button><button class="b" data-b="${esc(r.id)}">B</button><button class="b" data-d="${esc(r.id)}">details</button></div>
+    </div></div>`;
+}
+
+function renderTop() {
+  const top = (LB.top || []).map((id) => BYID[id]).filter(Boolean);
+  const el = $('#tab-top');
+  el.innerHTML = `<div class="note">The ${top.length} best candidates by judge score (at most 4 per family, at least 2 per subject where available, hard rejects excluded, fewer failed gates first). Each row: the candidate under four lights and in macro, then the <b>real photograph</b> of the same species that the judge found closest. The plate crop of our own scene is in each candidate's details.</div>` +
+    top.map((r) => { const real = realOf(r);
+      return `<div class="top-row">
+        <div class="rk">${r.rank}</div>
+        <figure><img loading="lazy" src="${img(r.id, 'overcast')}" alt=""><figcaption>overcast</figcaption></figure>
+        <figure><img loading="lazy" src="${img(r.id, 'macro')}" alt=""><figcaption>macro</figcaption></figure>
+        <figure class="hide-s"><img loading="lazy" src="${img(r.id, 'backlight')}" alt=""><figcaption>backlight</figcaption></figure>
+        <figure class="hide-s"><img loading="lazy" src="${img(r.id, 'headlight')}" alt=""><figcaption>headlight</figcaption></figure>
+        <figure class="real">${real ? `<img loading="lazy" src="${esc(refUrl(real))}" alt="real"><figcaption>REAL photo</figcaption>` : '<figcaption>no real photo</figcaption>'}</figure>
+        <div class="meta"><b class="mono">${esc(r.id)}</b><span class="mono">score ${f3(r.score)}</span>
+          <span class="mute">${esc(r.subject || '')} · ${esc(r.species || r.generator || '')} · ${esc(r.representation || '')}</span>
+          <div class="chips">${gateChips(r)}</div>${blockBars(r)}
+          <div class="acts"><button class="b" data-a="${esc(r.id)}">A</button><button class="b" data-b="${esc(r.id)}">B</button><button class="b" data-d="${esc(r.id)}">details</button></div></div>
+      </div>`; }).join('');
+}
+
+function renderAll() {
+  const s = $('#f-subject').value, fam = $('#f-family').value, rep = $('#f-rep').value, q = $('#f-q').value.toLowerCase(), rej = $('#f-rej').checked, so = $('#f-sort').value;
+  let rows = ROWS.filter((r) => (!s || r.subject === s) && (!fam || r.family === fam) && (!rep || r.representation === rep) && (rej || !r.rejects?.length)
+    && (!q || [r.id, r.species, r.design_name, r.generator, r.subject].join(' ').toLowerCase().includes(q)));
+  rows = rows.slice().sort((a, b) => so === 'rank' ? a.rank - b.rank : (b.blocks?.[so] ?? -1) - (a.blocks?.[so] ?? -1));
+  $('#f-n').textContent = `${rows.length} shown`;
+  $('#grid').innerHTML = rows.map(card).join('');
+}
+
+function renderTable() {
+  const cols = [['rank', (r) => r.rank], ['id', (r) => r.id], ['subject', (r) => r.subject], ['rep', (r) => r.representation], ['score', (r) => r.score],
+    ...BLOCKS.map((b) => [b, (r) => r.blocks?.[b]]),
+    ['dino/real', (r) => r.realism?.dino?.normalised], ['fft hf', (r) => r.realism?.fft_hf?.value], ['lab dist', (r) => r.realism?.lab_distance?.value],
+    ['leaf T err', (r) => r.shadow?.self?.fourbin_mae], ['naive err', (r) => r.shadow?.self?.naive_mae], ['old-edges err', (r) => r.shadow?.self?.global_mae],
+    ['f1 Hz', (r) => r.dynamics?.f1_hz], ['zeta', (r) => r.dynamics?.zeta1], ['tris', (r) => r.performance?.runtime_tris], ['splats', (r) => r.performance?.splats],
+    ['frame ms', (r) => r.performance?.frame_ms], ['gates failed', (r) => (r.gate_fails || []).join(' ')], ['rejects', (r) => (r.rejects || []).join('; ')]];
+  let key = 0, dir = 1;
+  const draw = () => {
+    const rows = ROWS.slice().sort((a, b) => { const x = cols[key][1](a), y = cols[key][1](b); return (x > y ? 1 : x < y ? -1 : 0) * dir; });
+    $('#tbl').innerHTML = '<thead><tr>' + cols.map((c, i) => `<th data-k="${i}">${c[0]}${i === key ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr></thead><tbody>' +
+      rows.map((r) => '<tr>' + cols.map((c) => { const v = c[1](r); const n = typeof v === 'number';
+        return `<td class="${n ? 'num' : ''}">${n ? (Number.isInteger(v) ? v : (+v).toFixed(3)) : esc(v ?? '–')}</td>`; }).join('') + '</tr>').join('') + '</tbody>';
+    $('#tbl').querySelectorAll('th').forEach((th) => th.onclick = () => { const k = +th.dataset.k; dir = k === key ? -dir : 1; key = k; draw(); });
+  };
+  draw();
+}
+
+function renderNotRun() {
+  const nr = LB.not_run || [];
+  const groups = {};
+  for (const r of nr) (groups[r.status] ||= []).push(r);
+  $('#tab-notrun').innerHTML = `<div class="note">Design experiments (experiments_matrix.json) that were not rendered, with the reason. "alias" means the runner's executable translation is identical to an earlier experiment: its design parameters are not implemented yet, so it was run once under the earlier id. "blocked" means a tool is not wired, external spend is not approved, or the subject has no generator.</div>` +
+    Object.entries(groups).map(([st, rows]) => `<h2>${esc(st)} (${rows.length})</h2><div class="scroll"><table><thead><tr><th>id</th><th>subject</th><th>design</th><th>reason</th></tr></thead><tbody>` +
+      rows.map((r) => `<tr><td class="mono">${esc(r.id)}</td><td>${esc(r.subject || '')}</td><td>${esc(r.design_name || '')}</td><td>${esc(r.alias_of ? 'same spec as ' + r.alias_of : r.reason)}</td></tr>`).join('') + '</tbody></table></div>').join('');
+}
+
+function renderMethod() {
+  const fx = LB.fixtures || {}; const cs = LB.code_scan || {};
+  const fxRows = Object.entries(fx).filter(([k]) => k !== 'all_pass').map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td>${typeof v === 'boolean' ? `<span class="chip ${v ? 'pass' : 'fail'}">${v}</span>` : `<span class="mono">${esc(JSON.stringify(v))}</span>`}</td></tr>`).join('');
+  $('#tab-method').innerHTML = `
+  <h2>Score</h2><p>Weighted mean of six blocks (${Object.entries(LB.weights || {}).map(([k, v]) => `${k} ${v}`).join(', ')}). Hard rejects (procedural-noise masks, emission, UV-warp or Perlin code, missing renders) rank last; then candidates with fewer failed gates rank first.</p>
+  <h2>Real photographs</h2><p>Each candidate is compared with real photographs of its species from references/ (iNaturalist and Wikimedia Commons, open licences, author and licence in the manifests), never pixel-wise: DINOv2 cosine placed between a floor (the same crop with the plant painted out, so the grey stage earns nothing) and a ceiling (the real set's own real-vs-real mean), whole plant 0.6 and macro 0.4, radial FFT high-frequency ratio, CIELAB sliced-Wasserstein distance and wet micro-glint fraction, each against the real set's 5–95 % range. The render is first scaled in linear light so the plant's median luminance matches the real set's vegetation median (real exposure is arbitrary). Renders sit on a grey stage and the photos in the wild, so DINOv2 and colour statistics carry that difference.</p>
+  <h2>Canopy shadow</h2><p>The engine's four-bin estimator (mirrored from web/botany_webgpu.js) is compared with sorted per-ray hits traced through each candidate's geometry. Ground receivers gate at median ≤ 0.02 and p95 ≤ 0.05 absolute transmittance. Leaf receivers (1 cm toward the light from every hit) must beat the single weighted-mean estimator. The table shows the previous global-quantile edges as a regression baseline.</p>
+  <h2>Fixtures</h2><table><tbody>${fxRows}</tbody></table>
+  <h2>Code scan</h2><p class="mono">${esc((cs.files || []).join(', '))}</p><p>${(cs.hits || []).length ? `<span class="chip fail">${cs.hits.length} hits</span> ` + esc(JSON.stringify(cs.hits)) : '<span class="chip pass">no UV-warp or Perlin code</span>'}</p>
+  <h2>Reference credits</h2><div class="scroll"><table><thead><tr><th>file</th><th>author</th><th>licence</th><th>where</th></tr></thead><tbody>${Object.entries(LB.reference_credits || {}).map(([f, m]) => `<tr><td class="mono">${esc(f)}</td><td>${esc(m.author)}</td><td>${esc(m.licence)}</td><td>${m.page ? `<a href="${esc(m.page)}" target="_blank" rel="noopener">${esc(m.place || 'page')}</a>` : esc(m.place || '')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function details(id) {
+  const r = BYID[id]; if (!r) return;
+  $('#dlg-t').textContent = `#${r.rank} ${r.id} · ${f3(r.score)}`;
+  const kv = (o) => '<div class="kv">' + Object.entries(o || {}).map(([k, v]) => `<div>${esc(k)}</div><div class="mono">${esc(typeof v === 'object' ? JSON.stringify(v) : (typeof v === 'number' ? (+v).toPrecision(4) : v))}</div>`).join('') + '</div>';
+  const refs = (LB.references || {}); const rk = Object.keys(refs).find((k) => k.startsWith((r.subject || '') + '|' + (r.species || '')) ) ;
+  const plate = r.realism?.plate_crop;
+  $('#dlg-c').innerHTML = `
+    <p class="mute">${esc(r.design_name || '')} ${r.hypothesis ? '— ' + esc(r.hypothesis) : ''} ${r.provenance ? '· ' + esc(r.provenance) : ''}</p>
+    ${r.rejects?.length ? `<p class="reject">rejected: ${esc(r.rejects.join('; '))}</p>` : ''}
+    <div class="chips">${gateChips(r)}</div>
+    <h2>Candidate beside real photographs</h2><img loading="lazy" src="${encodeURIComponent(r.id)}/vs_real.jpg" alt="vs real">
+    ${plate ? `<h2>Our plate (same scene)</h2><img loading="lazy" src="${esc(refUrl(plate))}" alt="plate crop" style="max-height:360px">` : ''}
+    <h2>Light stage</h2><img loading="lazy" src="${encodeURIComponent(r.id)}/sheet.jpg" alt="sheet">
+    <h2>Realism</h2>${kv(r.realism)}
+    <h2>Silhouette and detail</h2>${kv(r.silhouette)}
+    <h2>Optical</h2>${kv(r.optical)}
+    <h2>Shadow</h2>${kv(r.shadow)}
+    <h2>Dynamics (Warp)</h2>${kv(r.dynamics)}
+    <h2>Performance</h2>${kv(r.performance)}
+    <h2>Parameters</h2>${kv(r.params)}
+    <p class="mute mono">live: /botany_probe.html?exp=${esc(r.id)}&light=backlight</p>`;
+  $('#dlg').showModal();
+}
+
+// ---- comparator: synchronized pan/zoom on A and B
+const view = { z: 1, x: 0, y: 0 }, viewR = { z: 1, x: 0, y: 0 };
+function applyView() {
+  for (const [p, i, v] of [['#pA', '#iA', view], ['#pB', '#iB', view], ['#pR', '#iR', viewR]]) {
+    const pane = $(p), im = $(i); const W = pane.clientWidth;
+    const nat = im.naturalWidth || 768, natH = im.naturalHeight || 768;
+    const fit = W / Math.max(nat, natH);
+    const s = fit * v.z;
+    im.style.width = nat * s + 'px'; im.style.height = natH * s + 'px';
+    v.x = Math.min(0, Math.max(W - nat * s, v.x)); v.y = Math.min(0, Math.max(W - natH * s, v.y));
+    im.style.transform = `translate(${v.x}px, ${v.y}px)`;
+  }
+}
+function setZoom(z) {
+  for (const v of [view, viewR]) { const W = $('#pA').clientWidth; const cx = W / 2; const k = z / v.z; v.x = cx - (cx - v.x) * k; v.y = cx - (cx - v.y) * k; v.z = z; }
+  applyView();
+  document.querySelectorAll('[data-z]').forEach((b) => b.classList.toggle('on', +b.dataset.z === z));
+}
+function dragPane(pane, v) {
+  let st = null;
+  pane.addEventListener('pointerdown', (e) => { st = { x: e.clientX, y: e.clientY, vx: v.x, vy: v.y }; pane.setPointerCapture(e.pointerId); });
+  pane.addEventListener('pointermove', (e) => { if (!st) return; v.x = st.vx + e.clientX - st.x; v.y = st.vy + e.clientY - st.y; applyView(); });
+  pane.addEventListener('pointerup', () => { st = null; });
+}
+function renderCmp() {
+  const a = $('#c-a').value, b = $('#c-b').value, rig = $('#c-rig').value;
+  const A = BYID[a], B = BYID[b];
+  $('#iA').src = img(a, rig); $('#iB').src = img(b, rig); $('#lA').textContent = `A ${a} · ${rig}`; $('#lB').textContent = `B ${b} · ${rig}`;
+  const real = A && realOf(A); $('#iR').src = real ? refUrl(real) : ''; $('#lR').textContent = real ? 'REAL ' + real.split('/').pop() : 'no real photo';
+  $('#sA').src = img(a, rig); $('#sB').src = img(b, rig);
+  for (const im of ['#iA', '#iB', '#iR']) $(im).onload = applyView;
+  const rows = [['score', (r) => r.score], ...BLOCKS.map((k) => [k, (r) => r.blocks?.[k]]), ['dino/real', (r) => r.realism?.dino?.normalised], ['lab dist', (r) => r.realism?.lab_distance?.value],
+    ['fft hf', (r) => r.realism?.fft_hf?.value], ['macro hf', (r) => r.silhouette?.macro_hf], ['straight edges', (r) => r.silhouette?.straight_edge_frac], ['halo', (r) => r.silhouette?.halo_ring_vs_sky],
+    ['wet gain', (r) => r.optical?.wet_gain], ['backlit hue', (r) => r.optical?.backlit_hue_deg], ['leaf T err', (r) => r.shadow?.self?.fourbin_mae], ['f1 Hz', (r) => r.dynamics?.f1_hz],
+    ['tris', (r) => r.performance?.runtime_tris], ['splats', (r) => r.performance?.splats], ['frame ms', (r) => r.performance?.frame_ms]];
+  $('#c-table').innerHTML = '<thead><tr><th></th><th>A ' + esc(a) + '</th><th>B ' + esc(b) + '</th></tr></thead><tbody>' +
+    rows.map(([k, f]) => `<tr><td>${k}</td><td class="num">${A ? f3(f(A)) : '–'}</td><td class="num">${B ? f3(f(B)) : '–'}</td></tr>`).join('') + '</tbody>';
+}
+function swipeInit() {
+  const sw = $('#c-swipe');
+  const set = (e) => { const r = sw.getBoundingClientRect(); const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    $('#sB').style.clipPath = `inset(0 0 0 ${f * 100}%)`; $('#sH').style.left = f * 100 + '%'; };
+  let down = false;
+  sw.addEventListener('pointerdown', (e) => { down = true; sw.setPointerCapture(e.pointerId); set(e); });
+  sw.addEventListener('pointermove', (e) => { if (down) set(e); });
+  sw.addEventListener('pointerup', () => { down = false; });
+}
+
+function tab(name) {
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  for (const t of ['top', 'all', 'cmp', 'table', 'notrun', 'method']) $('#tab-' + t).hidden = t !== name;
+  if (name === 'cmp') { renderCmp(); setTimeout(applyView, 0); }
+  try { localStorage.setItem('botany-tab', name); } catch {}
+}
+
+async function main() {
+  try { LB = await (await fetch('leaderboard.json', { cache: 'no-store' })).json(); }
+  catch (e) { $('#summary').textContent = 'leaderboard.json not found: run harness/judges/botany.py'; return; }
+  ROWS = LB.rows || []; BYID = Object.fromEntries(ROWS.map((r) => [r.id, r]));
+  const nrej = ROWS.filter((r) => r.rejects?.length).length;
+  $('#summary').innerHTML = `${ROWS.length} candidates judged (${nrej} rejected) · ${(LB.not_run || []).length} design experiments not run · judged ${esc(LB.generated)} · DINOv2 ${LB.dino ? 'on' : 'off'} · fixtures ${LB.fixtures?.all_pass ? '<span class="chip pass">pass</span>' : '<span class="chip fail">fail</span>'} · code scan ${(LB.code_scan?.hits || []).length ? '<span class="chip fail">hits</span>' : '<span class="chip pass">clean</span>'}`;
+  const uniq = (f) => [...new Set(ROWS.map(f).filter(Boolean))].sort();
+  for (const [sel, f] of [['#f-subject', (r) => r.subject], ['#f-family', (r) => r.family], ['#f-rep', (r) => r.representation]])
+    $(sel).insertAdjacentHTML('beforeend', uniq(f).map((v) => `<option>${esc(v)}</option>`).join(''));
+  const opts = ROWS.map((r) => `<option value="${esc(r.id)}">#${r.rank} ${esc(r.id)}</option>`).join('');
+  $('#c-a').innerHTML = opts; $('#c-b').innerHTML = opts;
+  const top = LB.top || []; if (top[0]) $('#c-a').value = top[0]; if (top[1]) $('#c-b').value = top[1];
+  $('#c-rig').innerHTML = RIGS.map((r) => `<option>${r}</option>`).join('');
+  renderTop(); renderAll(); renderTable(); renderNotRun(); renderMethod();
+  for (const id of ['#f-subject', '#f-family', '#f-rep', '#f-sort', '#f-rej']) $(id).onchange = renderAll;
+  $('#f-q').oninput = renderAll;
+  for (const id of ['#c-a', '#c-b', '#c-rig']) $(id).onchange = renderCmp;
+  document.querySelectorAll('[data-z]').forEach((b) => b.onclick = () => setZoom(+b.dataset.z));
+  $('#c-mode').onclick = () => { const sw = !$('#c-swipe').hidden; $('#c-swipe').hidden = sw; $('#c-panes').hidden = !sw; $('#c-mode').classList.toggle('on', !sw); };
+  dragPane($('#pA'), view); dragPane($('#pB'), view); dragPane($('#pR'), viewR); swipeInit();
+  window.addEventListener('resize', applyView);
+  document.body.addEventListener('click', (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.a) { $('#c-a').value = t.dataset.a; tab('cmp'); }
+    if (t.dataset.b) { $('#c-b').value = t.dataset.b; tab('cmp'); }
+    if (t.dataset.d) details(t.dataset.d);
+    if (t.dataset.tab) tab(t.dataset.tab);
+  });
+  $('#dlg-x').onclick = () => $('#dlg').close();
+  let saved = 'top'; try { saved = localStorage.getItem('botany-tab') || 'top'; } catch {}
+  if (location.hash.length > 1) saved = location.hash.slice(1);
+  tab(saved);
+  setZoom(1);
+}
+main();
+</script>
+</body>
+</html>

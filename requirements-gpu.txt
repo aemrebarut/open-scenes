@@ -1,0 +1,14 @@
+# GPU / CUDA worker dependencies for offline scene reconstruction, matting, and physics bakes.
+# Install on a Linux CUDA GPU machine (or locally if you have an NVIDIA GPU) after PyTorch CUDA:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+#   pip install -r requirements.txt -r requirements-gpu.txt
+transformers>=4.46
+timm>=1.0
+huggingface-hub>=0.26
+safetensors>=0.4
+einops>=0.8
+trimesh>=4.4
+warp-lang>=1.5
+mujoco>=3.2
+# Optional: MoGe-2 depth/normal estimation
+#   pip install git+https://github.com/microsoft/MoGe.git

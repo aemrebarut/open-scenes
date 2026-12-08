@@ -1,0 +1,108 @@
+{
+ "name": "03-forest-house",
+ "stream": {
+  "tap_code": "03",
+  "osd_cam": "CAM-03  FOREST HOUSE",
+  "rtsp": "rtsp://10.41.18.204:554/stream3",
+  "tz_offset_h": 0,
+  "defaults": {
+   "snow": 0,
+   "rain": 0.72,
+   "fog": 0.65,
+   "shutter": 50
+  },
+  "camera": {
+   "wall_tint": [1.0, 0.98, 0.94],
+   "wall_clip": 0.0,
+   "far_tint": [1.0, 1.0, 1.0],
+   "far_clip": 0.0,
+   "sat": 1.0,
+   "iso": 0.65,
+   "night_cmos": 0.0
+  },
+  "audio_profile": "scottish_forest"
+ },
+ "split_lights": {
+  "direct_hi": true,
+  "align_helpers": false,
+  "off_fix": false,
+  "match_color": false,
+  "wall_warm_only": true,
+  "far_warm_only": false,
+  "far_window_r": null,
+  "wall_floor": 0.0004,
+  "wall_reach_sigma": 8,
+  "wall_reach_thresh": 0.0010,
+  "far_floor": 0.001,
+  "far_reach_sigma": 10,
+  "far_reach_thresh": 0.004
+ },
+ "proxy": {
+  "tag": "m1",
+  "samples": 256,
+  "sigma": 0.025,
+  "g": 0.72,
+  "model": 1
+ },
+ "extend_lights": {
+  "enabled": false,
+  "proxy_tag": "m1"
+ },
+ "cables": {
+  "enabled": true
+ },
+ "puddle": {
+  "mask": "track_puddle_mask.png",
+  "roi_uv": [0.0, 0.58, 0.36, 0.70],
+  "mode": "rain_rut"
+ },
+ "forest": {
+  "rain_mmh": 4.5,
+  "smoke_intensity": 0.78,
+  "chimney_flue_cam": [0.3653, 1.0564, 16.0737],
+  "eaves_cam": [
+   [[1.544, -2.125, 14.211], [3.628, -2.044, 15.500]],
+   [[4.960, -2.427, 13.414], [9.747, -2.241, 16.374]]
+  ]
+ },
+ "objects": [],
+ "events": [
+  {
+   "id": "workshop_lamp_dip",
+   "kind": "channel",
+   "label": "Workshop interior lamp switch",
+   "hotkey": "1",
+   "channel": "wall",
+   "effect": "dropout",
+   "dark_s": 14.0,
+   "lead_s": 0,
+   "duration_s": 18.0,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 600,
+    "offset_s": 180,
+    "jitter_s": 420,
+    "dark_range_s": [8.0, 22.0],
+    "salt": 307
+   },
+   "tags": ["interior", "light"]
+  }
+ ],
+ "air": {
+  "proxy_tag": null,
+  "fog_sigma": 0.022
+ },
+ "wind": {
+  "dir": [0.92, -0.39]
+ },
+ "gbuffer": {
+  "width": 4128,
+  "variants": [
+   {
+    "mode": "plate",
+    "out": "bundle/gbuffer.png"
+   }
+  ]
+ },
+ "verify_judges": []
+}

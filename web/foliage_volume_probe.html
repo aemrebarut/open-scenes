@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Scene 03 — Volumetric Conifer Foliage A/B Probe (Astra + Fable Study)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: #0f1215; color: #e6ebef; font: 12px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; overflow: hidden; }
+  #wrap { position: relative; width: 1280px; height: 720px; margin: 0 auto; background: #1a2026; }
+  canvas { width: 1280px; height: 720px; display: block; }
+  #hud { position: absolute; top: 10px; left: 10px; background: rgba(14,18,22,0.86); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 10px 12px; width: 320px; backdrop-filter: blur(8px); }
+  #hud h1 { font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #f4f7fa; }
+  .row { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; align-items: center; }
+  .lbl { font-size: 11px; color: #9aa7b4; width: 72px; flex-shrink: 0; }
+  button { background: #232b34; color: #d9e2ec; border: 1px solid rgba(255,255,255,0.12); border-radius: 5px; padding: 3px 7px; font-size: 11px; cursor: pointer; }
+  button.on { background: #3b82f6; border-color: #60a5fa; color: #fff; font-weight: 600; }
+  #stats { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #9fe2bf; margin-top: 6px; white-space: pre-line; }
+  #err { position: absolute; bottom: 10px; left: 10px; color: #ff8585; background: rgba(40,10,10,0.9); padding: 6px 10px; border-radius: 6px; display: none; max-width: 900px; white-space: pre-wrap; font-family: monospace; font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="1280" height="720"></canvas>
+  <div id="hud">
+    <h1>Volumetric Conifer Foliage A/B Probe</h1>
+    <div class="row"><span class="lbl">Contender</span>
+      <button data-k="mode" data-v="0">0 Old Cards</button>
+      <button data-k="mode" data-v="1">1 Stage0 Cards</button>
+      <button data-k="mode" data-v="2">2 Astra 3D BB</button>
+      <button data-k="mode" data-v="3" class="on">3 Fable .hcloud</button>
+      <button data-k="mode" data-v="4">4 Hybrid</button>
+    </div>
+    <div class="row"><span class="lbl">Subject</span>
+      <button data-k="subj" data-v="pine" class="on">Pine A</button>
+      <button data-k="subj" data-v="spruce">Sitka Spruce</button>
+      <button data-k="subj" data-v="skyline">12-Tree Skyline</button>
+      <button data-k="subj" data-v="forest58">58-Tree Stress</button>
+    </div>
+    <div class="row"><span class="lbl">Distance</span>
+      <button data-k="dist" data-v="23">23m</button>
+      <button data-k="dist" data-v="35" class="on">35m</button>
+      <button data-k="dist" data-v="48">48m</button>
+    </div>
+    <div class="row"><span class="lbl">Yaw</span>
+      <button data-k="yaw" data-v="0" class="on">0°</button>
+      <button data-k="yaw" data-v="45">45°</button>
+      <button data-k="yaw" data-v="90">90°</button>
+      <button data-k="yaw" data-v="135">135°</button>
+      <button data-k="yaw" data-v="180">180°</button>
+      <button data-k="yaw" data-v="225">225°</button>
+      <button data-k="yaw" data-v="270">270°</button>
+      <button data-k="yaw" data-v="315">315°</button>
+    </div>
+    <div class="row"><span class="lbl">Options</span>
+      <button id="btn-fog">Fog: OFF</button>
+      <button id="btn-wind">Wind: OFF</button>
+      <button id="btn-var" class="on">Branch Var: ON</button>
+    </div>
+    <div id="stats">Loading...</div>
+  </div>
+  <div id="err"></div>
+</div>
+<script type="module">
+const W = 1280, H = 720;
+const BASE = "/scenes/03-forest-house/terrain/forest_assets";
+const STUDY = `${BASE}/study`;
+const errEl = document.getElementById("err");
+const showErr = (m) => { errEl.style.display = "block"; errEl.textContent += m + "\n"; console.error(m); };
+
+const state = {
+  mode: 3,           // 0=OldCards, 1=Stage0Cards, 2=AstraBottleBrush, 3=FableHCloud, 4=Hybrid
+  subj: "pine",      // pine | spruce | skyline | forest58
+  dist: 35,
+  yaw: 0,
+  fog: 0,
+  wind: 0,
+  branchVar: 1,
+  transparentBg: 0,  // 1 = transparent background (for exact Cycles oracle alpha/coverage diff!)
+  simTime: 0.0,
+  hudVisible: true,
+  massScale: 1.0,
+};
+
+// Camera math matching Scene 03 exact terrain_meta.json intrinsics (fx=0.4840223, fy=0.8672066)
+const FX = 0.4840222895145416;
+const FY = 0.8672065734863281;
+const TREE_H_M = 14.8;
+
+function makeViewProj(camPos, target) {
+  const f = normalize3([target[0]-camPos[0], target[1]-camPos[1], target[2]-camPos[2]]);
+  const r = normalize3(cross3(f, [0, 0, 1]));
+  const u = cross3(r, f);
+  const near = 0.5, far = 250.0;
+  // Column-major WebGPU clip matrix: x_clip = 2*fx * (dot(r, p-c) / z_cam), y_clip = 2*fy * (dot(u, p-c) / z_cam)
+  // z_clip in [0, 1]: far/(far-near) - far*near/((far-near)*z_cam)
+  const sx = 2.0 * FX, sy = 2.0 * FY;
+  const A = far / (far - near), B = -(far * near) / (far - near);
+  const tx = -dot3(r, camPos), ty = -dot3(u, camPos), tz = -dot3(f, camPos);
+  const m = new Float32Array(16);
+  // column 0
+  m[0] = r[0]*sx; m[1] = u[0]*sy; m[2] = f[0]*A; m[3] = f[0];
+  // column 1
+  m[4] = r[1]*sx; m[5] = u[1]*sy; m[6] = f[1]*A; m[7] = f[1];
+  // column 2
+  m[8] = r[2]*sx; m[9] = u[2]*sy; m[10] = f[2]*A; m[11] = f[2];
+  // column 3
+  m[12] = tx*sx;  m[13] = ty*sy;  m[14] = tz*A + B; m[15] = tz;
+  return { vp: m, right: r, up: u, fwd: f };
+}
+function dot3(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+function cross3(a,b){return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];}
+function normalize3(a){const l=Math.hypot(a[0],a[1],a[2])||1; return [a[0]/l,a[1]/l,a[2]/l];}
+
+async function loadHMesh(device, url) {
+  const buf = await (await fetch(url)).arrayBuffer();
+  const dv = new DataView(buf);
+  const nv = dv.getUint32(8, true), nt = dv.getUint32(12, true);
+  const vOff = 16, iOff = 16 + nv * 48;
+  const vb = device.createBuffer({ size: nv * 48, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  const ib = device.createBuffer({ size: nt * 12, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(vb, 0, new Uint8Array(buf, vOff, nv * 48));
+  device.queue.writeBuffer(ib, 0, new Uint8Array(buf, iOff, nt * 12));
+  return { vb, ib, nv, nt, idxCount: nt * 3 };
+}
+
+async function loadHCloud(device, url) {
+  const buf = await (await fetch(url)).arrayBuffer();
+  const dv = new DataView(buf);
+  const nc = dv.getUint32(8, true), nb = dv.getUint32(12, true);
+  const cOff = 16, bOff = 16 + nc * 80;
+  const cb = device.createBuffer({ size: Math.max(80, nc * 80), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const bb = device.createBuffer({ size: Math.max(32, nb * 32), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(cb, 0, new Uint8Array(buf, cOff, nc * 80));
+  device.queue.writeBuffer(bb, 0, new Uint8Array(buf, bOff, nb * 32));
+  return { cb, bb, nc, nb };
+}
+
+async function loadTex(device, url) {
+  const bmp = await createImageBitmap(await (await fetch(url)).blob(), { colorSpaceConversion: "none" });
+  const mips = Math.floor(Math.log2(Math.max(bmp.width, bmp.height))) + 1;
+  const tex = device.createTexture({
+    size: [bmp.width, bmp.height, 1], mipLevelCount: mips,
+    format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+  device.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex }, [bmp.width, bmp.height]);
+  // Simple CPU mip generator for crisp consistent alpha mips
+  let cw = bmp.width, ch = bmp.height;
+  const c0 = document.createElement("canvas"); c0.width = cw; c0.height = ch;
+  const ctx0 = c0.getContext("2d"); ctx0.drawImage(bmp, 0, 0);
+  let prev = c0;
+  for (let l = 1; l < mips; l++) {
+    cw = Math.max(1, cw >> 1); ch = Math.max(1, ch >> 1);
+    const cn = document.createElement("canvas"); cn.width = cw; cn.height = ch;
+    const cx = cn.getContext("2d"); cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = "high";
+    cx.drawImage(prev, 0, 0, cw, ch);
+    device.queue.copyExternalImageToTexture({ source: cn }, { texture: tex, mipLevel: l }, [cw, ch]);
+    prev = cn;
+  }
+  bmp.close();
+  return tex;
+}
+
+const WGSL = /* wgsl */`
+struct UBO {
+  viewProj : mat4x4<f32>,
+  camPos   : vec4<f32>, // xyz, simTime
+  camRight : vec4<f32>, // xyz, fx
+  camUp    : vec4<f32>, // xyz, fy
+  camFwd   : vec4<f32>, // xyz, massScale
+  flags    : vec4<f32>, // x=mode(0..4), y=fog, z=wind, w=branchVar
+  extra    : vec4<f32>, // x=transparentBg, y=hybridOuterOnly, z=w, w=h
+};
+struct TreeInst {
+  posH     : vec4<f32>, // x, y, z, height
+  rotScale : vec4<f32>, // wScale, yaw, tilt, tiltAz
+  tintSeed : vec4<f32>, // r, g, b, seed (0..1)
+  varParam : vec4<f32>, // crownBase, windFlag, sparseAz, leaderMode
+};
+struct Cluster {
+  posSway  : vec4<f32>, // xyz, swayW
+  quat     : vec4<f32>, // xyzw
+  radMass  : vec4<f32>, // rx, ry, rz, mass
+  bentSky  : vec4<f32>, // bentN.xyz, skyVis
+  cinfo    : vec4<f32>, // branchId, tierFrac, seed, isDecay
+};
+struct BranchRec {
+  pivAz    : vec4<f32>, // pivot.xyz, azimuth
+  info     : vec4<f32>, // tierFrac, branchLen, isLeader, seed
+};
+
+@group(0) @binding(0) var<uniform> U : UBO;
+@group(0) @binding(1) var<storage, read> tInsts : array<TreeInst>;
+
+@group(1) @binding(0) var tTexA : texture_2d<f32>;
+@group(1) @binding(1) var tTexN : texture_2d<f32>;
+@group(1) @binding(2) var sampF : sampler;
+
+@group(2) @binding(0) var<storage, read> clusters : array<Cluster>;
+@group(2) @binding(1) var<storage, read> branches : array<BranchRec>;
+
+fn rot_z(v : vec3<f32>, a : f32) -> vec3<f32> {
+  let c = cos(a); let s = sin(a);
+  return vec3<f32>(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+}
+fn q_rot(q : vec4<f32>, v : vec3<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+fn ign(p : vec2<f32>) -> f32 {
+  return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+fn pcg(xIn : u32) -> u32 {
+  var h = xIn * 747796405u + 2891336453u;
+  h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+  return (h >> 22u) ^ h;
+}
+// Unbiased, shoot-decorrelated 4x MSAA coverage mask (Astra + Fable)
+fn coverage_mask4(alpha : f32, px : vec2<f32>, seed : u32) -> u32 {
+  let s = pcg(seed);
+  let n = u32(clamp(floor(alpha * 4.0 + fract(ign(px) + f32(s & 1023u) / 1024.0)), 0.0, 4.0));
+  if (n == 0u) { return 0u; }
+  if (n >= 4u) { return 15u; }
+  let k = pcg(s ^ (u32(px.x) * 73856093u) ^ (u32(px.y) * 19349663u));
+  let two = array<u32, 6>(3u, 5u, 6u, 9u, 10u, 12u);
+  if (n == 1u) { return 1u << (k & 3u); }
+  if (n == 2u) { return two[k % 6u]; }
+  return 15u ^ (1u << (k & 3u));
+}
+// Old pre-Stage-0 mask for exact baseline A/B comparison
+fn old_msaa4_mask(aIn : f32, thresh : f32, px : vec2<f32>) -> u32 {
+  let fw = max(fwidth(aIn), 0.028);
+  let cov = clamp((aIn - thresh) / fw + 0.5, 0.0, 1.0);
+  let nSamp = u32(clamp(round(cov * 4.0), 0.0, 4.0));
+  if (nSamp == 0u) { return 0u; }
+  if (nSamp >= 4u) { return 15u; }
+  let raw = (1u << nSamp) - 1u;
+  let rot = (u32(px.x) + u32(px.y) * 2u) & 3u;
+  return ((raw << rot) | (raw >> (4u - rot))) & 15u;
+}
+fn sky_radiance(dir : vec3<f32>) -> vec3<f32> {
+  // Uniform overcast Highland dome matched to Cycles oracle (0.44, 0.47, 0.50)
+  let up = clamp(dir.z * 0.5 + 0.5, 0.0, 1.0);
+  return mix(vec3<f32>(0.34, 0.37, 0.40), vec3<f32>(0.48, 0.51, 0.54), up);
+}
+fn tree_xform(locP : vec3<f32>, inst : TreeInst, windW : f32) -> vec3<f32> {
+  let h = inst.posH.w;
+  let ws = inst.rotScale.x;
+  var p = vec3<f32>(locP.x * h * ws, locP.y * h * ws, locP.z * h);
+  p = rot_z(p, inst.rotScale.y);
+  let tilt = inst.rotScale.z;
+  if (abs(tilt) > 0.001) {
+    let ta = inst.rotScale.w;
+    let sh = sin(tilt) * p.z;
+    p = vec3<f32>(p.x + cos(ta) * sh, p.y + sin(ta) * sh, p.z * cos(tilt));
+  }
+  var wp = inst.posH.xyz + p;
+  if (U.flags.z > 0.01) {
+    let ph = inst.tintSeed.w * 6.283 + dot(inst.posH.xy, vec2<f32>(0.14, 0.06)) - U.camPos.w * 1.4;
+    let sw = (sin(ph) * 0.65 + sin(ph * 1.9 + 1.1) * 0.35) * 0.14 * U.flags.z * windW * (h / 14.0);
+    wp.x += sw; wp.z -= abs(sw) * 0.12;
+  }
+  return wp;
+}
+
+// =========================================================================
+// PASS A: Triangle Mesh Pipeline (Old Cards / Stage 0 Cards / Astra 3D BB / Wood)
+// =========================================================================
+struct MVIn {
+  @location(0) pos  : vec3<f32>,
+  @location(1) nrm  : vec3<f32>,
+  @location(2) uv   : vec2<f32>,
+  @location(3) vcol : vec4<f32>,
+};
+struct MVOut {
+  @builtin(position) clip : vec4<f32>,
+  @location(0) wPos   : vec3<f32>,
+  @location(1) wNrm   : vec3<f32>,
+  @location(2) uv     : vec2<f32>,
+  @location(3) vcol   : vec4<f32>,
+  @location(4) shellN : vec3<f32>,
+  @location(5) tint   : vec3<f32>,
+  @location(6) @interpolate(flat) seed : u32,
+};
+struct MaskedOut {
+  @location(0) col : vec4<f32>,
+  @builtin(sample_mask) mask : u32,
+};
+
+@vertex fn mesh_vs(in : MVIn, @builtin(instance_index) ii : u32) -> MVOut {
+  let inst = tInsts[ii];
+  var locP = in.pos;
+  // Subtle mesh-level asymmetric branch variation when branchVar is ON & subject=skyline
+  if (U.flags.w > 0.5 && in.vcol.a > 0.0) {
+    let az = atan2(locP.y, locP.x);
+    let sparse = 1.0 - 0.30 * max(cos(az - inst.varParam.z), 0.0) * smoothstep(0.15, 0.85, locP.z);
+    locP.x *= sparse; locP.y *= sparse;
+    locP.x += inst.varParam.y * 0.06 * smoothstep(0.3, 1.0, locP.z);
+  }
+  let wp = tree_xform(locP, inst, in.vcol.r);
+  var o : MVOut;
+  o.clip = U.viewProj * vec4<f32>(wp, 1.0);
+  o.wPos = wp;
+  o.wNrm = normalize(rot_z(in.nrm, inst.rotScale.y));
+  let sh = normalize(vec3<f32>(locP.x * 2.4, locP.y * 2.4, mix(-0.18, 0.92, clamp((locP.z - 0.15)/0.85, 0.0, 1.0)) + 0.22));
+  o.shellN = normalize(rot_z(sh, inst.rotScale.y));
+  o.uv = in.uv; o.vcol = in.vcol; o.tint = inst.tintSeed.rgb;
+  let qx = u32(clamp(floor((in.pos.x + 1.0) * 48.0), 0.0, 255.0));
+  let qy = u32(clamp(floor((in.pos.y + 1.0) * 48.0), 0.0, 255.0));
+  let qz = u32(clamp(floor(in.pos.z * 96.0), 0.0, 255.0));
+  o.seed = ((ii + 1u) * 73856093u) ^ (qx * 19349663u) ^ (qy * 83492791u) ^ (qz * 2654435761u);
+  return o;
+}
+
+@fragment fn mesh_fs(in : MVOut, @builtin(front_facing) ff : bool) -> MaskedOut {
+  let tex = textureSample(tTexA, sampF, in.uv);
+  let nMap = textureSample(tTexN, sampF, in.uv).rgb * 2.0 - 1.0;
+  let isBark = in.vcol.a < 0.0;
+  let isDead = in.vcol.a > 0.1 && in.vcol.a < 0.70;
+  let V = normalize(U.camPos.xyz - in.wPos);
+  var Ngeo = normalize(in.wNrm);
+  if (!ff) { Ngeo = -Ngeo; }
+
+  let isOld = U.flags.x < 0.5;
+  // Compute derivatives in uniform control flow (WGSL requirement)
+  let uvGrad = length(fwidth(in.uv));
+  let aMip = clamp(tex.a * (1.0 + 0.36 * clamp(uvGrad * 165.0, 0.0, 1.0)), 0.0, 1.0);
+  let oldMask = old_msaa4_mask(aMip, select(0.36, 0.72, isDead), in.clip.xy);
+  let ndv = max(abs(dot(Ngeo, V)), 0.30);
+  let aSlab = 1.0 - pow(max(1.0 - clamp(tex.a, 0.0, 0.999), 1e-4), 1.0 / mix(1.0, ndv, 0.65));
+  let aCov = select(aSlab, smoothstep(0.55, 0.85, tex.a), isDead);
+  let newMask = coverage_mask4(aCov, in.clip.xy, in.seed);
+  let smask = select(select(newMask, oldMask, isOld), 15u, isBark);
+  if (smask == 0u) { discard; }
+
+  let skyV = clamp(in.vcol.b, 0.14, 1.0);
+  let aoV = clamp(in.vcol.g, 0.14, 1.0);
+  let rawLeaf = pow(max(tex.rgb, vec3<f32>(1e-4)), vec3<f32>(2.2));
+  let baseLeaf = select(rawLeaf * vec3<f32>(0.78, 0.92, 0.74), rawLeaf * vec3<f32>(0.54, 0.65, 0.52), isOld) * in.tint;
+  let pRec = mix(0.38, 0.82, 1.0 - skyV);
+  let leafAlb = select(
+    baseLeaf * (1.0 - pRec) / max(vec3<f32>(1.0) - pRec * baseLeaf, vec3<f32>(0.15)),
+    baseLeaf,
+    isOld
+  );
+  let barkAlb = vec3<f32>(0.024, 0.017, 0.012) * in.tint;
+  let alb = select(leafAlb, barkAlb, isBark);
+
+  let refV = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(Ngeo.z) < 0.92);
+  let T = normalize(cross(refV, Ngeo));
+  let B = cross(Ngeo, T);
+  let Nraw = select(normalize(T * (nMap.x * 0.65) + B * (nMap.y * 0.65) + Ngeo * max(nMap.z, 0.38)), Ngeo, isBark);
+  let N = select(
+    select(normalize(mix(Nraw, normalize(in.shellN), 0.58)), normalize(mix(Nraw, vec3<f32>(Nraw.x*0.55, Nraw.y*0.55, max(abs(Nraw.z), 0.42)), 0.42)), isOld),
+    Nraw,
+    isBark
+  );
+
+  let skyC = sky_radiance(N);
+  let upCatch = smoothstep(-0.45, 0.85, N.z);
+  var lin = alb * (skyC * (0.30 + 0.70 * upCatch) * (0.28 + 0.72 * skyV) * aoV + vec3<f32>(0.022, 0.030, 0.018) * (1.0 - upCatch) * aoV);
+  if (U.flags.y > 0.5) {
+    let d = length(U.camPos.xyz - in.wPos);
+    let Tfog = exp(-0.014 * max(d - 12.0, 0.0));
+    lin = mix(vec3<f32>(0.42, 0.45, 0.48), lin, Tfog);
+  }
+  return MaskedOut(vec4<f32>(lin, 1.0), smask);
+}
+
+// =========================================================================
+// PASS B: Fable Analytic 3D Oriented Gaussian Needle-Density Cloud (.hcloud)
+// =========================================================================
+struct CloudOut {
+  @builtin(position) clip : vec4<f32>,
+  @location(0) wPos  : vec3<f32>,
+  @location(1) @interpolate(flat) ctr   : vec3<f32>,
+  @location(2) @interpolate(flat) iA0   : vec3<f32>,
+  @location(3) @interpolate(flat) iA1   : vec3<f32>,
+  @location(4) @interpolate(flat) iA2   : vec3<f32>,
+  @location(5) @interpolate(flat) params: vec4<f32>, // x=mass, y=detA, z=skyVis, w=isDecay
+  @location(6) @interpolate(flat) bentN : vec3<f32>,
+  @location(7) @interpolate(flat) tint  : vec3<f32>,
+  @location(8) @interpolate(flat) seed  : u32,
+};
+
+@vertex fn cloud_vs(@builtin(vertex_index) vid : u32, @builtin(instance_index) instFlat : u32) -> CloudOut {
+  let nCl = arrayLength(&clusters);
+  let treeIdx = instFlat / nCl;
+  let clIdx = instFlat % nCl;
+  let inst = tInsts[treeIdx];
+  let cl = clusters[clIdx];
+
+  // Quad corner (-1..+1) from 6 vertices per cluster
+  let corners = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0),  vec2<f32>(-1.0, 1.0)
+  );
+  let corner = corners[vid % 6u];
+
+  var o : CloudOut;
+  // Optional Hybrid outer-only culling (keep upper crown & outer radial shell for Gaussian tier)
+  if (U.extra.y > 0.5) {
+    let radH = length(cl.posSway.xy);
+    if (cl.cinfo.y < 0.72 && radH < 0.13) {
+      o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+      return o;
+    }
+  }
+
+  // GPU Per-Tree Branch-Level Differentiation (crown base pruning, azimuthal sparse sector, wind flagging, whorl remap!)
+  var locP = cl.posSway.xyz;
+  var radScale = 1.0;
+  var massMul = 1.0;
+  let bIdx = u32(cl.cinfo.x);
+  if (U.flags.w > 0.5 && bIdx < arrayLength(&branches)) {
+    let br = branches[bIdx];
+    let piv = br.pivAz.xyz;
+    let bAz = br.pivAz.w;
+    let tier = br.info.x;
+    let isLdr = br.info.z > 0.5;
+    // 1. Crown-base pruning (edge vs interior trees!)
+    if (!isLdr && tier < inst.varParam.x) {
+      o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+      return o;
+    }
+    // 2. Deterministic selective secondary-branch drop (unique skyline gaps per tree!)
+    let dropHash = f32(pcg(((treeIdx + 1u) * 2654435761u) ^ (bIdx * 1597334677u)) & 1023u) / 1024.0;
+    if (!isLdr && dropHash < 0.14 * (1.0 - 0.5 * tier)) {
+      o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+      return o;
+    }
+    // 3. Azimuthal sparse windward sector + asymmetric reach around branch pivot!
+    let dAz = cos(bAz - inst.varParam.z);
+    let reach = clamp(1.0 - 0.34 * max(dAz, 0.0) + 0.18 * (dropHash - 0.5), 0.58, 1.24);
+    var rel = locP - piv;
+    rel.x *= reach; rel.y *= reach;
+    // 4. Leader family variation (forked, bent, weathered short, slender tall spire!)
+    if (isLdr) {
+      let lm = inst.varParam.w;
+      rel.x += 0.025 * sin(lm * 3.1 + bAz) * (locP.z - 0.85) * 6.0;
+      rel.z *= (0.82 + 0.36 * fract(lm * 0.37));
+    }
+    // 5. Wind flagging (persistent Highland lean on exposed upper branches)
+    let flagX = inst.varParam.y * 0.075 * smoothstep(0.25, 1.0, tier);
+    locP = piv + rel + vec3<f32>(flagX, 0.0, 0.0);
+    radScale = 0.90 + 0.22 * fract(dropHash * 3.7);
+    massMul = 0.88 + 0.28 * fract(dropHash * 7.3);
+  }
+
+  let h = inst.posH.w;
+  let ws = inst.rotScale.x;
+  let ctrW = tree_xform(locP, inst, cl.posSway.w);
+
+  // Build world ellipsoid column axes A = [a0, a1, a2]
+  let r = cl.radMass.xyz * radScale;
+  var e0 = q_rot(cl.quat, vec3<f32>(r.x, 0.0, 0.0));
+  var e1 = q_rot(cl.quat, vec3<f32>(0.0, r.y, 0.0));
+  var e2 = q_rot(cl.quat, vec3<f32>(0.0, 0.0, r.z));
+  let a0 = rot_z(vec3<f32>(e0.x * h * ws, e0.y * h * ws, e0.z * h), inst.rotScale.y);
+  let a1 = rot_z(vec3<f32>(e1.x * h * ws, e1.y * h * ws, e1.z * h), inst.rotScale.y);
+  let a2 = rot_z(vec3<f32>(e2.x * h * ws, e2.y * h * ws, e2.z * h), inst.rotScale.y);
+
+  // Compute rows of A^-1 via exact cross products / detA
+  let c0 = cross(a1, a2);
+  let c1 = cross(a2, a0);
+  let c2 = cross(a0, a1);
+  let detA = dot(a0, c0);
+  if (abs(detA) < 1e-9) {
+    o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    return o;
+  }
+  let invDet = 1.0 / detA;
+  let iA0 = c0 * invDet;
+  let iA1 = c1 * invDet;
+  let iA2 = c2 * invDet;
+
+  // Tight 2.45-sigma camera-facing quad sizing: ||A^T * camRight|| and ||A^T * camUp||
+  let sR = max(length(vec3<f32>(dot(a0, U.camRight.xyz), dot(a1, U.camRight.xyz), dot(a2, U.camRight.xyz))) * 2.45, 0.035);
+  let sU = max(length(vec3<f32>(dot(a0, U.camUp.xyz),    dot(a1, U.camUp.xyz),    dot(a2, U.camUp.xyz)))    * 2.45, 0.035);
+  // Shift quad slightly toward camera along front of ellipsoid so depth tests cleanly against trunk/neighbors
+  let sF = length(vec3<f32>(dot(a0, U.camFwd.xyz), dot(a1, U.camFwd.xyz), dot(a2, U.camFwd.xyz)));
+  let wp = ctrW - U.camFwd.xyz * (sF * 0.45) + U.camRight.xyz * (corner.x * sR) + U.camUp.xyz * (corner.y * sU);
+
+  o.clip = U.viewProj * vec4<f32>(wp, 1.0);
+  o.wPos = wp;
+  o.ctr = ctrW;
+  o.iA0 = iA0; o.iA1 = iA1; o.iA2 = iA2;
+  // Scale mass by h^2 * ws^(4/3) so optical depth tau is 100% scale-consistent!
+  let massW = cl.radMass.w * h * h * pow(ws, 1.333) * massMul * U.camFwd.w;
+  o.params = vec4<f32>(massW, abs(detA), cl.bentSky.w, cl.cinfo.w);
+  o.bentN = normalize(rot_z(cl.bentSky.xyz, inst.rotScale.y));
+  o.tint = inst.tintSeed.rgb;
+  o.seed = ((treeIdx + 1u) * 73856093u) ^ ((clIdx + 1u) * 19349663u);
+  return o;
+}
+
+@fragment fn cloud_fs(in : CloudOut) -> MaskedOut {
+  let d = normalize(in.wPos - U.camPos.xyz);
+  let o = in.wPos - in.ctr;
+  let od = vec3<f32>(dot(in.iA0, o), dot(in.iA1, o), dot(in.iA2, o));
+  let dd = vec3<f32>(dot(in.iA0, d), dot(in.iA1, d), dot(in.iA2, d));
+  let a = dot(dd, dd);
+  let b = dot(od, dd);
+  let m2 = max(dot(od, od) - (b * b) / max(a, 1e-8), 0.0);
+  if (m2 > 6.0) { discard; }
+
+  // Closest approach point in ellipsoid space -> volumetric meso normal + high-freq needle tuft breakup!
+  let uIn = od - dd * (b / max(a, 1e-8));
+  let tuftHash = fract(sin(dot(floor(uIn * 4.5 + f32(in.seed & 255u)), vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+  let tuftNoise = 0.78 + 0.44 * tuftHash; // mean = 1.00, subtle micro-tuft porosity!
+
+  // EXACT analytic line integral of the 3D Gaussian needle density:
+  // tau = mass * exp(-0.5 * m2) / (2 * pi * detA * sqrt(a))
+  let tau = in.params.x * exp(-0.5 * m2) / max(6.2831853 * in.params.y * sqrt(max(a, 1e-8)), 1e-7);
+  let alpha = 1.0 - exp(-tau * tuftNoise);
+  let smask = coverage_mask4(alpha, in.clip.xy, in.seed);
+  if (smask == 0u) { discard; }
+
+  // Multi-scale volumetric normal: 50% macro 48^3 bentN + 38% analytic ellipsoid meso-normal + 14% needle micro-jitter!
+  let nMesoRaw = in.iA0 * uIn.x + in.iA1 * uIn.y + in.iA2 * uIn.z;
+  let nMeso = select(in.bentN, normalize(nMesoRaw), length(nMesoRaw) > 1e-4);
+  let micro = normalize(vec3<f32>(tuftHash - 0.5, fract(tuftHash * 7.3) - 0.5, 0.35));
+  let N = normalize(in.bentN * 0.50 + nMeso * 0.38 + micro * 0.12);
+
+  // Physical needle albedo + multiple-scattering recollision darkening inside crown interior!
+  let skyV = clamp(in.params.z, 0.12, 1.0);
+  let isDecay = in.params.w;
+  // Base needle albedo calibrated to Cycles oracle (0.048, 0.078, 0.034) -> w_needle ~0.16..0.22 pre-recollision!
+  let wBase = mix(vec3<f32>(0.115, 0.185, 0.082), vec3<f32>(0.15, 0.12, 0.065), isDecay) * in.tint;
+  // Subtle micro-color variation per cluster (fresh shoots vs shaded inner needles)
+  let cVar = 0.88 + 0.24 * fract(f32(in.seed & 4095u) / 4095.0);
+  let wNeedle = wBase * cVar;
+  let pRec = mix(0.42, 0.86, 1.0 - skyV);
+  let wEff = wNeedle * (1.0 - pRec) / max(vec3<f32>(1.0) - pRec * wNeedle, vec3<f32>(0.15));
+
+  let skyC = sky_radiance(N);
+  let upCatch = smoothstep(-0.45, 0.88, N.z);
+  var lin = wEff * (skyC * (0.34 + 0.66 * upCatch) * (0.26 + 0.74 * skyV) + vec3<f32>(0.025, 0.034, 0.020) * (1.0 - upCatch) * skyV);
+  if (U.flags.y > 0.5) {
+    let dist = length(U.camPos.xyz - in.wPos);
+    let Tfog = exp(-0.014 * max(dist - 12.0, 0.0));
+    lin = mix(vec3<f32>(0.42, 0.45, 0.48), lin, Tfog);
+  }
+  return MaskedOut(vec4<f32>(lin, 1.0), smask);
+}
+
+// =========================================================================
+// PASS C: Custom 4x MSAA Resolve + Optional Sky + Standard sRGB / AgX Output
+// =========================================================================
+@group(0) @binding(0) var<uniform> Ur : UBO;
+@group(0) @binding(1) var tMsaa : texture_multisampled_2d<f32>;
+
+@vertex fn fs_vs(@builtin(vertex_index) vi : u32) -> @builtin(position) vec4<f32> {
+  let p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  return vec4<f32>(p[vi], 0.0, 1.0);
+}
+fn lin_to_srgb(c : vec3<f32>) -> vec3<f32> {
+  return pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+}
+@fragment fn resolve_fs(@builtin(position) pos : vec4<f32>) -> @location(0) vec4<f32> {
+  let ip = vec2<i32>(pos.xy);
+  let bg = vec3<f32>(0.44, 0.47, 0.50);
+  var accRGB = vec3<f32>(0.0);
+  var accA = 0.0;
+  for (var s = 0; s < 4; s++) {
+    let v = textureLoad(tMsaa, ip, s);
+    if (v.a > 0.5) {
+      accRGB += v.rgb;
+      accA += 1.0;
+    } else if (Ur.extra.x < 0.5) {
+      accRGB += bg;
+    }
+  }
+  if (Ur.extra.x > 1.5) {
+    // Exact coverage buffer export [cov, cov, cov, 1] for quantitative Cycles oracle judge!
+    let cov = accA * 0.25;
+    return vec4<f32>(cov, cov, cov, 1.0);
+  }
+  if (Ur.extra.x > 0.5) {
+    // Transparent PNG mode for exact Cycles oracle comparison (unpremultiplied sRGB + true fractional coverage alpha!)
+    let cov = accA * 0.25;
+    let rgb = select(vec3<f32>(0.0), lin_to_srgb(accRGB / max(accA, 1.0)), accA > 0.5);
+    return vec4<f32>(rgb, cov);
+  }
+  return vec4<f32>(lin_to_srgb(accRGB * 0.25), 1.0);
+}
+`;
+
+async function main() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) { showErr("WebGPU unavailable"); return; }
+  const device = await adapter.requestDevice();
+  device.addEventListener("uncapturederror", e => showErr("GPU: " + e.error.message));
+
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("webgpu");
+  const fmt = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format: fmt, alphaMode: "premultiplied" });
+
+  // Load all study assets in parallel!
+  const [
+    pineOld, spruceOld, pineBB, spruceBB, pineWood, spruceWood,
+    pineCloud, spruceCloud,
+    tPineA, tPineN, tSpruceA, tSpruceN,
+    forestJson
+  ] = await Promise.all([
+    loadHMesh(device, `${BASE}/sitka_tall_A.hmesh`),
+    loadHMesh(device, `${BASE}/sitka_tall_E.hmesh`),
+    loadHMesh(device, `${STUDY}/pine_A_bottlebrush.hmesh`),
+    loadHMesh(device, `${STUDY}/spruce_hero_bottlebrush.hmesh`),
+    loadHMesh(device, `${STUDY}/pine_A_wood.hmesh`),
+    loadHMesh(device, `${STUDY}/spruce_hero_wood.hmesh`),
+    loadHCloud(device, `${STUDY}/pine_A.hcloud`),
+    loadHCloud(device, `${STUDY}/spruce_hero.hcloud`),
+    loadTex(device, `${BASE}/megaplants_pine_atlas_rgba.png`),
+    loadTex(device, `${BASE}/megaplants_pine_atlas_nrm.jpg`),
+    loadTex(device, `${BASE}/sitka_crown_bough_rgba.png`),
+    loadTex(device, `${BASE}/sitka_crown_bough_nrm.png`),
+    fetch(`${BASE}/opposite_forest_instances.json`).then(r => r.json()),
+  ]);
+
+  const mod = device.createShaderModule({ code: WGSL });
+  const sampF = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
+
+  const uboBuf = device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const MAX_INSTS = 64;
+  const instBuf = device.createBuffer({ size: MAX_INSTS * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+
+  const bgl0 = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+    { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
+  ]});
+  const bglTex = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+    { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+    { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+  ]});
+  const bglCloud = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
+    { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
+  ]});
+  const bglRes = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+    { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float", multisampled: true } },
+  ]});
+
+  const bg0 = device.createBindGroup({ layout: bgl0, entries: [
+    { binding: 0, resource: { buffer: uboBuf } },
+    { binding: 1, resource: { buffer: instBuf } },
+  ]});
+  const bgPineTex = device.createBindGroup({ layout: bglTex, entries: [
+    { binding: 0, resource: tPineA.createView() },
+    { binding: 1, resource: tPineN.createView() },
+    { binding: 2, resource: sampF },
+  ]});
+  const bgSpruceTex = device.createBindGroup({ layout: bglTex, entries: [
+    { binding: 0, resource: tSpruceA.createView() },
+    { binding: 1, resource: tSpruceN.createView() },
+    { binding: 2, resource: sampF },
+  ]});
+  const bgPineCloud = device.createBindGroup({ layout: bglCloud, entries: [
+    { binding: 0, resource: { buffer: pineCloud.cb } },
+    { binding: 1, resource: { buffer: pineCloud.bb } },
+  ]});
+  const bgSpruceCloud = device.createBindGroup({ layout: bglCloud, entries: [
+    { binding: 0, resource: { buffer: spruceCloud.cb } },
+    { binding: 1, resource: { buffer: spruceCloud.bb } },
+  ]});
+
+  const msaaCol = device.createTexture({ size: [W, H, 1], sampleCount: 4, format: "rgba16float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const msaaDep = device.createTexture({ size: [W, H, 1], sampleCount: 4, format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+  const bgRes = device.createBindGroup({ layout: bglRes, entries: [
+    { binding: 0, resource: { buffer: uboBuf } },
+    { binding: 1, resource: msaaCol.createView() },
+  ]});
+
+  const meshPipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bglTex] }),
+    vertex: {
+      module: mod, entryPoint: "mesh_vs",
+      buffers: [{ arrayStride: 48, attributes: [
+        { shaderLocation: 0, offset: 0,  format: "float32x3" },
+        { shaderLocation: 1, offset: 12, format: "float32x3" },
+        { shaderLocation: 2, offset: 24, format: "float32x2" },
+        { shaderLocation: 3, offset: 32, format: "float32x4" },
+      ]}],
+    },
+    fragment: { module: mod, entryPoint: "mesh_fs", targets: [{ format: "rgba16float" }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: 4 },
+  });
+
+  const cloudPipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bglTex, bglCloud] }),
+    vertex: { module: mod, entryPoint: "cloud_vs" },
+    fragment: { module: mod, entryPoint: "cloud_fs", targets: [{ format: "rgba16float" }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: 4 },
+  });
+
+  const resPipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [bglRes] }),
+    vertex: { module: mod, entryPoint: "fs_vs" },
+    fragment: { module: mod, entryPoint: "resolve_fs", targets: [{ format: fmt }] },
+    primitive: { topology: "triangle-list" },
+  });
+
+  function buildInstances() {
+    const arr = new Float32Array(MAX_INSTS * 16);
+    let n = 0;
+    const pushInst = (x, y, z, h, ws, yaw, tilt, tiltAz, tr, tg, tb, seed, cBase, wFlag, spAz, ldr) => {
+      const o = n * 16;
+      arr[o]=x; arr[o+1]=y; arr[o+2]=z; arr[o+3]=h;
+      arr[o+4]=ws; arr[o+5]=yaw; arr[o+6]=tilt; arr[o+7]=tiltAz;
+      arr[o+8]=tr; arr[o+9]=tg; arr[o+10]=tb; arr[o+11]=seed;
+      arr[o+12]=cBase; arr[o+13]=wFlag; arr[o+14]=spAz; arr[o+15]=ldr;
+      n++;
+    };
+    if (state.subj === "pine" || state.subj === "spruce") {
+      pushInst(0, 0, 0, TREE_H_M, 1.0, state.yaw * Math.PI / 180, 0, 0, 1, 1, 1, 0.37, 0.0, 0.0, 0.0, 0.0);
+    } else if (state.subj === "skyline") {
+      // 12 neighboring Highland conifers across a 28m ridge at 35m distance!
+      for (let i = 0; i < 12; i++) {
+        const u = (i / 11) * 2 - 1;
+        const h1 = Math.sin(i * 12.9898 + 1.3) * 43758.5453; const r1 = h1 - Math.floor(h1);
+        const h2 = Math.sin(i * 78.233 + 4.7) * 43758.5453;  const r2 = h2 - Math.floor(h2);
+        const h3 = Math.sin(i * 39.346 + 9.1) * 43758.5453;  const r3 = h3 - Math.floor(h3);
+        const x = u * 16.5 + (r1 - 0.5) * 1.1;
+        const y = (r2 - 0.5) * 5.0;
+        const z = -0.8 + (r3 - 0.5) * 1.2;
+        const hm = 12.2 + r1 * 4.8;
+        const ws = 0.86 + r2 * 0.30;
+        const yaw = r3 * Math.PI * 2;
+        const tilt = (r1 - 0.5) * 0.08;
+        const cBase = (i === 0 || i === 11) ? 0.06 : (0.14 + r2 * 0.24);
+        const wFlag = 0.4 + r3 * 0.8;
+        const spAz = r1 * Math.PI * 2;
+        pushInst(x, y, z, hm, ws, yaw, tilt, r2 * 6.28, 0.90 + r1*0.18, 0.92 + r2*0.14, 0.90 + r3*0.16, r1, cBase, wFlag, spAz, i * 1.37);
+      }
+    } else {
+      // Full 58-tree stress benchmark from actual Scene 03 opposite_forest_instances.json!
+      const list = forestJson.sitka.slice(0, 58);
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        pushInst(t.pos[0], t.pos[1] - 34.0, t.pos[2] + 3.0, t.height, t.wScale, t.yaw, t.tilt, t.tiltAz,
+                 t.tint[0], t.tint[1], t.tint[2], (i * 0.173) % 1, 0.12 + ((i * 0.29) % 0.22), 0.5, (i * 1.1) % 6.28, i * 1.7);
+      }
+    }
+    device.queue.writeBuffer(instBuf, 0, arr.subarray(0, n * 16));
+    return n;
+  }
+
+  function renderOne(enc) {
+    const nInst = buildInstances();
+    const isSky = state.subj === "skyline" || state.subj === "forest58";
+    const camPos = isSky ? [0, -35.0, 9.2] : [0, -state.dist, TREE_H_M * 0.56];
+    const target = isSky ? [0, 0, 9.2]     : [0, 0, TREE_H_M * 0.56];
+    const cam = makeViewProj(camPos, target);
+
+    const u = new Float32Array(64);
+    u.set(cam.vp, 0);
+    u.set([camPos[0], camPos[1], camPos[2], state.simTime], 16);
+    u.set([cam.right[0], cam.right[1], cam.right[2], FX], 20);
+    u.set([cam.up[0], cam.up[1], cam.up[2], FY], 24);
+    u.set([cam.fwd[0], cam.fwd[1], cam.fwd[2], state.massScale], 28);
+    const useBranchVar = (state.subj === "skyline" || state.subj === "forest58") ? state.branchVar : 0;
+    u.set([state.mode, state.fog, state.wind, useBranchVar], 32);
+    u.set([state.transparentBg, state.mode === 4 ? 1.0 : 0.0, W, H], 36);
+    device.queue.writeBuffer(uboBuf, 0, u);
+
+    const isSpruce = (state.subj === "spruce" || state.subj === "skyline");
+    const texBG = isSpruce ? bgSpruceTex : bgPineTex;
+    const cloudObj = isSpruce ? spruceCloud : pineCloud;
+    const cloudBG = isSpruce ? bgSpruceCloud : bgPineCloud;
+    const woodObj = isSpruce ? spruceWood : pineWood;
+    const bbObj = isSpruce ? spruceBB : pineBB;
+    const oldObj = isSpruce ? spruceOld : pineOld;
+
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{ view: msaaCol.createView(), loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" }],
+      depthStencilAttachment: { view: msaaDep.createView(), depthLoadOp: "clear", depthClearValue: 1.0, depthStoreOp: "store" },
+    });
+    rp.setBindGroup(0, bg0);
+    rp.setBindGroup(1, texBG);
+
+    if (state.mode === 0 || state.mode === 1) {
+      rp.setPipeline(meshPipe);
+      rp.setVertexBuffer(0, oldObj.vb);
+      rp.setIndexBuffer(oldObj.ib, "uint32");
+      rp.drawIndexed(oldObj.idxCount, nInst);
+    } else if (state.mode === 2) {
+      rp.setPipeline(meshPipe);
+      rp.setVertexBuffer(0, bbObj.vb);
+      rp.setIndexBuffer(bbObj.ib, "uint32");
+      rp.drawIndexed(bbObj.idxCount, nInst);
+    } else if (state.mode === 3) {
+      // Real 3D woody trunk + leader twigs first (depth pre-fills solid wood!), then analytic 3D Gaussian needle cloud!
+      rp.setPipeline(meshPipe);
+      rp.setVertexBuffer(0, woodObj.vb);
+      rp.setIndexBuffer(woodObj.ib, "uint32");
+      rp.drawIndexed(woodObj.idxCount, nInst);
+
+      rp.setPipeline(cloudPipe);
+      rp.setBindGroup(2, cloudBG);
+      rp.draw(6, cloudObj.nc * nInst);
+    } else {
+      // Mode 4: Hybrid (Astra 3D Bottle-Brush core + Fable Gaussian outer crown/leader!)
+      rp.setPipeline(meshPipe);
+      rp.setVertexBuffer(0, bbObj.vb);
+      rp.setIndexBuffer(bbObj.ib, "uint32");
+      rp.drawIndexed(bbObj.idxCount, nInst);
+
+      rp.setPipeline(cloudPipe);
+      rp.setBindGroup(2, cloudBG);
+      rp.draw(6, cloudObj.nc * nInst);
+    }
+    rp.end();
+
+    const p2 = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: "clear", clearValue: [0,0,0,0], storeOp: "store" }],
+    });
+    p2.setPipeline(resPipe);
+    p2.setBindGroup(0, bgRes);
+    p2.draw(3);
+    p2.end();
+    return { nInst, tris: (state.mode <= 1 ? oldObj.nt : state.mode === 2 ? bbObj.nt : woodObj.nt) * nInst, clusters: state.mode >= 3 ? cloudObj.nc * nInst : 0 };
+  }
+
+  const statsEl = document.getElementById("stats");
+  let lastInfo = {};
+  function renderFrame() {
+    const enc = device.createCommandEncoder();
+    lastInfo = renderOne(enc);
+    device.queue.submit([enc.finish()]);
+    statsEl.textContent = `Mode ${state.mode} | ${state.subj} | d=${state.dist}m yaw=${state.yaw}°\nInsts: ${lastInfo.nInst} | Tris: ${lastInfo.tris.toLocaleString()} | Clusters: ${lastInfo.clusters.toLocaleString()}`;
+  }
+
+  function loop() {
+    if (state.wind > 0) { state.simTime += 1/60; renderFrame(); }
+    requestAnimationFrame(loop);
+  }
+  renderFrame();
+  requestAnimationFrame(loop);
+
+  // Wire UI buttons
+  document.querySelectorAll("button[data-k]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.k, v = btn.dataset.v;
+      state[k] = (k === "subj") ? v : Number(v);
+      document.querySelectorAll(`button[data-k="${k}"]`).forEach(b => b.classList.toggle("on", b === btn));
+      renderFrame();
+    });
+  });
+  document.getElementById("btn-fog").onclick = (e) => { state.fog ^= 1; e.target.textContent = `Fog: ${state.fog?"ON":"OFF"}`; e.target.classList.toggle("on", !!state.fog); renderFrame(); };
+  document.getElementById("btn-wind").onclick = (e) => { state.wind ^= 1; e.target.textContent = `Wind: ${state.wind?"ON":"OFF"}`; e.target.classList.toggle("on", !!state.wind); renderFrame(); };
+  document.getElementById("btn-var").onclick = (e) => { state.branchVar ^= 1; e.target.textContent = `Branch Var: ${state.branchVar?"ON":"OFF"}`; e.target.classList.toggle("on", !!state.branchVar); renderFrame(); };
+
+  // Programmatic API for automated Cycles-oracle judge & GPU timing!
+  window.__PROBE = {
+    isReady: () => true,
+    set: async (patch) => {
+      Object.assign(state, patch);
+      document.getElementById("hud").style.display = state.hudVisible ? "block" : "none";
+      renderFrame();
+      await device.queue.onSubmittedWorkDone();
+      return lastInfo;
+    },
+    benchmarkMs: async (nFrames = 40) => {
+      // Warmup
+      for (let i = 0; i < 6; i++) { const e = device.createCommandEncoder(); renderOne(e); device.queue.submit([e.finish()]); }
+      await device.queue.onSubmittedWorkDone();
+      const times = [];
+      for (let i = 0; i < nFrames; i++) {
+        const t0 = performance.now();
+        const e = device.createCommandEncoder();
+        renderOne(e);
+        device.queue.submit([e.finish()]);
+        await device.queue.onSubmittedWorkDone();
+        times.push(performance.now() - t0);
+      }
+      times.sort((a, b) => a - b);
+      const med = times[Math.floor(times.length * 0.5)];
+      const p95 = times[Math.floor(times.length * 0.95)];
+      return { medMs: +med.toFixed(3), p95Ms: +p95.toFixed(3), ...lastInfo };
+    },
+  };
+}
+main().catch(e => showErr(e.stack || String(e)));
+</script>
+</body>
+</html>

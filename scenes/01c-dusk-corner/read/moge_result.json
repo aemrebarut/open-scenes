@@ -1,0 +1,86 @@
+{
+ "model": "Ruicheng/moge-2-vitl-normal",
+ "image": [
+  2752,
+  1536
+ ],
+ "load_s": 3.41,
+ "infer_s": 0.59,
+ "fov_x_deg": 59.83,
+ "fov_y_deg": 35.61,
+ "focal_px": 2391.3,
+ "focal_35mm_equiv_horizontal_mm": 31.3,
+ "focal_35mm_equiv_diagonal_mm": 32.8,
+ "intrinsics_normalised": [
+  [
+   0.8689148426055908,
+   0.0,
+   0.5
+  ],
+  [
+   0.0,
+   1.5568057298660278,
+   0.5
+  ],
+  [
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "valid_fraction": 0.7853,
+ "depth_m": {
+  "min": 6.89,
+  "p1": 7.47,
+  "median": 11.73,
+  "p99": 96.53,
+  "max": 153.41
+ },
+ "landmarks_window_13px": {
+  "figure": {
+   "px": [
+    1376,
+    921
+   ],
+   "valid_frac": 1.0,
+   "depth_m_median": 22.15,
+   "depth_m_min": 22.14,
+   "depth_m_max": 22.15,
+   "center_valid": true,
+   "center_depth_m": 22.15
+  },
+  "streetlamp_head": {
+   "px": [
+    1320,
+    430
+   ],
+   "valid_frac": 0.0,
+   "depth_m": null
+  },
+  "lit_doorway": {
+   "px": [
+    1706,
+    875
+   ],
+   "valid_frac": 1.0,
+   "depth_m_median": 61.52,
+   "depth_m_min": 52.53,
+   "depth_m_max": 71.64,
+   "center_valid": true,
+   "center_depth_m": 61.52
+  },
+  "far_house": {
+   "px": [
+    1100,
+    614
+   ],
+   "valid_frac": 1.0,
+   "depth_m_median": 22.52,
+   "depth_m_min": 22.52,
+   "depth_m_max": 22.53,
+   "center_valid": true,
+   "center_depth_m": 22.52
+  }
+ },
+ "n_points": 3319343
+}

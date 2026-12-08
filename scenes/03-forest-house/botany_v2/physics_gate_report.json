@@ -1,0 +1,281 @@
+{
+  "thresholds": {
+    "max_rest_recon_err_mm": 0.01,
+    "max_stretch_pct": 0.05,
+    "max_anchor_drift_mm": 0.01,
+    "max_hover_p95_jerk_ms3": 160.0,
+    "max_hover_p95_step_dz_mm": 12.0,
+    "max_settle_residual_cm": 0.8,
+    "min_fps": 55.0,
+    "max_errors": 0
+  },
+  "all_passed": true,
+  "results": [
+    {
+      "pack": "lady_fern",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 21969,
+        "n_rod_nodes": 269,
+        "rest_recon_err_mm": 0.0,
+        "max_stretch_pct": 6e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 3.8,
+        "hover_tip_cm": 30.39,
+        "hover_p95_step_dz_mm": 3.94,
+        "hover_p95_jerk_ms3": 24.3,
+        "settle_residual_cm": 0.008,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "beech_fern",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 5853,
+        "n_rod_nodes": 393,
+        "rest_recon_err_mm": 0.0,
+        "max_stretch_pct": 5e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.8,
+        "hover_tip_cm": 15.02,
+        "hover_p95_step_dz_mm": 2.33,
+        "hover_p95_jerk_ms3": 28.3,
+        "settle_residual_cm": 0.006,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "common_fern",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 752,
+        "n_rod_nodes": 225,
+        "rest_recon_err_mm": 0.0,
+        "max_stretch_pct": 5e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 2.32,
+        "hover_tip_cm": 24.4,
+        "hover_p95_step_dz_mm": 2.7,
+        "hover_p95_jerk_ms3": 76.2,
+        "settle_residual_cm": 0.036,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "bracken_fern",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 88,
+        "n_rod_nodes": 57,
+        "rest_recon_err_mm": 0.0,
+        "max_stretch_pct": 3e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.17,
+        "hover_tip_cm": 5.04,
+        "hover_p95_step_dz_mm": 2.69,
+        "hover_p95_jerk_ms3": 5.2,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "wild_grass",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 2992,
+        "n_rod_nodes": 536,
+        "rest_recon_err_mm": 0.0,
+        "max_stretch_pct": 5e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.44,
+        "hover_tip_cm": 9.71,
+        "hover_p95_step_dz_mm": 1.64,
+        "hover_p95_jerk_ms3": 36.0,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "tundra_grass",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 5743,
+        "n_rod_nodes": 591,
+        "rest_recon_err_mm": 0.0,
+        "max_stretch_pct": 4e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.07,
+        "hover_tip_cm": 2.53,
+        "hover_p95_step_dz_mm": 0.32,
+        "hover_p95_jerk_ms3": 4.9,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "grass_clumps",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 3660,
+        "n_rod_nodes": 3016,
+        "rest_recon_err_mm": 0.0,
+        "max_stretch_pct": 5e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.1,
+        "hover_tip_cm": 3.44,
+        "hover_p95_step_dz_mm": 0.69,
+        "hover_p95_jerk_ms3": 9.8,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "clover_varieties",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 3668,
+        "n_rod_nodes": 1406,
+        "rest_recon_err_mm": 0.0,
+        "max_stretch_pct": 0.00021,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.09,
+        "hover_tip_cm": 2.96,
+        "hover_p95_step_dz_mm": 0.22,
+        "hover_p95_jerk_ms3": 4.0,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "blackberry_bramble",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 7539,
+        "n_rod_nodes": 540,
+        "rest_recon_err_mm": 2.1e-05,
+        "max_stretch_pct": 8e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.19,
+        "hover_tip_cm": 3.36,
+        "hover_p95_step_dz_mm": 0.96,
+        "hover_p95_jerk_ms3": 5.3,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "english_ivy",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 5354,
+        "n_rod_nodes": 188,
+        "rest_recon_err_mm": 5.2e-05,
+        "max_stretch_pct": 8e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.04,
+        "hover_tip_cm": 0.35,
+        "hover_p95_step_dz_mm": 0.17,
+        "hover_p95_jerk_ms3": 1.6,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "bog_bilberry",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 8070,
+        "n_rod_nodes": 124,
+        "rest_recon_err_mm": 1.1e-05,
+        "max_stretch_pct": 4e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.03,
+        "hover_tip_cm": 1.5,
+        "hover_p95_step_dz_mm": 0.34,
+        "hover_p95_jerk_ms3": 5.4,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "lingonberry",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 10423,
+        "n_rod_nodes": 280,
+        "rest_recon_err_mm": 8e-06,
+        "max_stretch_pct": 4e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.02,
+        "hover_tip_cm": 1.62,
+        "hover_p95_step_dz_mm": 0.47,
+        "hover_p95_jerk_ms3": 7.5,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "bilberry",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 6363,
+        "n_rod_nodes": 404,
+        "rest_recon_err_mm": 2.8e-05,
+        "max_stretch_pct": 6e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.07,
+        "hover_tip_cm": 2.31,
+        "hover_p95_step_dz_mm": 0.56,
+        "hover_p95_jerk_ms3": 9.1,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    },
+    {
+      "pack": "dwarf_birch",
+      "passed": true,
+      "failures": [],
+      "metrics": {
+        "n_tris": 87696,
+        "n_rod_nodes": 149,
+        "rest_recon_err_mm": 8.5e-05,
+        "max_stretch_pct": 9e-05,
+        "max_anchor_drift_mm": 0.0,
+        "woodland_tip_cm": 0.49,
+        "hover_tip_cm": 8.92,
+        "hover_p95_step_dz_mm": 1.86,
+        "hover_p95_jerk_ms3": 7.6,
+        "settle_residual_cm": 0.0,
+        "fps": 60.0,
+        "webgpu_errors": 0
+      }
+    }
+  ]
+}

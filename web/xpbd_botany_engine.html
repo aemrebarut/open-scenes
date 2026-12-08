@@ -1,0 +1,2319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Botany XPBD — Cosserat-Rod Fluid-Structure Engine</title>
+<style>
+  :root { --bar-h: 28px; }
+  html, body {
+    margin: 0; height: 100%; background: #070a07; overflow: hidden;
+    -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision;
+  }
+  #scene-bg {
+    position: fixed; top: 0; left: 0; right: 0; bottom: var(--bar-h);
+    width: 100vw; height: calc(100vh - var(--bar-h)); object-fit: cover;
+    pointer-events: none; z-index: 0; opacity: 0; transition: opacity .22s ease;
+  }
+  #scene-bg.on { opacity: 1; }
+  canvas#gpu {
+    position: fixed; top: 0; left: 0; right: 0; bottom: var(--bar-h);
+    width: 100vw; height: calc(100vh - var(--bar-h)); display: block; cursor: grab; z-index: 1;
+  }
+  canvas#gpu:active { cursor: grabbing; }
+
+  /* Exact scene debug panel style (matching web/debug.js: one flat sheet, sans words, mono numbers, hairline rules) */
+  .dbg {
+    --ink: rgba(255, 255, 255, .92);
+    --ink2: rgba(255, 255, 255, .58);
+    --ink3: rgba(255, 255, 255, .34);
+    --rule: rgba(255, 255, 255, .09);
+    --hot: #e5484d;
+    --ok: #5dd879;
+    --sans: "Funktional Grotesk", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    position: fixed; top: 14px; right: 14px; width: 316px; max-width: calc(100vw - 28px);
+    max-height: calc(100vh - 56px); overflow: hidden auto; scrollbar-width: none;
+    box-sizing: border-box; padding: 2px 16px 10px;
+    background: rgba(13, 14, 18, .82);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .06);
+    backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    color: var(--ink2); font: 400 12px/18px var(--sans); z-index: 4;
+    user-select: none;
+  }
+  .dbg.hidden { display: none; }
+  .dbg::-webkit-scrollbar { display: none; }
+  .dbg details + details, .dbg .hint { border-top: 1px solid var(--rule); }
+  .dbg summary {
+    list-style: none; display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 0; font-weight: 500; color: var(--ink2); cursor: pointer;
+  }
+  .dbg summary::-webkit-details-marker { display: none; }
+  .dbg summary:hover, .dbg details[open] > summary { color: var(--ink); }
+  .dbg summary::after {
+    content: ""; width: 4px; height: 4px; margin-right: 2px;
+    border-right: 1px solid currentColor; border-bottom: 1px solid currentColor;
+    transform: rotate(-45deg); opacity: .5;
+  }
+  .dbg details[open] > summary::after { transform: rotate(45deg); margin-top: -3px; }
+  .dbg details[open] > summary { padding-bottom: 6px; }
+  .dbg-sec { padding-bottom: 12px; }
+  .dbg kbd, .dbg output, .dbg dd, .dbg .mono {
+    font: 400 11px/18px var(--mono); font-variant-numeric: tabular-nums;
+  }
+  .dbg kbd { color: var(--ink3); }
+  .dbg button { all: unset; box-sizing: border-box; cursor: pointer; }
+  .dbg button:focus-visible, .dbg input:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+
+  .dbg .ev-sub { margin-top: 8px; margin-bottom: 2px; color: var(--ink3); font-size: 11px; }
+  .dbg .ev-sub:first-child { margin-top: 0; }
+  .dbg .pills { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 2px 0 6px; }
+  .dbg .pills button { font-weight: 500; color: var(--ink3); padding: 2px 0; transition: color .12s; }
+  .dbg .pills button:hover { color: var(--ink2); }
+  .dbg .pills button.on { color: var(--ink); }
+  .dbg .pills button.hot { color: var(--hot); }
+
+  .dbg .ev-btn {
+    position: relative; display: flex; align-items: baseline; gap: 8px;
+    width: 100%; padding: 3px 0 4px; font-weight: 500; color: var(--ink2);
+  }
+  .dbg .ev-btn:hover, .dbg .ev-btn.run { color: var(--ink); }
+  .dbg .ev-btn .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dbg .ev-btn small { font: 400 11px/18px var(--mono); color: var(--ink3); }
+  .dbg .ev-btn i.bar { position: absolute; left: 0; bottom: 0; height: 1px; background: var(--hot); width: 0; }
+
+  .dbg .row {
+    display: grid; grid-template-columns: 102px minmax(0, 1fr) 38px 28px;
+    gap: 8px; align-items: center; height: 24px;
+  }
+  .dbg .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dbg .row output { text-align: right; color: var(--ink); }
+  .dbg .row button.rst { text-align: right; font-weight: 500; font-size: 11px; color: var(--ink3); }
+  .dbg .row button.rst:hover { color: var(--ink); }
+  .dbg .row.mod span { color: var(--ink); }
+  .dbg input[type=range] {
+    appearance: none; -webkit-appearance: none; width: 100%; height: 14px; margin: 0;
+    background: transparent; cursor: pointer; --p: 0%; --fill: var(--ink2);
+  }
+  .dbg .row.mod input[type=range] { --fill: var(--hot); }
+  .dbg input[type=range]::-webkit-slider-runnable-track {
+    height: 2px; border-radius: 1px;
+    background: linear-gradient(to right, var(--fill) var(--p), rgba(255, 255, 255, .14) var(--p));
+  }
+  .dbg input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 10px; height: 10px; margin-top: -4px;
+    border-radius: 50%; background: #fff;
+  }
+  .dbg input[type=range]::-moz-range-track {
+    height: 2px; border-radius: 1px;
+    background: linear-gradient(to right, var(--fill) var(--p), rgba(255, 255, 255, .14) var(--p));
+  }
+  .dbg input[type=range]::-moz-range-thumb {
+    width: 10px; height: 10px; border: 0; border-radius: 50%; background: #fff;
+  }
+
+  .dbg label.chk { display: flex; align-items: center; gap: 8px; white-space: nowrap; cursor: pointer; padding: 3px 0; }
+  .dbg label.chk:hover { color: var(--ink); }
+  .dbg label.chk kbd { margin-left: auto; }
+  .dbg input[type=checkbox] {
+    appearance: none; -webkit-appearance: none; flex: none; width: 10px; height: 10px; margin: 0;
+    border-radius: 50%; box-shadow: inset 0 0 0 1px var(--ink3); cursor: pointer;
+  }
+  .dbg input[type=checkbox]:checked { background: var(--ink); box-shadow: none; }
+
+  .dbg dl { display: grid; grid-template-columns: 102px minmax(0, 1fr); gap: 2px 10px; margin: 4px 0 0; }
+  .dbg dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dbg dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  .dbg dd small { font: inherit; color: var(--ink3); }
+  .dbg dd .ok { color: var(--ok); }
+  .dbg .hint { display: flex; justify-content: space-between; padding-top: 10px; color: var(--ink3); font-size: 11px; }
+  .dbg .hint kbd { color: var(--ink2); }
+  #err { color: var(--hot); white-space: pre-wrap; font: 400 11px/15px var(--mono); margin-top: 6px; }
+
+  /* Razor-thin matte-black footer bar matching web/index.html */
+  .bar {
+    position: fixed; left: 0; right: 0; bottom: 0; height: var(--bar-h); z-index: 3;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 16px;
+    box-sizing: border-box; background: #06070a; border-top: 1px solid rgba(255, 255, 255, .085);
+    font: 400 11px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums;
+    letter-spacing: .05em; color: rgba(232, 236, 244, .60); user-select: none;
+  }
+  .bar .grp { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .bar .id { display: inline-flex; align-items: center; gap: 7px; }
+  .bar .dot { width: 6px; height: 6px; border-radius: 50%; background: #5dd879; box-shadow: 0 0 6px rgba(93, 216, 121, .55); }
+  .bar .dot.hot { background: #e5484d; box-shadow: 0 0 6px rgba(229, 72, 77, .65); }
+  .bar .hi { color: rgba(246, 248, 252, .92); font-weight: 500; }
+  .bar .dim { color: rgba(208, 215, 228, .36); }
+  .bar .sep { width: 1px; height: 10px; background: rgba(255, 255, 255, .10); flex: none; }
+  .bar button {
+    all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center;
+    height: 18px; padding: 0 7px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 2px;
+    font: 500 10px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .08em;
+    color: rgba(236, 240, 248, .78);
+  }
+  .bar button:hover { color: #fff; border-color: rgba(255, 255, 255, .32); background: rgba(255, 255, 255, .04); }
+  .bar button.on { color: rgba(246, 248, 252, .95); border-color: rgba(229, 72, 77, .55); background: rgba(229, 72, 77, .12); }
+
+  /* Subtle cinematic caption overlay (only shown when driven by ?capture=1 reel director) */
+  #cap {
+    position: fixed; top: 18px; left: 20px; z-index: 5; pointer-events: none;
+    max-width: 560px; padding: 10px 14px; display: none;
+    background: rgba(10, 12, 16, .76); box-shadow: 0 0 0 1px rgba(255, 255, 255, .08);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  }
+  #cap.show { display: block; }
+  #cap .ct {
+    font: 500 14px/20px "Funktional Grotesk", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    color: rgba(255, 255, 255, .94); letter-spacing: .01em;
+  }
+  #cap .cs {
+    margin-top: 2px;
+    font: 400 11px/16px "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    color: rgba(232, 236, 244, .58); letter-spacing: .02em;
+  }
+</style>
+</head>
+<body>
+<img id="scene-bg" src="/scenes/03-forest-house/plate/plate.jpg" alt="" />
+<canvas id="gpu"></canvas>
+<div id="cap"><div class="ct" id="cap-t"></div><div class="cs" id="cap-s"></div></div>
+
+<aside class="dbg" id="dbg">
+  <details open>
+    <summary>Environment &amp; Forces</summary>
+    <div class="dbg-sec">
+      <div class="ev-sub">Ferns (Archetype 1A)</div>
+      <div class="pills">
+        <button data-pack="lady_fern" class="on">Lady Fern</button>
+        <button data-pack="lady_fern_highland">Lady (Highland)</button>
+        <button data-pack="beech_fern">Beech</button>
+        <button data-pack="beech_fern_highland">Beech (Highland)</button>
+        <button data-pack="beech_fern_highland_amber">Beech (Amber)</button>
+        <button data-pack="common_fern">Common</button>
+        <button data-pack="common_fern_highland">Common (Highland)</button>
+        <button data-pack="bracken_fern">Bracken</button>
+        <button data-pack="bracken_fern_highland">Bracken (Highland)</button>
+      </div>
+      <div class="ev-sub">Procedural Organic Ferns (Morphogenesis)</div>
+      <div class="pills">
+        <button data-pack="fern_proc_vase_lady">Vase (Lady)</button>
+        <button data-pack="fern_proc_mound_beech">Mound (Beech)</button>
+        <button data-pack="fern_proc_juvenile_beech">Juvenile (0.5m)</button>
+        <button data-pack="fern_proc_windswept_common">Wind-Swept (Common)</button>
+        <button data-pack="fern_proc_giant_lady">Giant Crown (2.6m)</button>
+        <button data-pack="fern_proc_autumn_amber">Autumn Droop (Amber)</button>
+      </div>
+      <div class="ev-sub">Grasses &amp; meadow (Archetype 1B)</div>
+      <div class="pills">
+        <button data-pack="wild_grass">Wild Grass</button>
+        <button data-pack="wild_grass_highland">Wild Grass (Highland)</button>
+        <button data-pack="tundra_grass">Tundra</button>
+        <button data-pack="tundra_grass_highland">Tundra (Ochre HL)</button>
+        <button data-pack="grass_clumps">Clumps</button>
+        <button data-pack="grass_clumps_highland">Clumps (Highland)</button>
+        <button data-pack="clover_varieties">Clover</button>
+        <button data-pack="clover_varieties_highland">Shamrock (Highland)</button>
+      </div>
+      <div class="ev-sub">Woody shrubs &amp; vines (Archetype 2)</div>
+      <div class="pills">
+        <button data-pack="blackberry_bramble">Bramble</button>
+        <button data-pack="blackberry_bramble_highland">Bramble (Highland)</button>
+        <button data-pack="english_ivy">Ivy</button>
+        <button data-pack="bog_bilberry">Bog Bilberry</button>
+        <button data-pack="bog_bilberry_highland">Bog Bilberry (HL)</button>
+        <button data-pack="lingonberry">Lingonberry</button>
+        <button data-pack="lingonberry_highland">Lingonberry (HL)</button>
+        <button data-pack="bilberry">Bilberry</button>
+        <button data-pack="bilberry_highland">Bilberry (Highland)</button>
+        <button data-pack="dwarf_birch">Dwarf Birch</button>
+      </div>
+      <div class="ev-sub">Highland trees (4-Tier Hierarchical)</div>
+      <div class="pills">
+        <button data-pack="sitka_sapling">Sitka Sapling (2m)</button>
+        <button data-pack="sitka_spruce">Sitka Spruce (6m)</button>
+      </div>
+      <div class="ev-sub">Lighting &amp; atmosphere</div>
+      <div class="pills">
+        <button data-light="0">Studio</button>
+        <button data-light="1" class="on">Overcast</button>
+        <button data-light="2">In Scene 03</button>
+      </div>
+      <div class="ev-sub">Wind regime</div>
+      <div class="pills">
+        <button data-wind="0">Still</button>
+        <button data-wind="1" class="on">Woodland</button>
+        <button data-wind="2">Gale</button>
+      </div>
+      <div class="ev-sub">Drone rotor wash</div>
+      <div class="pills">
+        <button data-drone="0" class="on">Off</button>
+        <button data-drone="1">Orbit flyover</button>
+        <button data-drone="2">Direct hover</button>
+      </div>
+      <button class="ev-btn" id="btn-impulse">
+        <span class="lbl">Fire gust impulse</span>
+        <small>0.25s · G</small>
+        <i class="bar" id="imp-bar"></i>
+      </button>
+    </div>
+  </details>
+
+  <details open>
+    <summary>Stem Mechanics</summary>
+    <div class="dbg-sec">
+      <div class="row" data-key="inertia">
+        <span>Stem inertia</span>
+        <input id="sl-inertia" type="range" min="0.4" max="3.5" step="0.05" value="1.0" />
+        <output id="val-inertia">1.00×</output>
+        <button class="rst" data-rst="inertia">rst</button>
+      </div>
+      <div class="row" data-key="stiffness">
+        <span>Stem stiffness</span>
+        <input id="sl-stiff" type="range" min="0.3" max="5.0" step="0.05" value="1.0" />
+        <output id="val-stiff">1.00×</output>
+        <button class="rst" data-rst="stiffness">rst</button>
+      </div>
+      <div class="row" data-key="tipFirmness">
+        <span>Tip coherence</span>
+        <input id="sl-tip" type="range" min="0.0" max="1.0" step="0.02" value="0.78" />
+        <output id="val-tip">0.78</output>
+        <button class="rst" data-rst="tipFirmness">rst</button>
+      </div>
+      <div class="row" data-key="wingStiff">
+        <span>Pinna / edge stiff</span>
+        <input id="sl-wing" type="range" min="0.3" max="5.0" step="0.05" value="2.8" />
+        <output id="val-wing">2.80×</output>
+        <button class="rst" data-rst="wingStiff">rst</button>
+      </div>
+      <div class="row" data-key="damping">
+        <span>Damping</span>
+        <input id="sl-damp" type="range" min="0.3" max="3.0" step="0.05" value="1.2" />
+        <output id="val-damp">1.20×</output>
+        <button class="rst" data-rst="damping">rst</button>
+      </div>
+      <div class="row" data-key="airForce">
+        <span>Air pressure</span>
+        <input id="sl-aero" type="range" min="0.2" max="2.5" step="0.05" value="1.0" />
+        <output id="val-aero">1.00×</output>
+        <button class="rst" data-rst="airForce">rst</button>
+      </div>
+    </div>
+  </details>
+
+  <details open>
+    <summary>Kinematics &amp; Derivatives</summary>
+    <div class="dbg-sec">
+      <dl id="kin-dl">
+        <dt>Root anchor</dt><dd id="k-root">0.000 mm</dd>
+        <dt>Stem arch θ</dt><dd id="k-arch">base 0.0° · mid 0.0° · tip 0.0°</dd>
+        <dt>Tip disp</dt><dd id="k-disp">0.0 cm <small>(p95 0.0)</small></dd>
+        <dt>Tip v / a</dt><dd id="k-va">0.00 m/s · 0.0 m/s²</dd>
+        <dt>Tip jerk (p95)</dt><dd id="k-jerk">0 m/s³</dd>
+        <dt>Pinna / edge flex</dt><dd id="k-wing">0.0°</dd>
+        <dt>Stretch err</dt><dd id="k-stretch"><span class="ok">0.000%</span></dd>
+      </dl>
+    </div>
+  </details>
+
+  <details>
+    <summary>Camera &amp; Rig Overlay</summary>
+    <div class="dbg-sec">
+      <div class="pills">
+        <button data-cam="hero" class="on">Hero</button>
+        <button data-cam="macro">4× Macro</button>
+        <button data-cam="side">Side</button>
+        <button data-cam="top">Top</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="chk-skel" /> Anchors &amp; Cosserat rods <kbd>S</kbd></label>
+    </div>
+  </details>
+
+  <div class="hint">
+    <span><kbd>Drag</kbd> orbit · <kbd>Wheel</kbd> zoom</span>
+    <span><kbd>D</kbd> panel</span>
+  </div>
+  <div id="err"></div>
+</aside>
+
+<div class="bar">
+  <div class="grp">
+    <span class="id"><i class="dot" id="bar-dot"></i><span class="hi" id="bar-name">LADY FERN</span></span>
+    <span class="dim">/</span>
+    <span id="bar-rig">21,969 tris · 523 rods · 240 Hz XPBD</span>
+  </div>
+  <div class="grp">
+    <span id="bar-disp">TIP 0.0 cm</span>
+    <span class="sep"></span>
+    <span id="bar-stretch">STRETCH 0.000%</span>
+    <span class="sep"></span>
+    <span class="hi" id="bar-fps">60.0 FPS</span>
+    <span class="sep"></span>
+    <button id="btn-panel" class="on" type="button">DEBUG</button>
+  </div>
+</div>
+
+<script type="module">
+const params = new URLSearchParams(location.search);
+const INITIAL_PACK = params.get("pack") || "lady_fern";
+const BASE = "/scenes/03-forest-house/botany_v2/quixel_rigged";
+
+// Per-species calibrated physical defaults across all 4 botanical archetypes!
+const SPECIES_DEFAULTS = {
+  // Archetype 1A: Ferns (fibrous vascular rachis arches)
+  lady_fern:             { label: "LADY FERN",              inertia: 1.85, stiffness: 1.55, tipFirmness: 0.82, wingStiff: 2.80, damping: 1.25, airForce: 0.85 },
+  lady_fern_highland:    { label: "LADY FERN (HIGHLAND)",   inertia: 1.85, stiffness: 1.55, tipFirmness: 0.82, wingStiff: 2.80, damping: 1.25, airForce: 0.85 },
+  beech_fern:                 { label: "BEECH FERN",                inertia: 1.55, stiffness: 1.75, tipFirmness: 0.84, wingStiff: 3.10, damping: 1.30, airForce: 0.82 },
+  beech_fern_highland:        { label: "BEECH FERN (HIGHLAND)",     inertia: 1.55, stiffness: 1.75, tipFirmness: 0.84, wingStiff: 3.10, damping: 1.30, airForce: 0.82 },
+  beech_fern_highland_amber:  { label: "BEECH FERN (AMBER HL)",     inertia: 1.55, stiffness: 1.75, tipFirmness: 0.84, wingStiff: 3.10, damping: 1.30, airForce: 0.82 },
+  common_fern:                { label: "COMMON FERN",               inertia: 2.10, stiffness: 1.65, tipFirmness: 0.85, wingStiff: 3.20, damping: 1.20, airForce: 0.85 },
+  common_fern_highland:       { label: "COMMON FERN (HIGHLAND)",    inertia: 2.10, stiffness: 1.65, tipFirmness: 0.85, wingStiff: 3.20, damping: 1.20, airForce: 0.85 },
+  bracken_fern:               { label: "BRACKEN FERN",              inertia: 2.40, stiffness: 2.20, tipFirmness: 0.88, wingStiff: 3.60, damping: 1.35, airForce: 0.78 },
+  bracken_fern_highland:      { label: "BRACKEN (HIGHLAND)",        inertia: 2.40, stiffness: 2.20, tipFirmness: 0.88, wingStiff: 3.60, damping: 1.35, airForce: 0.78 },
+  // Procedural Organic Highland Ferns (Cosserat Morphogenesis Gallery)
+  fern_proc_vase_lady:        { label: "PROC · FOUNTAIN VASE",      inertia: 1.85, stiffness: 1.55, tipFirmness: 0.82, wingStiff: 2.80, damping: 1.25, airForce: 0.85 },
+  fern_proc_mound_beech:      { label: "PROC · SPRAWLING MOUND",    inertia: 1.55, stiffness: 1.75, tipFirmness: 0.84, wingStiff: 3.10, damping: 1.30, airForce: 0.82 },
+  fern_proc_juvenile_beech:   { label: "PROC · JUVENILE TUFT",      inertia: 1.45, stiffness: 1.85, tipFirmness: 0.86, wingStiff: 3.20, damping: 1.30, airForce: 0.80 },
+  fern_proc_windswept_common: { label: "PROC · WIND-SWEPT",         inertia: 2.10, stiffness: 1.65, tipFirmness: 0.85, wingStiff: 3.20, damping: 1.20, airForce: 0.85 },
+  fern_proc_giant_lady:       { label: "PROC · GIANT CROWN",        inertia: 1.95, stiffness: 1.60, tipFirmness: 0.82, wingStiff: 2.80, damping: 1.28, airForce: 0.85 },
+  fern_proc_autumn_common:    { label: "PROC · AUTUMN DROOP",       inertia: 2.10, stiffness: 1.60, tipFirmness: 0.84, wingStiff: 3.20, damping: 1.25, airForce: 0.85 },
+  fern_proc_autumn_amber:     { label: "PROC · AUTUMN AMBER",       inertia: 1.60, stiffness: 1.70, tipFirmness: 0.84, wingStiff: 3.10, damping: 1.30, airForce: 0.82 },
+  // Archetype 1B: Grasses & Meadow (supple independent stalks, high-freq traveling gusts)
+  wild_grass:                 { label: "WILD GRASS",                inertia: 0.85, stiffness: 1.35, tipFirmness: 0.72, wingStiff: 4.50, damping: 1.15, airForce: 0.90 },
+  wild_grass_highland:        { label: "WILD GRASS (HIGHLAND)",     inertia: 0.85, stiffness: 1.35, tipFirmness: 0.72, wingStiff: 4.50, damping: 1.15, airForce: 0.90 },
+  tundra_grass:               { label: "TUNDRA GRASS",              inertia: 0.95, stiffness: 1.55, tipFirmness: 0.76, wingStiff: 4.50, damping: 1.20, airForce: 0.85 },
+  tundra_grass_highland:      { label: "TUNDRA GRASS (OCHRE HL)",   inertia: 0.95, stiffness: 1.55, tipFirmness: 0.76, wingStiff: 4.50, damping: 1.20, airForce: 0.85 },
+  grass_clumps:               { label: "GRASS CLUMPS",              inertia: 0.90, stiffness: 1.50, tipFirmness: 0.76, wingStiff: 4.50, damping: 1.25, airForce: 0.85 },
+  grass_clumps_highland:      { label: "GRASS CLUMPS (HIGHLAND)",   inertia: 0.90, stiffness: 1.50, tipFirmness: 0.76, wingStiff: 4.50, damping: 1.25, airForce: 0.85 },
+  clover_varieties:           { label: "CLOVER",                    inertia: 1.10, stiffness: 1.85, tipFirmness: 0.84, wingStiff: 3.80, damping: 1.35, airForce: 0.75 },
+  clover_varieties_highland:  { label: "SHAMROCK (HIGHLAND)",       inertia: 1.10, stiffness: 1.85, tipFirmness: 0.84, wingStiff: 3.80, damping: 1.35, airForce: 0.75 },
+  // Archetype 2: Woody Shrubs, Canes & Vines (heavy lignified stems + lively bound leaf flutter)
+  blackberry_bramble:         { label: "BLACKBERRY BRAMBLE",        inertia: 2.80, stiffness: 2.60, tipFirmness: 0.86, wingStiff: 2.40, damping: 1.35, airForce: 0.75 },
+  blackberry_bramble_highland:{ label: "BRAMBLE (HIGHLAND)",        inertia: 2.80, stiffness: 2.60, tipFirmness: 0.86, wingStiff: 2.40, damping: 1.35, airForce: 0.75 },
+  english_ivy:                { label: "ENGLISH IVY",               inertia: 2.30, stiffness: 2.40, tipFirmness: 0.85, wingStiff: 2.20, damping: 1.35, airForce: 0.75 },
+  bog_bilberry:               { label: "BOG BILBERRY",              inertia: 2.20, stiffness: 2.80, tipFirmness: 0.88, wingStiff: 2.60, damping: 1.40, airForce: 0.72 },
+  bog_bilberry_highland:      { label: "BOG BILBERRY (HIGHLAND)",   inertia: 2.20, stiffness: 2.80, tipFirmness: 0.88, wingStiff: 2.60, damping: 1.40, airForce: 0.72 },
+  lingonberry:                { label: "LINGONBERRY",               inertia: 2.30, stiffness: 2.90, tipFirmness: 0.88, wingStiff: 2.80, damping: 1.40, airForce: 0.70 },
+  lingonberry_highland:       { label: "LINGONBERRY (HIGHLAND)",    inertia: 2.30, stiffness: 2.90, tipFirmness: 0.88, wingStiff: 2.80, damping: 1.40, airForce: 0.70 },
+  bilberry:                   { label: "BILBERRY",                  inertia: 2.60, stiffness: 2.85, tipFirmness: 0.88, wingStiff: 2.50, damping: 1.40, airForce: 0.72 },
+  bilberry_highland:          { label: "BILBERRY (HIGHLAND)",       inertia: 2.60, stiffness: 2.85, tipFirmness: 0.88, wingStiff: 2.50, damping: 1.40, airForce: 0.72 },
+  dwarf_birch:           { label: "DWARF BIRCH",            inertia: 3.20, stiffness: 3.20, tipFirmness: 0.90, wingStiff: 2.20, damping: 1.35, airForce: 0.70 },
+  // Archetype 3: Full 4-Tier Hierarchical Scottish Highland Trees
+  sitka_sapling:      { label: "SITKA SAPLING (2M · 4-TIER)", inertia: 2.10, stiffness: 2.00, tipFirmness: 0.82, wingStiff: 2.40, damping: 1.55, airForce: 0.90 },
+  sitka_spruce:       { label: "SITKA SPRUCE (6M · 4-TIER)",  inertia: 2.35, stiffness: 2.10, tipFirmness: 0.84, wingStiff: 2.40, damping: 1.70, airForce: 0.95 },
+};
+
+const canvas = document.getElementById("gpu");
+const errEl = document.getElementById("err");
+
+// =============================================================================
+// 1. WEBGPU @compute 240 Hz XPBD COSSERAT-ROD SOLVER
+//    Includes:
+//      - True added-air-mass + through-stem inertial mass distribution (`inertia`)
+//      - Tip-to-root cantilever moment propagation (bend distributes along the whole
+//        arch from lower/mid stem instead of whipping violently at the tip!)
+//      - Rayleigh inter-segment structural velocity coupling (eliminates high-frequency
+//        tip chatter/jerk while preserving weighted ~1.5 Hz elastic frond sway!)
+//      - Hard inextensible distance constraints (alpha = 0 -> ~0.000% stretch!)
+//      - Anisotropic flat-plate aerodynamics + Vogel streamlining + drone ground-effect wall jet
+// =============================================================================
+const COMPUTE_WGSL = /* wgsl */`
+struct SimParams {
+  dtSub        : f32,
+  time         : f32,
+  windSpeed    : f32,
+  gustAmp      : f32,
+  dronePos     : vec4<f32>, // xyz = drone rotor pos (m), w = downwash velocity V0 (m/s, 0=off)
+  impulseDir   : vec4<f32>, // xyz = impulse air velocity (m/s), w = active tier (1 or 2)
+  chainCount   : u32,
+  iterCount    : u32,
+  pad0         : u32,
+  pad1         : u32,
+  tune         : vec4<f32>, // x=stiffnessMult, y=tipFirmness [0..1], z=wingStiffMult, w=dampingMult
+  tune2        : vec4<f32>, // x=airForceMult, y=inertiaMult, z=unused, w=unused
+};
+
+struct RestNode {
+  posInvM : vec4<f32>, // xyz=restPos, w=invMass (0 for root)
+  quat    : vec4<f32>, // xyzw=rest Darboux frame [t, b, n]
+  dirLen  : vec4<f32>, // xyz=restDirLocal (or attachLocal for tier-2 root), w=restLen
+  phys    : vec4<f32>, // x=bitcast<f32>(parent:i32), y=bendCompliance, z=sailArea, w=wingWidth
+};
+
+struct SimNode {
+  posW    : vec4<f32>, // xyz=pos, w=wingAngle (rad)
+  prevW   : vec4<f32>, // xyz=prevPos, w=wingVel (rad/s)
+  velA    : vec4<f32>, // xyz=vel, w=stretchErr
+  quat    : vec4<f32>, // xyzw=current Darboux frame
+};
+
+struct ChainDesc {
+  start : u32,
+  count : u32,
+  tier  : u32,
+  role  : u32, // 0=main stem, 1=sub-branch, 2=lateral pinna rib
+};
+
+@group(0) @binding(0) var<uniform> P : SimParams;
+@group(0) @binding(1) var<storage, read> restNodes : array<RestNode>;
+@group(0) @binding(2) var<storage, read_write> simNodes : array<SimNode>;
+@group(0) @binding(3) var<storage, read> chains : array<ChainDesc>;
+
+fn q_conj(q : vec4<f32>) -> vec4<f32> { return vec4<f32>(-q.xyz, q.w); }
+
+fn q_mul(a : vec4<f32>, b : vec4<f32>) -> vec4<f32> {
+  return vec4<f32>(
+    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+  );
+}
+
+fn q_rot(q : vec4<f32>, v : vec3<f32>) -> vec3<f32> {
+  let u = cross(q.xyz, v);
+  let uu = cross(q.xyz, u);
+  return v + 2.0 * (q.w * u + uu);
+}
+
+fn q_from_to(a_in : vec3<f32>, b_in : vec3<f32>) -> vec4<f32> {
+  let a = normalize(a_in);
+  let b = normalize(b_in);
+  let d = clamp(dot(a, b), -1.0, 1.0);
+  if (d > 0.99999) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+  if (d < -0.99999) {
+    var axis = cross(vec3<f32>(1.0, 0.0, 0.0), a);
+    if (dot(axis, axis) < 1e-4) { axis = cross(vec3<f32>(0.0, 1.0, 0.0), a); }
+    return vec4<f32>(normalize(axis), 0.0);
+  }
+  return normalize(vec4<f32>(cross(a, b), 1.0 + d));
+}
+
+fn q_exp(v : vec3<f32>) -> vec4<f32> {
+  let ang = length(v);
+  if (ang < 1e-6) { return normalize(vec4<f32>(v * 0.5, 1.0)); }
+  let halfA = ang * 0.5;
+  return vec4<f32>(v * (sin(halfA) / ang), cos(halfA));
+}
+
+fn hash3(p : vec3<f32>) -> f32 {
+  let q = fract(p * 0.1031);
+  let r = q + dot(q, q.yzx + 33.33);
+  return fract((r.x + r.y) * r.z);
+}
+
+fn vnoise3(p : vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  // Quintic C2-continuous fade so curl_wind (1st derivative) has ZERO grid-cell kinks!
+  let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let n000 = hash3(i + vec3<f32>(0,0,0));
+  let n100 = hash3(i + vec3<f32>(1,0,0));
+  let n010 = hash3(i + vec3<f32>(0,1,0));
+  let n110 = hash3(i + vec3<f32>(1,1,0));
+  let n001 = hash3(i + vec3<f32>(0,0,1));
+  let n101 = hash3(i + vec3<f32>(1,0,1));
+  let n011 = hash3(i + vec3<f32>(0,1,1));
+  let n111 = hash3(i + vec3<f32>(1,1,1));
+  return mix(
+    mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+    mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+    u.z
+  );
+}
+
+fn fbm3(p : vec3<f32>) -> f32 {
+  return 0.68 * vnoise3(p) + 0.32 * vnoise3(p * 2.03 + vec3<f32>(17.2, 5.4, 9.1));
+}
+
+fn curl_wind(p : vec3<f32>) -> vec3<f32> {
+  let e = 0.10;
+  let o1 = vec3<f32>(31.7, 14.2, 5.9);
+  let o2 = vec3<f32>(67.3, 42.8, 19.4);
+  let dpsi_z_dy = (fbm3(p + o2 + vec3<f32>(0, e, 0)) - fbm3(p + o2 - vec3<f32>(0, e, 0))) / (2.0 * e);
+  let dpsi_y_dz = (fbm3(p + o1 + vec3<f32>(0, 0, e)) - fbm3(p + o1 - vec3<f32>(0, 0, e))) / (2.0 * e);
+  let dpsi_x_dz = (fbm3(p + vec3<f32>(0, 0, e)) - fbm3(p - vec3<f32>(0, 0, e))) / (2.0 * e);
+  let dpsi_z_dx = (fbm3(p + o2 + vec3<f32>(e, 0, 0)) - fbm3(p + o2 - vec3<f32>(e, 0, 0))) / (2.0 * e);
+  let dpsi_y_dx = (fbm3(p + o1 + vec3<f32>(e, 0, 0)) - fbm3(p + o1 - vec3<f32>(e, 0, 0))) / (2.0 * e);
+  let dpsi_x_dy = (fbm3(p + vec3<f32>(0, e, 0)) - fbm3(p - vec3<f32>(0, e, 0))) / (2.0 * e);
+  return vec3<f32>(dpsi_z_dy - dpsi_y_dz, dpsi_x_dz - dpsi_z_dx, dpsi_y_dx - dpsi_x_dy);
+}
+
+fn sample_air_velocity(worldP : vec3<f32>) -> vec3<f32> {
+  let t = P.time;
+  var uAir = vec3<f32>(0.0);
+
+  if (P.windSpeed > 0.001) {
+    let meanDir = normalize(vec3<f32>(0.84, 0.54, 0.0));
+    // Prandtl-von Karman logarithmic forest-floor boundary layer + roughness sublayer (z < 0.22m):
+    // calm sheltered air near wet ground (~10-18% speed), full gusts up at fern/tree height;
+    // drone downwash & ground-effect wall jet below bypass horizontal BL shelter completely!
+    let zH = max(worldP.z, 0.004);
+    let blLog = log(1.0 + zH / 0.045) / log(1.0 + 0.85 / 0.045);
+    let blSub = smoothstep(0.015, 0.28, zH);
+    let bl = clamp(blLog * (0.22 + 0.78 * blSub), 0.04, 1.30);
+    let gustEnv = 0.35 + 1.45 * pow(fbm3(vec3<f32>(dot(worldP.xy, meanDir.xy) * 0.28 - t * 0.36, worldP.y * 0.20, t * 0.09)), 1.45);
+    // Larger, smoother eddy scale (0.85) -> coherent woodland sweeps without high-freq tip buzz!
+    let advP = worldP * 0.85 - meanDir * (t * max(0.7, P.windSpeed * 0.45));
+    let eddy = curl_wind(advP) * (P.gustAmp * 0.50) * bl;
+    let microEddy = curl_wind(worldP * 3.6 - meanDir * (t * 0.85)) * (P.gustAmp * 0.22) * clamp(zH * 4.5, 0.05, 0.55);
+    uAir += meanDir * (P.windSpeed * gustEnv) * bl + eddy + microEddy;
+  }
+
+  let V0 = P.dronePos.w;
+  if (V0 > 0.01) {
+    let jetScale = max(P.tune2.z, 1.0);
+    let rel = worldP - P.dronePos.xyz;
+    let dz = P.dronePos.z - worldP.z;
+    // C1-smooth vertical actuator-disk envelope (ZERO discrete step cliff as tips pass near rotor plane!)
+    let vertEnv = smoothstep(-0.36 * jetScale, 0.10 * jetScale, dz);
+    if (vertEnv > 0.0001) {
+      let r = length(rel.xy);
+      let rSmooth = smoothstep(0.0, 0.05 * jetScale, r);
+      let rDir = (rel.xy / max(r, 1e-4)) * rSmooth;
+      let swirlDir = vec2<f32>(-rDir.y, rDir.x);
+      let dzPos = max(dz, 0.0);
+      let Rjet = (0.30 + 0.22 * (dzPos / jetScale)) * jetScale;
+      let core = exp(-(r * r) / (Rjet * Rjet)) * exp(-dzPos * (0.50 / jetScale));
+      let groundProx = exp(-max(worldP.z, 0.0) / (0.26 * jetScale));
+      let axial = -V0 * core * (1.0 - 0.55 * groundProx);
+      let rNorm = r / (Rjet * 1.45);
+      let wallProfile = (1.65 * rNorm) * exp(-0.5 * rNorm * rNorm) * (0.45 + 0.85 * groundProx) * exp(-dzPos * (0.42 / jetScale));
+      let radVel = V0 * 0.90 * wallProfile;
+      let swirlVel = V0 * 0.24 * core * (r / Rjet);
+      let wakeTurb = curl_wind(worldP * (1.4 / sqrt(jetScale)) + vec3<f32>(0.0, 0.0, t * 1.6)) * (V0 * 0.045 * (core + wallProfile));
+      uAir += (vec3<f32>(rDir.x * radVel + swirlDir.x * swirlVel, rDir.y * radVel + swirlDir.y * swirlVel, axial) + wakeTurb) * vertEnv;
+    }
+  }
+
+  uAir += P.impulseDir.xyz;
+  return uAir;
+}
+
+@compute @workgroup_size(64)
+fn step_xpbd(@builtin(global_invocation_id) gid : vec3<u32>) {
+  let cid = gid.x;
+  if (cid >= P.chainCount) { return; }
+  let ch = chains[cid];
+  let activeTier = u32(round(P.impulseDir.w));
+  if (ch.tier != activeTier) { return; }
+
+  let start = ch.start;
+  let K = ch.count;
+  if (K < 2u || K > 16u) { return; }
+  let dt = P.dtSub;
+  let stiffMult = max(P.tune.x, 0.05);
+  let tipFirm   = P.tune.y;
+  let wingStiff = max(P.tune.z, 0.10);
+  let dampMult  = max(P.tune.w, 0.10);
+  let aeroMult  = max(P.tune2.x, 0.0);
+  let inertiaM  = max(P.tune2.y, 0.20);
+
+  // 1. Update root anchor (k=0)
+  //    State layout in simNodes[idx]:
+  //      posW.xyz  = world position p_k (exact FK -> 0.000000% stretch ALWAYS!)
+  //      posW.w    = lateral pinna wing-fold angle wAng (rad)
+  //      prevW.xyz = generalized 3D bend-twist angle theta_k (rad, in parent Darboux frame)
+  //      prevW.w   = lateral wing angular velocity wVel (rad/s)
+  //      velA.xyz  = generalized 3D angular velocity omega_k (rad/s, in parent Darboux frame)
+  //      velA.w    = segment stretch error (0.000000 by exact FK!)
+  //      quat      = world Darboux orientation q_k
+  let r0 = restNodes[start];
+  let parent0 = bitcast<i32>(r0.phys.x);
+  var pChain   : array<vec3<f32>, 16>;
+  var qChain   : array<vec4<f32>, 16>;
+  var vChain   : array<vec3<f32>, 16>;
+  var wWorld   : array<vec3<f32>, 16>;
+  var fAeroArr : array<vec3<f32>, 16>;
+  var mArr     : array<f32, 16>;
+  var vnArr    : array<f32, 16>;
+
+  if (parent0 < 0) {
+    pChain[0] = r0.posInvM.xyz;
+    qChain[0] = r0.quat;
+    vChain[0] = vec3<f32>(0.0);
+    wWorld[0] = vec3<f32>(0.0);
+  } else {
+    let pIdx = u32(parent0);
+    let pSim = simNodes[pIdx];
+    let pRest = restNodes[pIdx];
+    let dq = q_mul(pSim.quat, q_conj(pRest.quat));
+    pChain[0] = pSim.posW.xyz + q_rot(pSim.quat, r0.dirLen.xyz);
+    qChain[0] = normalize(q_mul(dq, r0.quat));
+    // Propagate parent root velocity smoothly so lateral pinnae trail & streamline naturally when the main rachis whips!
+    let prevRoot = simNodes[start].prevW.xyz;
+    let vRoot = clamp((pChain[0] - prevRoot) / max(dt, 1e-4), vec3<f32>(-5.0), vec3<f32>(5.0));
+    vChain[0] = vRoot * 0.65;
+    wWorld[0] = vec3<f32>(0.0);
+  }
+  simNodes[start].posW  = vec4<f32>(pChain[0], 0.0);
+  simNodes[start].prevW = vec4<f32>(pChain[0], 0.0);
+  simNodes[start].velA  = vec4<f32>(0.0);
+  simNodes[start].quat  = qChain[0];
+
+  // 2. Forward Kinematics + Exact Rigid-Body Segment Velocities from current (theta, omega)
+  for (var k = 1u; k < K; k++) {
+    let idx = start + k;
+    let rn = restNodes[idx];
+    let pr = restNodes[idx - 1u];
+    let sn = simNodes[idx];
+    let theta = sn.prevW.xyz;
+    let omega = sn.velA.xyz;
+    let L = rn.dirLen.w;
+
+    let qBend = q_exp(theta);
+    let qJoint = normalize(q_mul(qChain[k - 1u], qBend));
+    let segVec = q_rot(qJoint, rn.dirLen.xyz) * L;
+    pChain[k] = pChain[k - 1u] + segVec;
+    let qRelRest = q_mul(q_conj(pr.quat), rn.quat);
+    qChain[k] = normalize(q_mul(qJoint, qRelRest));
+
+    // Exact articulated chain velocity propagation (ZERO finite-difference noise!)
+    wWorld[k] = wWorld[k - 1u] + q_rot(qChain[k - 1u], omega);
+    vChain[k] = vChain[k - 1u] + cross(wWorld[k], segVec);
+  }
+
+  // 3. Evaluate True Anisotropic Leaf Aerodynamic Force + Added-Air-Mass Inertia per node
+  let rhoAir = 1.225;
+  for (var k = 1u; k < K; k++) {
+    let idx = start + k;
+    let rn = restNodes[idx];
+    let nLeaf = normalize(q_rot(qChain[k], vec3<f32>(0.0, 0.0, 1.0)));
+    let uAir = sample_air_velocity(pChain[k]);
+    let vRel = uAir - vChain[k];
+
+    let vn = dot(vRel, nLeaf);
+    let vt = vRel - nLeaf * vn;
+    let vtLen = length(vt);
+    let area = rn.phys.z;
+    // Anisotropic pressure drag + skin friction (naturally yields Vogel streamlining + aero damping!)
+    var fAero = (0.5 * rhoAir * area * aeroMult) * (1.42 * vn * abs(vn) * nLeaf + 0.22 * vtLen * vt);
+
+    // Smooth C1 mossy-ground contact cushion force (NEVER pushes low/creeping plants above their own natural rest height!)
+    let floorZ = min(0.045, rn.posInvM.z - 0.004);
+    let gPen = max(0.0, floorZ - pChain[k].z);
+    if (gPen > 0.0) {
+      let gDamp = smoothstep(floorZ + 0.015, floorZ - 0.025, pChain[k].z) * max(-vChain[k].z, 0.0) * 1.25;
+      fAero.z += gPen * gPen * 420.0 + gDamp;
+    }
+
+    // Scale-invariant physical mass + added-air-mass cylinder (de Langre 2008):
+    // Strictly proportional to real leaf/stem area & width (ZERO fixed gram floor!) so 10cm clover,
+    // 30cm grass, 1m ferns, and 2m brambles ALL have accurate physical inertia!
+    let rawM = 1.0 / max(rn.posInvM.w, 1.0);
+    let L = rn.dirLen.w;
+    let addedAirM = 1.225 * area * max(rn.phys.w * 0.32, L * 0.06);
+    mArr[k] = max(rawM + addedAirM, 0.00004) * inertiaM;
+    fAeroArr[k] = fAero;
+    vnArr[k] = vn;
+  }
+
+  // 4. Exact Newton-Euler Backward Cantilever Torque & Rotational Inertia Sweep (Tip -> Root!)
+  var thetaNew : array<vec3<f32>, 16>;
+  var omegaNew : array<vec3<f32>, 16>;
+
+  for (var k = 1u; k < K; k++) {
+    let idx = start + k;
+    let rn = restNodes[idx];
+    let sn = simNodes[idx];
+    var theta = sn.prevW.xyz;
+    var omega = sn.velA.xyz;
+    let pivot = pChain[k - 1u];
+    let L = rn.dirLen.w;
+    let sFrac = f32(k) / f32(max(K - 1u, 1u));
+
+    var tauWorld = vec3<f32>(0.0);
+    var iEff = mArr[k] * L * L * 0.85 + 1e-8;
+    for (var j = k; j < K; j++) {
+      let r = pChain[j] - pivot;
+      tauWorld += cross(r, fAeroArr[j]);
+      iEff += mArr[j] * dot(r, r);
+    }
+
+    // Transform external torque into parent Darboux frame
+    var tauLocal = q_rot(q_conj(qChain[k - 1u]), tauWorld);
+    var omegaN : f32;
+    var zeta   : f32;
+    var thMax  : f32;
+
+    if (ch.role == 2u) {
+      // Multi-axis lateral pinna rib: stiffer & higher-frequency than main rachis,
+      // anisotropic flat-rib compliance (soft out-of-plane curl around y, firmer in-plane sweep around z, crisp axial torsion x)!
+      tauLocal.x *= 0.45;
+      tauLocal.z *= 0.58;
+      let pinScale = clamp(4.0 / f32(max(K, 3u)), 0.85, 1.35);
+      omegaN = (12.8 * sqrt(wingStiff) * pinScale) * (1.0 + 0.80 * tipFirm * sFrac * sFrac);
+      zeta   = (0.42 * dampMult) * (1.0 + 0.25 * tipFirm * sFrac);
+      thMax  = mix(0.26, 0.15, tipFirm * sFrac);
+    } else if (ch.role == 3u) {
+      // Tier-1 Tree Trunk: slow heavy ~0.6 Hz timber beam; strong buttress base, gentle elastic crown sway!
+      // Upper trunk receives aggregate canopy drag from its attached bough whorls
+      tauLocal *= (1.0 + 6.5 * smoothstep(0.15, 0.90, sFrac));
+      tauLocal.x *= 0.15;
+      let rStiff = clamp(rn.phys.y, 0.30, 1.50);
+      omegaN = (3.8 * sqrt(stiffMult) * (0.65 + 0.55 * rStiff)) * (1.25 - 0.35 * sFrac);
+      zeta   = (0.36 * dampMult);
+      thMax  = mix(0.035, 0.085, sFrac);
+    } else if (ch.role == 4u) {
+      // Tier-2 Primary Tree Bough: cantilevered woody bough (~1.3 Hz heavy bounce + downwind sweep)
+      tauLocal.x *= 0.22;
+      let rStiff = clamp(rn.phys.y, 0.35, 1.40);
+      omegaN = (7.2 * sqrt(stiffMult) * (0.70 + 0.45 * rStiff)) * (1.0 + 0.45 * tipFirm * sFrac * sFrac);
+      zeta   = (0.38 * dampMult);
+      thMax  = mix(0.14, 0.11, sFrac);
+    } else if (ch.role == 5u) {
+      // Tier-3 Secondary Tree Limb: springy forked sub-branch (~2.2 Hz)
+      tauLocal.x *= 0.28;
+      omegaN = (10.8 * sqrt(stiffMult)) * (1.0 + 0.55 * tipFirm * sFrac * sFrac);
+      zeta   = (0.40 * dampMult);
+      thMax  = mix(0.22, 0.16, sFrac);
+    } else if (ch.role == 6u) {
+      // Tier-4 Foliage Twig Spray: crisp 3D Sitka needle fan (~3.5 Hz, controlled by Pinna / edge stiff)
+      tauLocal.x *= 0.42;
+      tauLocal.z *= 0.65;
+      omegaN = (13.6 * sqrt(wingStiff)) * (1.0 + 0.60 * tipFirm * sFrac);
+      zeta   = (0.44 * dampMult);
+      thMax  = mix(0.28, 0.18, sFrac);
+    } else {
+      // Main understory stem / woody shrub sub-branch: stems resist axial twist stiffer than bend
+      tauLocal.x *= 0.32;
+      let chainScale = clamp(9.0 / f32(max(K, 3u)), 0.80, 1.35);
+      omegaN = (9.6 * sqrt(stiffMult) * chainScale) * (1.0 + 1.35 * tipFirm * sFrac * sFrac);
+      zeta   = (0.34 * dampMult) * (1.0 + 0.35 * tipFirm * sFrac);
+      thMax  = mix(0.32, 0.18, tipFirm * sFrac);
+    }
+
+    var alphaExt = tauLocal / max(iEff, 1e-5);
+    let aExtLen = length(alphaExt);
+    if (aExtLen > 220.0) { alphaExt *= 220.0 / aExtLen; }
+    // Smooth C-infinity hyperelastic strain-hardening (bounded <= 32x -> unconditionally NaN-free for any plant size!)
+    let thRatio = min(length(theta) / max(thMax, 0.05), 1.8);
+    let r2 = thRatio * thRatio;
+    let nonlinStiff = min(1.0 + 4.0 * r2 * r2, 32.0);
+    let kOverI = (omegaN * omegaN) * nonlinStiff;
+    let cOverI = (2.0 * zeta * omegaN) * sqrt(nonlinStiff);
+
+    // Unconditionally stable implicit Euler on the smoothly strain-hardening Cosserat ODE!
+    let denom = 1.0 + dt * cOverI + dt * dt * kOverI;
+    omega = (omega + dt * (alphaExt - kOverI * theta)) / denom;
+    let wLen = length(omega);
+    if (wLen > 24.0) { omega *= 24.0 / wLen; }
+    theta = theta + omega * dt;
+    let thNewLen = length(theta);
+    if (thNewLen > 0.85) { theta *= 0.85 / thNewLen; }
+
+    thetaNew[k] = theta;
+    omegaNew[k] = omega;
+  }
+
+  // 5. Final Exact Forward Kinematics (ZERO discontinuous teleports — ground contact is continuous in Step 3!)
+  for (var k = 1u; k < K; k++) {
+    let idx = start + k;
+    let rn = restNodes[idx];
+    let pr = restNodes[idx - 1u];
+    var sn = simNodes[idx];
+    let L = rn.dirLen.w;
+
+    let theta = thetaNew[k];
+    let omega = omegaNew[k];
+    let qBend = q_exp(theta);
+    let qJoint = normalize(q_mul(qChain[k - 1u], qBend));
+    let segVec = q_rot(qJoint, rn.dirLen.xyz) * L;
+    let pos = pChain[k - 1u] + segVec;
+
+    pChain[k] = pos;
+    let qRelRest = q_mul(q_conj(pr.quat), rn.quat);
+    qChain[k] = normalize(q_mul(qJoint, qRelRest));
+
+    // Crisp lateral pinna wing-fold oscillator (isometric rotation around rachis)
+    var wAng = sn.posW.w;
+    var wVel = sn.prevW.w;
+    let wStiff = 120.0 * wingStiff;
+    let wDamp  = 14.0 * sqrt(wingStiff) * dampMult;
+    let wMax   = clamp(0.18 / sqrt(max(wingStiff, 0.25)), 0.03, 0.22);
+    let vn = vnArr[k];
+    let wForce = clamp(vn * abs(vn) * 0.12 * aeroMult, -10.0, 10.0);
+    let wDenom = 1.0 + dt * wDamp + dt * dt * wStiff;
+    wVel = (wVel + dt * (wForce - wStiff * wAng)) / wDenom;
+    wAng = clamp(wAng + wVel * dt, -wMax, wMax);
+
+    let stretchErr = abs(length(pos - pChain[k - 1u]) - L) / max(L, 1e-4);
+    sn.posW  = vec4<f32>(pos, wAng);
+    sn.prevW = vec4<f32>(theta, wVel);
+    sn.velA  = vec4<f32>(omega, stretchErr);
+    sn.quat  = qChain[k];
+    simNodes[idx] = sn;
+  }
+}
+`;
+
+// =============================================================================
+// 2. RENDER SHADER: Zero-Stretch Dual-Frame Darboux Skinning + Heitz Smith-GGX
+// =============================================================================
+const RENDER_WGSL = /* wgsl */`
+struct CamUniforms {
+  mvp      : mat4x4<f32>,
+  camPos   : vec4<f32>,
+  sunDir   : vec4<f32>,
+  sunCol   : vec4<f32>,
+  dronePos : vec4<f32>,
+  params   : vec4<f32>,
+};
+struct RigVert {
+  loc0W0   : vec4<f32>, // xyz = local pos in i0, w = w0
+  loc1W1   : vec4<f32>, // xyz = local pos in i1, w = w1
+  loc2W2   : vec4<f32>, // xyz = local pos in i2, w = w2
+  loc3Lat  : vec4<f32>, // xyz = local pos in i3, w = latFrac (for legacy 1D edge flutter on non-pinna species)
+  nrm0U    : vec4<f32>, // xyz = world rest normal, w = uv.x
+  vIdx     : vec4<f32>, // x = uv.y, y = bitcast(i0 | i1<<16), z = bitcast(i2 | i3<<16), w = w3
+};
+struct RestNode {
+  posInvM : vec4<f32>,
+  quat    : vec4<f32>,
+  dirLen  : vec4<f32>,
+  phys    : vec4<f32>,
+};
+struct SimNode {
+  posW  : vec4<f32>,
+  prevW : vec4<f32>,
+  velA  : vec4<f32>,
+  quat  : vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> U : CamUniforms;
+@group(0) @binding(1) var samp : sampler;
+@group(0) @binding(2) var tAlb : texture_2d<f32>;
+@group(0) @binding(3) var tNrm : texture_2d<f32>;
+@group(0) @binding(4) var tOrt : texture_2d<f32>;
+@group(0) @binding(5) var<storage, read> verts : array<RigVert>;
+@group(0) @binding(6) var<storage, read> simNodes : array<SimNode>;
+@group(0) @binding(7) var<storage, read> restNodes : array<RestNode>;
+
+struct VSOut {
+  @builtin(position) clip : vec4<f32>,
+  @location(0) wPos : vec3<f32>,
+  @location(1) wNrm : vec3<f32>,
+  @location(2) uv   : vec2<f32>,
+  @location(3) bakedMeta : vec2<f32>, // x = baked 3D skyVis (-1 if unbaked understory), y = explicit matId (1=bark, 0=foliage)
+};
+
+fn q_conj(q : vec4<f32>) -> vec4<f32> { return vec4<f32>(-q.xyz, q.w); }
+
+fn q_mul(a : vec4<f32>, b : vec4<f32>) -> vec4<f32> {
+  return vec4<f32>(
+    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+  );
+}
+
+fn q_rot(q : vec4<f32>, v : vec3<f32>) -> vec3<f32> {
+  let u = cross(q.xyz, v);
+  let uu = cross(q.xyz, u);
+  return v + 2.0 * (q.w * u + uu);
+}
+
+fn apply_wing_fold(loc : vec3<f32>, wingAngle : f32, latFrac : f32) -> vec3<f32> {
+  let ang = wingAngle * latFrac * sign(loc.y);
+  let ca = cos(ang);
+  let sa = sin(ang);
+  return vec3<f32>(loc.x, loc.y * ca - loc.z * sa, loc.y * sa + loc.z * ca);
+}
+
+@vertex fn vs_main(@builtin(vertex_index) vid : u32) -> VSOut {
+  var o : VSOut;
+  let v = verts[vid];
+  let p01 = bitcast<u32>(v.vIdx.y);
+  let p23 = bitcast<u32>(v.vIdx.z);
+  let i0 = p01 & 0xFFFFu;
+  let i1 = p01 >> 16u;
+  let i2 = p23 & 0xFFFFu;
+  let i3 = p23 >> 16u;
+  let w0 = v.loc0W0.w;
+  let w1 = v.loc1W1.w;
+  let w2 = v.loc2W2.w;
+  let w3 = v.vIdx.w;
+  let lat = v.loc3Lat.w;
+
+  let n0 = simNodes[i0];
+  let n1 = simNodes[i1];
+
+  let l0 = apply_wing_fold(v.loc0W0.xyz, n0.posW.w, lat);
+  let l1 = apply_wing_fold(v.loc1W1.xyz, n1.posW.w, lat);
+
+  var wp = (n0.posW.xyz + q_rot(n0.quat, l0)) * w0 + (n1.posW.xyz + q_rot(n1.quat, l1)) * w1;
+  let dq0 = q_mul(n0.quat, q_conj(restNodes[i0].quat));
+  var dq1 = q_mul(n1.quat, q_conj(restNodes[i1].quat));
+  if (dot(dq0, dq1) < 0.0) { dq1 = -dq1; }
+  var dqBlend = dq0 * w0 + dq1 * w1;
+
+  if (w2 + w3 > 1e-5) {
+    let n2 = simNodes[i2];
+    let n3 = simNodes[i3];
+    wp += (n2.posW.xyz + q_rot(n2.quat, v.loc2W2.xyz)) * w2 + (n3.posW.xyz + q_rot(n3.quat, v.loc3Lat.xyz)) * w3;
+    var dq2 = q_mul(n2.quat, q_conj(restNodes[i2].quat));
+    var dq3 = q_mul(n3.quat, q_conj(restNodes[i3].quat));
+    if (dot(dq0, dq2) < 0.0) { dq2 = -dq2; }
+    if (dot(dq0, dq3) < 0.0) { dq3 = -dq3; }
+    dqBlend += dq2 * w2 + dq3 * w3;
+  }
+
+  let dqNorm = normalize(dqBlend);
+  o.clip = U.mvp * vec4<f32>(wp, 1.0);
+  o.wPos = wp;
+  o.wNrm = normalize(q_rot(dqNorm, v.nrm0U.xyz));
+  o.uv = vec2<f32>(v.nrm0U.w, v.vIdx.x);
+  let hasBaked = (w2 + w3 < 1e-5) && (abs(v.loc2W2.z - 1.0) < 0.01);
+  o.bakedMeta = select(vec2<f32>(-1.0, 0.0), vec2<f32>(clamp(v.loc2W2.x, 0.05, 1.0), v.loc2W2.y), hasBaked);
+  return o;
+}
+
+fn perturb_normal(N : vec3<f32>, p : vec3<f32>, uv : vec2<f32>, mapN : vec3<f32>) -> vec3<f32> {
+  let dp1 = dpdx(p);
+  let dp2 = dpdy(p);
+  let duv1 = dpdx(uv);
+  let duv2 = dpdy(uv);
+  let dp2perp = cross(dp2, N);
+  let dp1perp = cross(N, dp1);
+  let T = dp2perp * duv1.x + dp1perp * duv2.x;
+  let B = dp2perp * duv1.y + dp1perp * duv2.y;
+  let invmax = inverseSqrt(max(dot(T, T), dot(B, B)) + 1e-10);
+  let TBN = mat3x3<f32>(T * invmax, B * invmax, N);
+  return normalize(TBN * mapN);
+}
+
+fn charlie_sheen(roughness : f32, NoH : f32) -> f32 {
+  let a = max(roughness * roughness, 0.08);
+  let invA = 1.0 / a;
+  let sin2h = max(1.0 - NoH * NoH, 0.0078125);
+  return (2.0 + invA) * pow(sin2h, invA * 0.5) / 6.2831853;
+}
+
+fn agx_tonemap(x : vec3<f32>) -> vec3<f32> {
+  let m_in = mat3x3<f32>(
+    0.84247906, 0.04232824, 0.04237565,
+    0.07843360, 0.87846864, 0.07843360,
+    0.07922375, 0.07916613, 0.87914297
+  );
+  let m_out = mat3x3<f32>(
+     1.19687900, -0.05289685, -0.05297163,
+    -0.09802088,  1.15190313, -0.09804345,
+    -0.09902975, -0.09896118,  1.15107367
+  );
+  var v = max(m_in * max(x, vec3<f32>(1e-5)), vec3<f32>(1e-10));
+  v = clamp((log2(v) + 12.47393) / 16.5, vec3<f32>(0.0), vec3<f32>(1.0));
+  let v2 = v * v;
+  let v4 = v2 * v2;
+  v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+  return clamp(m_out * v, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+struct FragOut {
+  @location(0) hdr  : vec4<f32>, // un-premultiplied linear HDR rgb; a = alphaToCoverage mask
+  @location(1) linZ : vec4<f32>, // x = linear camera distance (m), y = valid mask, z = hasBaked, w = exact resolved MSAA coverage
+};
+
+@fragment fn fs_main(in : VSOut, @builtin(front_facing) isFront : bool) -> FragOut {
+  let uv0 = in.uv;
+  let dUVx = dpdx(uv0);
+  let dUVy = dpdy(uv0);
+  let dp1 = dpdx(in.wPos);
+  let dp2 = dpdy(in.wPos);
+
+  var N = normalize(in.wNrm);
+  if (!isFront) { N = -N; }
+  // True orthonormal Gram-Schmidt tangent frame (T, B, N) with safe vertical fallback & signed handedness
+  let dp2perp = cross(dp2, N);
+  let dp1perp = cross(N, dp1);
+  let Traw = dp2perp * dUVx.x + dp1perp * dUVy.x;
+  let Braw = dp2perp * dUVx.y + dp1perp * dUVy.y;
+  let Tlen = length(Traw);
+  let Blen = length(Braw);
+  let upFallback = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(N.z) > 0.99);
+  var T = select(normalize(cross(N, upFallback)), Traw / max(Tlen, 1e-6), Tlen > 1e-6);
+  T = normalize(T - N * dot(T, N));
+  let Bortho = normalize(cross(N, T));
+  let hand = select(1.0, select(-1.0, 1.0, dot(Bortho, Braw) >= 0.0), Blen > 1e-6);
+  let B = Bortho * hand;
+  let TBN = mat3x3<f32>(T, B, N);
+
+  let camVec = U.camPos.xyz - in.wPos;
+  let camDist = length(camVec);
+  let V = camVec / max(camDist, 1e-4);
+  let L = normalize(U.sunDir.xyz);
+
+  // Sample ORTH (R=Opacity, G=Roughness, B=Translucency, A=Height map when packed < 0.995!)
+  var ort = textureSampleGrad(tOrt, samp, uv0, dUVx, dUVy);
+  let hasBaked = in.bakedMeta.x >= 0.0;
+  let barkFallback = (ort.r > 0.98) && (ort.b < 0.05) && (ort.a < 0.995);
+  let isBark = select(barkFallback, (in.bakedMeta.y > 0.5), hasBaked);
+  var uv = uv0;
+  var cavityAO = 1.0;
+  var pomShadow = 1.0;
+
+  // 12-Step Steep Parallax Occlusion Mapping (POM) + 6-Step Directional Light Self-Shadowing on thick 3D bark/wood!
+  if (isBark && ort.a < 0.995) {
+    let vTan = normalize(vec3<f32>(dot(V, T), dot(V, B), max(dot(V, N), 0.22)));
+    let pomScale = 0.036;
+    let stepD = 1.0 / 12.0;
+    let deltaUV = vec2<f32>(vTan.x * 0.5, vTan.y) * (pomScale / max(vTan.z, 0.28)) * stepD;
+    var curUV = uv0;
+    var curLayer = 1.0;
+    var hVal = ort.a;
+    var prevUV = curUV;
+    var prevH = hVal;
+    for (var s = 0; s < 12; s++) {
+      if (curLayer <= hVal) { break; }
+      prevUV = curUV;
+      prevH = hVal;
+      curUV -= deltaUV;
+      curUV.x = clamp(curUV.x, 0.006, 0.494);
+      curLayer -= stepD;
+      hVal = textureSampleGrad(tOrt, samp, curUV, dUVx, dUVy).a;
+    }
+    let afterD = hVal - curLayer;
+    let beforeD = prevH - (curLayer + stepD);
+    let wt = clamp(afterD / max(afterD - beforeD, 1e-4), 0.0, 1.0);
+    uv = mix(curUV, prevUV, wt);
+    uv.x = clamp(uv.x, 0.006, 0.494);
+    ort = textureSampleGrad(tOrt, samp, uv, dUVx, dUVy);
+
+    // 6-step directional light-ray self-shadowing across bark ridges & cracks!
+    let lDirUp = normalize(mix(L, vec3<f32>(0.15, -0.15, 0.98), 0.45));
+    let lTan = vec3<f32>(dot(lDirUp, T), dot(lDirUp, B), max(dot(lDirUp, N), 0.20));
+    let shStep = vec2<f32>(lTan.x * 0.5, lTan.y) * (pomScale * 0.85 / max(lTan.z, 0.30)) / 6.0;
+    var shOcc = 0.0;
+    var shUV = uv;
+    let hBase = ort.a;
+    for (var k = 1; k <= 6; k++) {
+      shUV += shStep;
+      shUV.x = clamp(shUV.x, 0.006, 0.494);
+      let hSample = textureSampleGrad(tOrt, samp, shUV, dUVx, dUVy).a;
+      let rayH = hBase + f32(k) * (1.0 - hBase) / 6.5;
+      shOcc = max(shOcc, clamp((hSample - rayH) * 2.8, 0.0, 1.0));
+    }
+    pomShadow = 1.0 - 0.62 * shOcc;
+    cavityAO = mix(0.28, 1.08, smoothstep(0.05, 0.78, ort.a));
+  }
+
+  let albS = textureSampleGrad(tAlb, samp, uv, dUVx, dUVy).rgb;
+  let nRaw = textureSampleGrad(tNrm, samp, uv, dUVx, dUVy).rgb * 2.0 - 1.0;
+  let opacity = ort.r;
+  let roughMap = ort.g;
+  let transMap = select(ort.b, 0.0, isBark);
+
+  // Hardware 4x MSAA Alpha-to-Coverage with derivative-normalized crispness (ZERO salt-and-pepper noise!)
+  let cov = select(clamp((opacity - 0.36) / max(fwidth(opacity), 0.07) + 0.5, 0.0, 1.0), 1.0, isBark);
+  if (cov < 0.02) { discard; }
+
+  // Toksvig normal-variance roughness broadening: kills distant needle specular sparkle while keeping macro crisp!
+  let nLen = clamp(length(nRaw), 0.20, 1.0);
+  let tokVar = clamp((1.0 - nLen) * 1.40, 0.0, 0.52);
+
+  // Single un-doubled bark normal gain (atlas bark normal is un-amplified 1.0x Marso normal!)
+  let nStrength = select(mix(0.55, 1.10, nLen), 1.25, isBark);
+  let nScaled = normalize(vec3<f32>(nRaw.x * nStrength, -nRaw.y * nStrength, max(nRaw.z, 0.20)));
+  let pN = normalize(TBN * nScaled);
+
+  let H = normalize(V + L);
+  let isScene03 = U.params.w > 0.5;
+  let plantR = max(U.sunDir.w, 0.40);
+  let plantH = max(U.sunCol.w, 0.45);
+
+  // Physically calibrated linear albedo (NO compensating color crushes; bark NEVER gets green leaf tint!)
+  var albedo = pow(max(albS, vec3<f32>(0.001)), vec3<f32>(2.2));
+  if (isBark) {
+    if (isScene03) {
+      // Wet Highland spruce bark matching plate.jpg's dark plum-charcoal trunks (mean ~19,16,17)
+      albedo *= vec3<f32>(0.76, 0.65, 0.72);
+    } else {
+      albedo *= vec3<f32>(0.90, 0.86, 0.85);
+    }
+  } else if (hasBaked) {
+    // Sitka foliage atlas is already calibrated to wet Highland olive-pine (R > B);
+    // undersides carry Sitka's real cool blue-white glaucous stomatal bands (subtle, never brighter than top!)
+    if (!isFront) {
+      let lum = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+      albedo = mix(albedo, vec3<f32>(lum) * vec3<f32>(0.78, 0.86, 0.92), 0.24);
+    }
+  } else {
+    // Quixel understory flora
+    albedo *= vec3<f32>(0.94, 0.98, 0.90);
+    if (!isFront) { albedo *= vec3<f32>(0.90, 0.96, 0.88); }
+    if (isScene03) { albedo *= vec3<f32>(0.72, 0.80, 0.84); }
+  }
+  albedo *= cavityAO;
+
+  let baseRough = clamp(select(roughMap + 0.10, roughMap, isFront), 0.18, 0.94);
+  let wetRough = select(baseRough, min(baseRough, mix(baseRough, 0.36, 0.30)), isScene03);
+  let rough = clamp(sqrt(wetRough * wetRough + tokVar), 0.19, 0.96);
+
+  let NoL = max(dot(pN, L), 0.0);
+  let NoV = max(dot(pN, V), 0.001);
+  let NoH = max(dot(pN, H), 0.0);
+  let VoH = max(dot(V, H), 0.0);
+
+  let a = rough * rough;
+  let a2 = a * a;
+  let d = (NoH * NoH) * (a2 - 1.0) + 1.0;
+  let D = a2 / (3.14159265 * d * d + 1e-6);
+  let visV = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2);
+  let visL = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
+  let Vis = 0.5 / max(visV + visL, 1e-4);
+  let F0 = select(0.025, 0.036, isScene03);
+  let F = F0 + (1.0 - F0) * pow(1.0 - VoH, 5.0);
+  let spec = D * Vis * F;
+  let sheen = charlie_sheen(0.78, NoH) * (1.0 - NoV) * 0.012 * NoL;
+
+  // True 24-ray 3D voxel-baked canopy sky visibility on trees; smooth shell AO on understory plants!
+  let hFrac = clamp(in.wPos.z / plantH, 0.0, 1.0);
+  let rShell = plantR * select(1.0, clamp(1.06 - 0.80 * hFrac, 0.24, 1.02), plantH > 2.0);
+  let shellFrac = clamp(length(in.wPos.xy) / max(rShell, 0.22), 0.0, 1.15);
+  let groundAO = smoothstep(0.0, min(0.30, plantH * 0.14), in.wPos.z);
+  let coreAO = clamp(0.24 + 0.76 * smoothstep(0.08, 0.92, shellFrac), 0.24, 1.0);
+  let canopyAO = select(coreAO, clamp(pow(in.bakedMeta.x, 1.12), select(0.06, 0.16, isBark), 1.0), hasBaked);
+  let skyVis = clamp(0.32 + 0.68 * pN.z, 0.0, 1.0);
+
+  var lin : vec3<f32>;
+  if (isScene03) {
+    // Multi-Bounce Scottish Highland GI matching plate.jpg:
+    //  - Overhead (+Z): bright misty slate-white overcast cloud dome
+    //  - Horizon (0): dark wet spruce forest surround
+    //  - Ground (-Z): dark damp bracken & moss floor bounce (undersides ALWAYS darker than tops!)
+    let zenithCol  = vec3<f32>(0.52, 0.57, 0.61);
+    let horizonCol = vec3<f32>(0.12, 0.14, 0.13);
+    let floorCol   = vec3<f32>(0.055, 0.044, 0.032);
+    let giEnv = select(
+      mix(horizonCol, floorCol, clamp(-pN.z, 0.0, 1.0)),
+      mix(horizonCol, zenithCol, pow(clamp(pN.z, 0.0, 1.0), 0.85)),
+      pN.z >= 0.0
+    );
+    let softSun = vec3<f32>(0.58, 0.63, 0.67) * pomShadow;
+    let ao3 = clamp(canopyAO * mix(0.60, 1.0, groundAO), select(0.05, 0.14, isBark), 1.0);
+
+    // Roughness-attenuated wet Highland rain sheen on glossy waxy fern laminae, upward needle tips & wet bark fissures
+    let R = reflect(-V, pN);
+    let skyRefl = mix(floorCol, zenithCol, smoothstep(-0.15, 0.85, R.z));
+    let roughAtten = max(1.0 - rough, 0.0);
+    let Fview = F0 + (max(roughAtten * 0.50, F0) - F0) * pow(1.0 - NoV, 3.6);
+    // Physical water-film clearcoat reflection of bright overcast Scottish sky dome on glossy wet leaves (rough < 0.42)
+    let wetFilm = smoothstep(0.42, 0.16, rough) * select(1.0, 0.0, isBark);
+    let skyDome = vec3<f32>(1.28, 1.38, 1.46) * smoothstep(-0.08, 0.72, R.z) * smoothstep(-0.10, 0.55, pN.z);
+    let waterF = 0.028 + 0.46 * pow(1.0 - NoV, 3.2);
+    let wetClearcoat = skyDome * waterF * wetFilm * ao3 * 0.96;
+    let wetSheen = skyRefl * Fview * roughAtten * ao3 * select(0.26, 0.56, isBark) * pomShadow + wetClearcoat;
+
+    let backDot = max(dot(-pN, L), 0.0);
+    let transCol = albedo * vec3<f32>(0.90, 1.22, 0.52);
+    let trans = transCol * (backDot * 0.22 + 0.12 * skyVis) * transMap * U.params.z * ao3;
+
+    let direct = softSun * ao3 * (albedo * (1.0 - F) * (NoL / 3.14159265) + vec3<f32>(spec * NoL * 0.45) + trans);
+    let ambient = albedo * giEnv * ao3 * 1.18;
+    lin = (direct + ambient + wetSheen) * U.params.y;
+  } else {
+    let backDot = max(dot(-pN, L), 0.0);
+    let viewBack = pow(max(dot(V, -L), 0.0), 3.0);
+    let transCol = albedo * vec3<f32>(1.10, 1.45, 0.35);
+    let trans = transCol * (backDot * 0.36 + viewBack * 0.68) * transMap * U.params.z;
+
+    let ao = clamp(canopyAO * mix(0.45, 1.0, groundAO), 0.06, 1.0);
+    let skyCol = mix(vec3<f32>(0.032, 0.038, 0.028), vec3<f32>(0.24, 0.29, 0.28), skyVis);
+    let direct = U.sunCol.rgb * pomShadow * (albedo * (1.0 - F) * (NoL / 3.14159265) + vec3<f32>(spec * NoL) + trans + vec3<f32>(sheen));
+    let ambient = albedo * skyCol * ao * 1.05;
+    lin = (direct + ambient) * U.params.y;
+  }
+
+  var out : FragOut;
+  // Pass 1 writes UN-PREMULTIPLIED linear HDR + alphaToCoverage mask; hardware MSAA resolve premultiplies once into hdrRes.rgb and exact coverage into linZRes.w!
+  out.hdr  = vec4<f32>(lin, cov);
+  out.linZ = vec4<f32>(camDist, 1.0, select(0.0, 1.0, hasBaked), 1.0);
+  return out;
+}
+`;
+
+// =============================================================================
+// 2C. PASS 2: ZERO-NOISE CONTACT AO + HIGHLAND MIST + SOFT BLOOM + TRUE SINGLE-GAMMA AgX
+// =============================================================================
+const POST_WGSL = /* wgsl */`
+struct PostParams {
+  res     : vec2<f32>, // width, height
+  time    : f32,
+  lightM  : f32,       // 0=Studio, 1=Overcast, 2=In Scene 03
+  bgCol   : vec4<f32>, // rgb = clear bg, a = 0 when transparent (In Scene 03 / transparent capture)
+  camInfo : vec4<f32>, // x = camDist (m), y = plantH (m), z = mistStrength, w = gtaoStrength
+};
+@group(0) @binding(0) var<uniform> PP : PostParams;
+@group(0) @binding(1) var tHdr  : texture_2d<f32>;
+@group(0) @binding(2) var tLinZ : texture_2d<f32>;
+@group(0) @binding(3) var pSamp : sampler;
+
+@vertex fn vs_post(@builtin(vertex_index) vi : u32) -> @builtin(position) vec4<f32> {
+  let x = f32(i32(vi & 1u) * 4 - 1);
+  let y = f32(i32(vi >> 1u) * 4 - 1);
+  return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+fn hash12(p : vec2<f32>) -> f32 {
+  var p3 = fract(vec3<f32>(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+fn agx_tonemap(x : vec3<f32>) -> vec3<f32> {
+  let m_in = mat3x3<f32>(
+    0.84247906, 0.04232824, 0.04237565,
+    0.07843360, 0.87846864, 0.07843360,
+    0.07922375, 0.07916613, 0.87914297
+  );
+  let m_out = mat3x3<f32>(
+     1.19687900, -0.05289685, -0.05297163,
+    -0.09802088,  1.15190313, -0.09804345,
+    -0.09902975, -0.09896118,  1.15107367
+  );
+  var v = max(m_in * max(x, vec3<f32>(1e-5)), vec3<f32>(1e-10));
+  v = clamp((log2(v) + 12.47393) / 16.5, vec3<f32>(0.0), vec3<f32>(1.0));
+  let v2 = v * v;
+  let v4 = v2 * v2;
+  v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+  return clamp(m_out * v, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment fn fs_post(@builtin(position) pos : vec4<f32>) -> @location(0) vec4<f32> {
+  let uv = pos.xy / max(PP.res, vec2<f32>(1.0));
+  let invR = 1.0 / max(PP.res, vec2<f32>(1.0));
+  let hdrS = textureSampleLevel(tHdr, pSamp, uv, 0.0);
+  let lzS  = textureSampleLevel(tLinZ, pSamp, uv, 0.0);
+  // Exact single-counted MSAA sample coverage resolved in linZ.w (ZERO cov^2 edge darkening!)
+  let cov  = clamp(lzS.w, 0.0, 1.0);
+
+  if (cov < 0.005) {
+    if (PP.bgCol.a < 0.5) { return vec4<f32>(0.0); }
+    let bgGrad = mix(PP.bgCol.rgb * 0.78, PP.bgCol.rgb * 1.18, clamp(1.0 - uv.y, 0.0, 1.0));
+    return vec4<f32>(bgGrad, 1.0);
+  }
+
+  // Un-premultiply linear HDR color cleanly
+  var col = hdrS.rgb / max(cov, 0.02);
+  let z0 = lzS.x / max(lzS.y, 0.02);
+  let isBakedTree = (lzS.z / max(lzS.y, 0.02)) > 0.5;
+
+  // 1. ZERO-NOISE DETERMINISTIC 8-DIRECTION CONTACT CREVICE AO (NO per-pixel random stipple, NO green tint!)
+  // Baked trees already have clean 24-ray 3D voxel skyVis, so they only need subtle branch-joint contact darkening.
+  var occSum = 0.0;
+  let worldScale = max(PP.camInfo.y * 0.12, 0.06);
+  for (var i = 0; i < 8; i++) {
+    let ang = 0.39269908 + f32(i) * 0.78539816;
+    let dir = vec2<f32>(cos(ang), sin(ang)) * invR;
+    let s1 = textureSampleLevel(tLinZ, pSamp, uv + dir * 4.0, 0.0);
+    let s2 = textureSampleLevel(tLinZ, pSamp, uv + dir * 11.0, 0.0);
+    if (s1.y > 0.25) {
+      let dz1 = z0 - (s1.x / max(s1.y, 0.02));
+      if (dz1 > 0.004) {
+        occSum += clamp(dz1 / (worldScale * 0.18), 0.0, 1.0) * exp(-dz1 / (worldScale * 0.50)) * 0.60;
+      }
+    }
+    if (s2.y > 0.25) {
+      let dz2 = z0 - (s2.x / max(s2.y, 0.02));
+      if (dz2 > 0.012) {
+        occSum += clamp(dz2 / (worldScale * 0.50), 0.0, 1.0) * exp(-dz2 / (worldScale * 1.40)) * 0.40;
+      }
+    }
+  }
+  let aoStrength = PP.camInfo.w * select(0.55, 0.24, isBakedTree);
+  let contactAO = clamp(1.0 - (occSum / 8.0) * aoStrength, 0.48, 1.0);
+  col *= contactAO;
+
+  // 2. Subtle Soft Atmospheric Halation (5-tap, only above bright linear threshold)
+  let bOff = invR * 3.0;
+  let bSum = (
+    textureSampleLevel(tHdr, pSamp, uv + vec2<f32>(bOff.x, 0.0), 0.0).rgb +
+    textureSampleLevel(tHdr, pSamp, uv - vec2<f32>(bOff.x, 0.0), 0.0).rgb +
+    textureSampleLevel(tHdr, pSamp, uv + vec2<f32>(0.0, bOff.y), 0.0).rgb +
+    textureSampleLevel(tHdr, pSamp, uv - vec2<f32>(0.0, bOff.y), 0.0).rgb
+  ) * 0.25;
+  col += max(bSum - vec3<f32>(0.32), vec3<f32>(0.0)) * select(0.06, 0.14, PP.lightM > 0.5);
+
+  // 3. Scene 03 Highland Aerial Mist Veil (physical foreground-clear, distant glen haze starting > 12m!)
+  if (PP.lightM > 0.5) {
+    let mistCol = vec3<f32>(0.085, 0.100, 0.112);
+    let mistF = clamp(1.0 - exp(-max(z0 - 12.0, 0.0) * PP.camInfo.z), 0.0, 0.32);
+    col = mix(col, mistCol, mistF);
+  }
+
+  // 4. TRUE SINGLE-GAMMA AgX Filmic Tonemap (polynomial AgX ALREADY outputs display-encoded sRGB — NO double pow(1/2.2)!)
+  var srgb = agx_tonemap(col);
+  if (PP.lightM > 0.5) {
+    // Subtle organic display-space CMOS grain (0.008 amplitude AFTER tonemap — zero shadow floor lift!)
+    let grain = (hash12(pos.xy + vec2<f32>(fract(PP.time) * 173.0, 31.0)) - 0.5) * 0.008;
+    srgb = clamp(srgb + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+
+  if (PP.bgCol.a < 0.5) {
+    return vec4<f32>(srgb * cov, cov);
+  }
+  let bgGrad = mix(PP.bgCol.rgb * 0.78, PP.bgCol.rgb * 1.18, clamp(1.0 - uv.y, 0.0, 1.0));
+  return vec4<f32>(mix(bgGrad, srgb, cov), 1.0);
+}
+`;
+
+// =============================================================================
+// 2B. GPU MIPMAP GENERATOR (Half-Atlas Seam Isolation + Gentle Alpha-Coverage!)
+// =============================================================================
+const MIP_WGSL = /* wgsl */`
+@group(0) @binding(0) var srcTex : texture_2d<f32>;
+@group(0) @binding(1) var srcSamp : sampler;
+@vertex fn vs_mip(@builtin(vertex_index) vi : u32) -> @builtin(position) vec4<f32> {
+  let x = f32(i32(vi & 1u) * 4 - 1);
+  let y = f32(i32(vi >> 1u) * 4 - 1);
+  return vec4<f32>(x, y, 0.0, 1.0);
+}
+fn clamp_atlas_uv(uv : vec2<f32>, srcDim : vec2<f32>) -> vec2<f32> {
+  // Isolate left bark half (u < 0.5) from right foliage half (u >= 0.5) on 2:1 split tree atlases!
+  if (srcDim.x > srcDim.y * 1.5 && srcDim.x >= 4.0) {
+    let halfPx = 0.5 / srcDim.x;
+    if (uv.x < 0.5) {
+      return vec2<f32>(clamp(uv.x, halfPx, 0.5 - halfPx), uv.y);
+    }
+    return vec2<f32>(clamp(uv.x, 0.5 + halfPx, 1.0 - halfPx), uv.y);
+  }
+  return uv;
+}
+@fragment fn fs_mip(@builtin(position) pos : vec4<f32>) -> @location(0) vec4<f32> {
+  let srcDim = vec2<f32>(textureDimensions(srcTex, 0));
+  let uv = clamp_atlas_uv(pos.xy / max(srcDim * 0.5, vec2<f32>(1.0)), srcDim);
+  return textureSample(srcTex, srcSamp, uv);
+}
+@fragment fn fs_mip_ort(@builtin(position) pos : vec4<f32>) -> @location(0) vec4<f32> {
+  let srcDim = vec2<f32>(textureDimensions(srcTex, 0));
+  let uv = clamp_atlas_uv(pos.xy / max(srcDim * 0.5, vec2<f32>(1.0)), srcDim);
+  let c = textureSample(srcTex, srcSamp, uv);
+  // Gentle 1.04x coverage retention on foliage fringes only (prevents needle paddle bloat!)
+  let opBoost = select(c.r, clamp(c.r * 1.04, 0.0, 1.0), c.r > 0.04 && c.r < 0.98);
+  return vec4<f32>(opBoost, c.g, c.b, c.a);
+}
+`;
+
+// =============================================================================
+// 3. OVERLAY SHADER
+// =============================================================================
+const OVERLAY_WGSL = /* wgsl */`
+struct CamUniforms {
+  mvp : mat4x4<f32>, camPos : vec4<f32>, sunDir : vec4<f32>, sunCol : vec4<f32>, dronePos : vec4<f32>, params : vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> U : CamUniforms;
+struct VIn { @location(0) pos : vec3<f32>, @location(1) col : vec4<f32>, };
+struct VOut { @builtin(position) clip : vec4<f32>, @location(0) col : vec4<f32>, };
+@vertex fn vs_line(v : VIn) -> VOut { var o : VOut; o.clip = U.mvp * vec4<f32>(v.pos, 1.0); o.col = v.col; return o; }
+@fragment fn fs_line(in : VOut) -> @location(0) vec4<f32> { return in.col; }
+`;
+
+function mat4PerspRevZ(fovY, aspect, near) {
+  const f = 1 / Math.tan(fovY * 0.5);
+  return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,0,-1, 0,0,near,0]);
+}
+function mat4LookAt(eye, tgt, up) {
+  const sub = (a,b) => [a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+  const norm = v => { const l = Math.hypot(...v)||1; return v.map(x=>x/l); };
+  const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const z = norm(sub(eye, tgt));
+  const x = norm(cross(up, z));
+  const y = cross(z, x);
+  return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,eye),-dot(y,eye),-dot(z,eye),1]);
+}
+function mat4Mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++)
+    for (let r = 0; r < 4; r++)
+      o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+  return o;
+}
+
+function createMipGen(device) {
+  const mod = device.createShaderModule({ code: MIP_WGSL });
+  const samp = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+  const makePipe = entry => device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module: mod, entryPoint: "vs_mip" },
+    fragment: { module: mod, entryPoint: entry, targets: [{ format: "rgba8unorm" }] },
+    primitive: { topology: "triangle-list" },
+  });
+  const pipeStd = makePipe("fs_mip");
+  const pipeOrt = makePipe("fs_mip_ort");
+  return (tex, w, h, mips, isOrt = false) => {
+    const pipe = isOrt ? pipeOrt : pipeStd;
+    const enc = device.createCommandEncoder();
+    for (let lvl = 1; lvl < mips; lvl++) {
+      const bg = device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: tex.createView({ baseMipLevel: lvl - 1, mipLevelCount: 1 }) },
+          { binding: 1, resource: samp },
+        ],
+      });
+      const pass = enc.beginRenderPass({
+        colorAttachments: [{
+          view: tex.createView({ baseMipLevel: lvl, mipLevelCount: 1 }),
+          loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        }],
+      });
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, bg);
+      pass.draw(3);
+      pass.end();
+    }
+    device.queue.submit([enc.finish()]);
+  };
+}
+
+async function loadTexture(device, url, genMips, isOrt = false) {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${url}`);
+  const blob = await resp.blob();
+  const bmp = await createImageBitmap(blob, { colorSpaceConversion: "none" });
+  const mips = Math.floor(Math.log2(Math.max(bmp.width, bmp.height))) + 1;
+  const tex = device.createTexture({
+    size: [bmp.width, bmp.height, 1], format: "rgba8unorm", mipLevelCount: mips,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+  device.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex, mipLevel: 0 }, [bmp.width, bmp.height]);
+  if (mips > 1 && genMips) genMips(tex, bmp.width, bmp.height, mips, isOrt);
+  bmp.close();
+  return tex;
+}
+
+async function init() {
+  if (!navigator.gpu) throw new Error("WebGPU not available in this browser.");
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) throw new Error("No WebGPU adapter.");
+  const device = await adapter.requestDevice();
+  const ctx = canvas.getContext("webgpu");
+  const fmt = navigator.gpu.getPreferredCanvasFormat();
+  const TRANSPARENT_BG = params.get("bg") === "transparent";
+  if (TRANSPARENT_BG) {
+    document.documentElement.style.background = "transparent";
+    document.body.style.background = "transparent";
+    document.getElementById("dbg").style.display = "none";
+    document.querySelectorAll(".bar").forEach(el => { el.style.display = "none"; });
+    canvas.style.height = "100vh";
+  }
+  const MSAA = 4;
+  const genMips = createMipGen(device);
+
+  function resize() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth || innerWidth;
+    const h = canvas.clientHeight || (innerHeight - 28);
+    canvas.width = Math.max(2, Math.floor(w * dpr));
+    canvas.height = Math.max(2, Math.floor(h * dpr));
+    ctx.configure({ device, format: fmt, alphaMode: "premultiplied" });
+  }
+  resize();
+  addEventListener("resize", resize);
+
+  const manifest = await (await fetch(`${BASE}/manifest.json`)).json();
+
+  const compPipe = device.createComputePipeline({
+    layout: "auto", compute: { module: device.createShaderModule({ code: COMPUTE_WGSL }), entryPoint: "step_xpbd" },
+  });
+  const rendPipe = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module: device.createShaderModule({ code: RENDER_WGSL }), entryPoint: "vs_main" },
+    fragment: {
+      module: device.createShaderModule({ code: RENDER_WGSL }), entryPoint: "fs_main",
+      targets: [{ format: "rgba16float" }, { format: "rgba16float" }],
+    },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" },
+    multisample: { count: MSAA, alphaToCoverageEnabled: true },
+  });
+  const postMod = device.createShaderModule({ code: POST_WGSL });
+  const postPipe = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module: postMod, entryPoint: "vs_post" },
+    fragment: { module: postMod, entryPoint: "fs_post", targets: [{ format: fmt }] },
+    primitive: { topology: "triangle-list" },
+  });
+  const ovPipe = device.createRenderPipeline({
+    layout: "auto",
+    vertex: {
+      module: device.createShaderModule({ code: OVERLAY_WGSL }), entryPoint: "vs_line",
+      buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x4" }] }],
+    },
+    fragment: {
+      module: device.createShaderModule({ code: OVERLAY_WGSL }), entryPoint: "fs_line",
+      targets: [{ format: fmt, blend: { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" } } }],
+    },
+    primitive: { topology: "line-list" },
+  });
+
+  const samp = device.createSampler({
+    magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8,
+    addressModeU: "clamp-to-edge", addressModeV: "repeat",
+  });
+  const postSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+  const camUbo  = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const postUbo = device.createBuffer({ size: 48,  usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const simUbos = [0, 1, 2, 3].map(() => device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  const ovBG    = device.createBindGroup({ layout: ovPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: camUbo } }] });
+
+  const MAX_LINE_VERTS = 16384;
+  const lineVB = device.createBuffer({ size: MAX_LINE_VERTS * 28, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  const lineCPU = new Float32Array(MAX_LINE_VERTS * 7);
+
+  let depthTex = null, hdrMsaa = null, hdrRes = null, linZMsaa = null, linZRes = null, postBG = null;
+  function ensureTargets() {
+    if (!depthTex || depthTex.width !== canvas.width || depthTex.height !== canvas.height) {
+      if (depthTex) depthTex.destroy();
+      if (hdrMsaa) hdrMsaa.destroy();
+      if (hdrRes) hdrRes.destroy();
+      if (linZMsaa) linZMsaa.destroy();
+      if (linZRes) linZRes.destroy();
+      const sz = [canvas.width, canvas.height, 1];
+      depthTex = device.createTexture({ size: sz, format: "depth32float", sampleCount: MSAA, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      hdrMsaa  = device.createTexture({ size: sz, format: "rgba16float",  sampleCount: MSAA, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      hdrRes   = device.createTexture({ size: sz, format: "rgba16float",  usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      linZMsaa = device.createTexture({ size: sz, format: "rgba16float",  sampleCount: MSAA, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      linZRes  = device.createTexture({ size: sz, format: "rgba16float",  usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      postBG = device.createBindGroup({
+        layout: postPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: postUbo } },
+          { binding: 1, resource: hdrRes.createView() },
+          { binding: 2, resource: linZRes.createView() },
+          { binding: 3, resource: postSamp },
+        ],
+      });
+    }
+  }
+
+  let plant = null;
+  let readbackInFlight = false;
+  let lastReadbackTime = 0;
+  let frames = 0, tFps = performance.now(), currentFps = 60.0, lastT = performance.now();
+
+  // Rolling 3-sample ring buffer for live 1st/2nd/3rd derivative computation directly in the HUD!
+  const derivState = { prevT: 0, prevTipP: null, prevTipV: null, prevTipA: null };
+  const telemetry = {
+    maxStretchPct: 0, maxAnchorDriftMm: 0, meanTipDispCm: 0, p95TipDispCm: 0, maxTipDispCm: 0,
+    baseDeg: 0, midDeg: 0, tipDeg: 0, tipVelRms: 0, tipAccRms: 0, tipJerkP95: 0, wingP95Deg: 0,
+    simNodesCPU: null,
+  };
+
+  // Live physical tuning state (per-species calibrated defaults!)
+  let curDefaults = { ...SPECIES_DEFAULTS[INITIAL_PACK] || SPECIES_DEFAULTS.lady_fern };
+  const tune = {
+    inertia:     Number(params.get("inertia") ?? curDefaults.inertia),
+    stiffness:   Number(params.get("stiff")   ?? curDefaults.stiffness),
+    tipFirmness: Number(params.get("tip")     ?? curDefaults.tipFirmness),
+    wingStiff:   Number(params.get("wing")    ?? curDefaults.wingStiff),
+    damping:     Number(params.get("damp")    ?? curDefaults.damping),
+    airForce:    Number(params.get("aero")    ?? curDefaults.airForce),
+  };
+
+  const SLIDERS = [
+    { key: "inertia",     el: document.getElementById("sl-inertia"), out: document.getElementById("val-inertia"), fmt: v => `${v.toFixed(2)}×` },
+    { key: "stiffness",   el: document.getElementById("sl-stiff"),   out: document.getElementById("val-stiff"),   fmt: v => `${v.toFixed(2)}×` },
+    { key: "tipFirmness", el: document.getElementById("sl-tip"),     out: document.getElementById("val-tip"),     fmt: v => `${v.toFixed(2)}` },
+    { key: "wingStiff",   el: document.getElementById("sl-wing"),    out: document.getElementById("val-wing"),    fmt: v => `${v.toFixed(2)}×` },
+    { key: "damping",     el: document.getElementById("sl-damp"),    out: document.getElementById("val-damp"),    fmt: v => `${v.toFixed(2)}×` },
+    { key: "airForce",    el: document.getElementById("sl-aero"),    out: document.getElementById("val-aero"),    fmt: v => `${v.toFixed(2)}×` },
+  ];
+  function syncSliders() {
+    for (const s of SLIDERS) {
+      const v = tune[s.key];
+      s.el.value = v;
+      s.out.textContent = s.fmt(v);
+      const pct = ((v - Number(s.el.min)) / (Number(s.el.max) - Number(s.el.min))) * 100;
+      s.el.style.setProperty("--p", `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`);
+      const row = s.el.closest(".row");
+      const isMod = Math.abs(v - curDefaults[s.key]) > 0.015;
+      row.classList.toggle("mod", isMod);
+    }
+  }
+  for (const s of SLIDERS) {
+    s.el.addEventListener("input", () => { tune[s.key] = Number(s.el.value); syncSliders(); });
+  }
+  document.querySelectorAll("button.rst").forEach(b => {
+    b.onclick = () => { const k = b.dataset.rst; tune[k] = curDefaults[k]; syncSliders(); };
+  });
+  syncSliders();
+
+  async function loadPack(packName, applySpeciesDefaults = true) {
+    const info = manifest[packName];
+    if (!info) throw new Error(`Unknown pack: ${packName}`);
+    curDefaults = { ...(SPECIES_DEFAULTS[packName] || SPECIES_DEFAULTS.lady_fern) };
+    if (applySpeciesDefaults) {
+      for (const k of ["inertia", "stiffness", "tipFirmness", "wingStiff", "damping", "airForce"]) {
+        tune[k] = curDefaults[k];
+      }
+      syncSliders();
+    }
+    document.getElementById("bar-name").textContent = curDefaults.label;
+    document.getElementById("bar-rig").textContent = `loading ${packName}...`;
+
+    const [qbuf, tAlb, tNrm, tOrt] = await Promise.all([
+      fetch(`/${info.qrig}`).then(r => r.arrayBuffer()),
+      loadTexture(device, `/${info.textures.albedo}`, genMips, false),
+      loadTexture(device, `/${info.textures.normal}`, genMips, false),
+      loadTexture(device, `/${info.textures.ort}`, genMips, true),
+    ]);
+
+    const dv = new DataView(qbuf);
+    const ver     = dv.getUint32(4, true);
+    const nVerts  = dv.getUint32(8, true);
+    const nTris   = dv.getUint32(12, true);
+    const nNodes  = dv.getUint32(16, true);
+    const nChains = dv.getUint32(20, true);
+    const nTier1  = dv.getUint32(24, true);
+    const nTier2  = dv.getUint32(28, true);
+
+    const vStride = ver >= 3 ? 96 : 64;
+    const offV = 32, offI = offV + nVerts * vStride, offN = offI + nTris * 12, offC = offN + nNodes * 64;
+    const vBytes = new Uint8Array(qbuf, offV, nVerts * vStride);
+    const iBytes = new Uint8Array(qbuf, offI, nTris * 12);
+    const nBytes = new Uint8Array(qbuf, offN, nNodes * 64);
+    const cBytes = new Uint8Array(qbuf, offC, nChains * 16);
+
+    const restF32 = new Float32Array(qbuf.slice(offN, offN + nNodes * 64));
+    const chainsU32 = new Uint32Array(qbuf.slice(offC, offC + nChains * 16));
+
+    const initSim = new Float32Array(nNodes * 16);
+    for (let i = 0; i < nNodes; i++) {
+      const r = i * 16;
+      // posW = restPos, wAng=0; prevW = generalized theta=(0,0,0), wVel=0; velA = omega=(0,0,0), stretch=0; quat = restQuat
+      initSim[r+0] = restF32[r+0]; initSim[r+1] = restF32[r+1]; initSim[r+2] = restF32[r+2]; initSim[r+3] = 0;
+      initSim[r+4] = 0; initSim[r+5] = 0; initSim[r+6] = 0; initSim[r+7] = 0;
+      initSim[r+8] = 0; initSim[r+9] = 0; initSim[r+10] = 0; initSim[r+11] = 0;
+      initSim[r+12] = restF32[r+4]; initSim[r+13] = restF32[r+5]; initSim[r+14] = restF32[r+6]; initSim[r+15] = restF32[r+7];
+    }
+    // For chain roots (k=0), initialize prevW.xyz = restPos so Tier-2 root velocity starts at exact 0.0 on frame 0!
+    for (let c = 0; c < nChains; c++) {
+      const r = chainsU32[c * 4] * 16;
+      initSim[r+4] = restF32[r+0]; initSim[r+5] = restF32[r+1]; initSim[r+6] = restF32[r+2];
+    }
+
+    const mkBuf = (bytes, usage) => {
+      const b = device.createBuffer({ size: bytes.byteLength, usage });
+      device.queue.writeBuffer(b, 0, bytes);
+      return b;
+    };
+    const vertBuf  = mkBuf(vBytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    const idxBuf   = mkBuf(iBytes, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST);
+    const restBuf  = mkBuf(nBytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    const simBuf   = mkBuf(initSim, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+    const chainBuf = mkBuf(cBytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    const readBuf  = device.createBuffer({ size: initSim.byteLength, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+
+    let maxTier = 1;
+    for (let c = 0; c < nChains; c++) {
+      const tr = chainsU32[c * 4 + 2];
+      if (tr > maxTier) maxTier = tr;
+    }
+    const compBGs = simUbos.map(ubo => device.createBindGroup({
+      layout: compPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: ubo } },
+        { binding: 1, resource: { buffer: restBuf } },
+        { binding: 2, resource: { buffer: simBuf } },
+        { binding: 3, resource: { buffer: chainBuf } },
+      ],
+    }));
+    const rendBG = device.createBindGroup({
+      layout: rendPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: camUbo } },
+        { binding: 1, resource: samp },
+        { binding: 2, resource: tAlb.createView() },
+        { binding: 3, resource: tNrm.createView() },
+        { binding: 4, resource: tOrt.createView() },
+        { binding: 5, resource: { buffer: vertBuf } },
+        { binding: 6, resource: { buffer: simBuf } },
+        { binding: 7, resource: { buffer: restBuf } },
+      ],
+    });
+
+    plant = { packName, info, nVerts, nTris, nNodes, nChains, nTier1, nTier2, maxTier, idxBuf, simBuf, readBuf, compBGs, rendBG, restF32, chainsU32 };
+    telemetry.simNodesCPU = new Float32Array(initSim);
+    derivState.prevTipP = null; derivState.prevTipV = null; derivState.prevTipA = null;
+    readbackInFlight = false;
+    const rigDetail = maxTier >= 3
+      ? `${maxTier}-tier · ${info.n_tier2_parent_joints || 0} boughs · ${info.n_tier4_sprays || 0} sprays`
+      : `${nTier1} roots${info.n_pinna_ribs ? ` · ${info.n_pinna_ribs} pinnae` : ""}`;
+    document.getElementById("bar-rig").textContent = `${nTris.toLocaleString()} tris · ${rigDetail} · ${nNodes} rods · 240 Hz`;
+
+    // Auto-frame camera cleanly to each species' physical bounding box (10cm clover -> 6m Sitka Spruce!)
+    if (info.bbox_min_m && info.bbox_max_m) {
+      const mn = info.bbox_min_m, mx = info.bbox_max_m;
+      const hSpan = mx[2] - mn[2];
+      const isTree = maxTier >= 3;
+      const cx = 0.5 * (mn[0] + mx[0]), cy = 0.5 * (mn[1] + mx[1]), cz = isTree ? 0.48 * hSpan : 0.44 * mx[2];
+      const rad = Math.max(0.18, 0.5 * Math.hypot(mx[0] - mn[0], mx[1] - mn[1], hSpan));
+      camTgt = [cx, cy, Math.max(0.06, cz)];
+      camDist = Math.max(0.55, Math.min(14.0, rad * (isTree ? 2.55 : 2.15)));
+      CAM_PRESETS.hero  = { az: 0.65, el: isTree ? 0.16 : 0.50, dist: camDist, tgt: [...camTgt] };
+      CAM_PRESETS.macro = isTree
+        ? { az: 0.72, el: 0.22, dist: Math.max(0.75, rad * 0.62), tgt: [cx + rad * 0.22, cy + rad * 0.18, hSpan * 0.46] }
+        : { az: 0.85, el: 0.65, dist: Math.max(0.28, rad * 0.78), tgt: [cx + rad*0.18, cy + rad*0.14, Math.max(0.06, cz * 1.15)] };
+      CAM_PRESETS.side  = { az: 1.57, el: 0.14, dist: camDist * 0.98, tgt: [...camTgt] };
+      CAM_PRESETS.top   = { az: 0.30, el: 1.38, dist: camDist * 1.08, tgt: [cx, cy, Math.max(0.05, cz * 0.7)] };
+      camAz = CAM_PRESETS.hero.az; camEl = CAM_PRESETS.hero.el;
+    }
+  }
+
+  let camAz = 0.65, camEl = 0.50, camDist = 2.00, camTgt = [0.0, 0.0, 0.36];
+  const CAM_PRESETS = {
+    hero:  { az: 0.65, el: 0.50, dist: 2.00, tgt: [0.0, 0.0, 0.36] },
+    macro: { az: 0.85, el: 0.72, dist: 0.70, tgt: [0.18, 0.14, 0.42] },
+    side:  { az: 1.57, el: 0.18, dist: 1.92, tgt: [0.0, 0.0, 0.38] },
+    top:   { az: 0.30, el: 1.38, dist: 2.15, tgt: [0.0, 0.0, 0.25] },
+  };
+  let windMode = Number(params.get("wind") ?? 1);
+  let droneMode = Number(params.get("drone") ?? 0);
+  let showSkel = params.get("skel") === "1";
+  let impulseTimer = 0.0;
+  let impulseDur = 0.25;
+  let simTime = 0.0;
+
+  let dragging = false, lastX = 0, lastY = 0;
+  canvas.addEventListener("pointerdown", e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+  addEventListener("pointerup", () => dragging = false);
+  addEventListener("pointermove", e => {
+    if (!dragging) return;
+    camAz -= (e.clientX - lastX) * 0.007;
+    camEl = Math.max(-0.12, Math.min(1.50, camEl + (e.clientY - lastY) * 0.007));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    camDist = Math.max(0.30, Math.min(22.0, camDist * (1 + e.deltaY * 0.0012)));
+  }, { passive: false });
+
+  // Wire sleek debug panel controls
+  const dbgEl = document.getElementById("dbg");
+  const panelBtn = document.getElementById("btn-panel");
+  const togglePanel = () => {
+    const hidden = dbgEl.classList.toggle("hidden");
+    panelBtn.classList.toggle("on", !hidden);
+  };
+  panelBtn.onclick = togglePanel;
+
+  document.querySelectorAll("button[data-pack]").forEach(b => {
+    b.classList.toggle("on", b.dataset.pack === INITIAL_PACK);
+    b.onclick = async () => {
+      document.querySelectorAll("button[data-pack]").forEach(x => x.classList.remove("on"));
+      b.classList.add("on");
+      await loadPack(b.dataset.pack, true);
+    };
+  });
+  const sceneBgEl = document.getElementById("scene-bg");
+  let lightMode = Number(params.get("light") ?? 1);
+  function syncLightBtns() {
+    document.querySelectorAll("button[data-light]").forEach(x => {
+      x.classList.toggle("on", Number(x.dataset.light) === lightMode);
+    });
+    sceneBgEl.classList.toggle("on", lightMode === 2 && !TRANSPARENT_BG);
+  }
+  document.querySelectorAll("button[data-light]").forEach(b => { b.onclick = () => { lightMode = Number(b.dataset.light); syncLightBtns(); }; });
+  syncLightBtns();
+
+  function syncWindBtns() {
+    document.querySelectorAll("button[data-wind]").forEach(x => {
+      const on = Number(x.dataset.wind) === windMode;
+      x.classList.toggle("on", on && windMode < 2);
+      x.classList.toggle("hot", on && windMode === 2);
+    });
+  }
+  document.querySelectorAll("button[data-wind]").forEach(b => { b.onclick = () => { windMode = Number(b.dataset.wind); syncWindBtns(); }; });
+  syncWindBtns();
+
+  function syncDroneBtns() {
+    document.querySelectorAll("button[data-drone]").forEach(x => {
+      const on = Number(x.dataset.drone) === droneMode;
+      x.classList.toggle("on", on && droneMode === 0);
+      x.classList.toggle("hot", on && droneMode > 0);
+    });
+    document.getElementById("bar-dot").classList.toggle("hot", droneMode > 0);
+  }
+  document.querySelectorAll("button[data-drone]").forEach(b => { b.onclick = () => { droneMode = Number(b.dataset.drone); syncDroneBtns(); }; });
+  syncDroneBtns();
+
+  const chkSkel = document.getElementById("chk-skel");
+  chkSkel.checked = showSkel;
+  chkSkel.onchange = () => { showSkel = chkSkel.checked; };
+
+  const fireImpulse = (dur = 0.25) => { impulseDur = dur; impulseTimer = dur; };
+  document.getElementById("btn-impulse").onclick = () => fireImpulse(0.25);
+
+  document.querySelectorAll("button[data-cam]").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll("button[data-cam]").forEach(x => x.classList.remove("on"));
+      b.classList.add("on");
+      const p = CAM_PRESETS[b.dataset.cam];
+      camAz = p.az; camEl = p.el; camDist = p.dist; camTgt = [...p.tgt];
+    };
+  });
+  if (params.get("cam") && CAM_PRESETS[params.get("cam")]) {
+    const p = CAM_PRESETS[params.get("cam")];
+    camAz = p.az; camEl = p.el; camDist = p.dist; camTgt = [...p.tgt];
+  }
+
+  addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT") return;
+    if (e.key === "d" || e.key === "D") togglePanel();
+    if (e.key === "s" || e.key === "S") { showSkel = !showSkel; chkSkel.checked = showSkel; }
+    if (e.key === "g" || e.key === "G") fireImpulse(0.25);
+  });
+
+  const CAPTURE_MODE = params.get("capture") === "1";
+
+  window.__XPBD_API = {
+    setLight: m => { lightMode = m; syncLightBtns(); },
+    setWind: m => { windMode = m; syncWindBtns(); },
+    setDrone: m => { droneMode = m; syncDroneBtns(); },
+    setShowSkel: v => { showSkel = !!v; chkSkel.checked = showSkel; },
+    setPanelVisible: v => {
+      dbgEl.classList.toggle("hidden", !v);
+      panelBtn.classList.toggle("on", !!v);
+    },
+    setCaption: (title, sub) => {
+      const cap = document.getElementById("cap");
+      if (!title) { cap.classList.remove("show"); return; }
+      document.getElementById("cap-t").textContent = title;
+      document.getElementById("cap-s").textContent = sub || "";
+      cap.classList.add("show");
+    },
+    setCam: name => { const p = CAM_PRESETS[name]; if (p) { camAz=p.az; camEl=p.el; camDist=p.dist; camTgt=[...p.tgt]; } },
+    setCamRaw: (az, el, dist, tgt) => { camAz = az; camEl = el; camDist = dist; if (tgt) camTgt = [...tgt]; },
+    setPack: async (pk) => {
+      document.querySelectorAll("button[data-pack]").forEach(x => x.classList.toggle("on", x.dataset.pack === pk));
+      await loadPack(pk, true);
+    },
+    setTune: obj => { Object.assign(tune, obj); syncSliders(); },
+    getTune: () => ({ ...tune }),
+    triggerImpulse: (dur = 0.25) => fireImpulse(dur),
+    renderFixedFrame: async (dtFixed = 1 / 60, doReadback = true) => {
+      await stepAndRender(dtFixed, doReadback, true);
+      return simTime;
+    },
+    getKinematicsSnapshot: () => {
+      if (!plant || !telemetry.simNodesCPU) return null;
+      const arr = telemetry.simNodesCPU, rest = plant.restF32, ch = plant.chainsU32;
+      const cands = [];
+      for (let c = 0; c < plant.nChains; c++) {
+        const st = ch[c*4], cnt = ch[c*4+1], tier = ch[c*4+2];
+        if (tier !== 1 || cnt < 3) continue;
+        cands.push({ c, st, cnt });
+      }
+      // Sample up to 36 representative Tier-1 chains evenly (keeps 915-blade grass clumps snappy!)
+      const stride = Math.max(1, Math.floor(cands.length / 36));
+      const fronds = [];
+      for (let idx = 0; idx < cands.length && fronds.length < 36; idx += stride) {
+        const { c, st, cnt } = cands[idx];
+        const nodes = [];
+        for (let k = 0; k < cnt; k++) {
+          const i = (st + k) * 16;
+          nodes.push({
+            p: [arr[i], arr[i+1], arr[i+2]],
+            r: [rest[i], rest[i+1], rest[i+2]],
+            v: [arr[i+8], arr[i+9], arr[i+10]],
+            wingDeg: arr[i+3] * 57.29578,
+          });
+        }
+        fronds.push({ c, cnt, nodes });
+      }
+      return { simTime, fronds };
+    },
+    getTelemetry: () => ({
+      pack: plant?.packName, nTris: plant?.nTris, nNodes: plant?.nNodes, nTier1: plant?.nTier1, nTier2: plant?.nTier2,
+      simTime, windMode, droneMode, fps: currentFps,
+      maxStretchPct: telemetry.maxStretchPct, maxAnchorDriftMm: telemetry.maxAnchorDriftMm,
+      meanTipDispCm: telemetry.meanTipDispCm, p95TipDispCm: telemetry.p95TipDispCm, maxTipDispCm: telemetry.maxTipDispCm,
+      baseDeg: telemetry.baseDeg, midDeg: telemetry.midDeg, tipDeg: telemetry.tipDeg,
+      tipVelRms: telemetry.tipVelRms, tipAccRms: telemetry.tipAccRms, tipJerkP95: telemetry.tipJerkP95, wingP95Deg: telemetry.wingP95Deg,
+    }),
+  };
+
+  await loadPack(INITIAL_PACK, false);
+
+  function buildOverlayLines(dronePos) {
+    let n = 0;
+    const pushLine = (ax,ay,az, bx,by,bz, r,g,b,a) => {
+      if (n + 2 > MAX_LINE_VERTS) return;
+      let o = n * 7;
+      lineCPU[o]=ax; lineCPU[o+1]=ay; lineCPU[o+2]=az; lineCPU[o+3]=r; lineCPU[o+4]=g; lineCPU[o+5]=b; lineCPU[o+6]=a;
+      o += 7;
+      lineCPU[o]=bx; lineCPU[o+1]=by; lineCPU[o+2]=bz; lineCPU[o+3]=r; lineCPU[o+4]=g; lineCPU[o+5]=b; lineCPU[o+6]=a;
+      n += 2;
+    };
+    const pushDiamond = (x,y,z, rad, r,g,b,a) => {
+      pushLine(x-rad,y,z, x+rad,y,z, r,g,b,a);
+      pushLine(x,y-rad,z, x,y+rad,z, r,g,b,a);
+      pushLine(x,y,z-rad, x,y,z+rad, r,g,b,a);
+    };
+
+    const plantH = plant?.info?.bbox_max_m ? plant.info.bbox_max_m[2] : 0.90;
+    const gRingR = Math.max(0.95, Math.min(3.0, plantH * 0.45));
+    if (lightMode !== 2) {
+      const segs = 48;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+        pushLine(Math.cos(a0)*gRingR, Math.sin(a0)*gRingR, 0.004, Math.cos(a1)*gRingR, Math.sin(a1)*gRingR, 0.004, 0.28, 0.34, 0.26, 0.25);
+      }
+    }
+
+    if (dronePos[3] > 0.01) {
+      const [dx, dy, dz] = dronePos;
+      const jetScale = Math.max(1.0, plantH / 1.45);
+      const R = 0.28 * jetScale, Rg = 0.62 * jetScale;
+      for (let i = 0; i < 32; i++) {
+        const a0 = (i / 32) * Math.PI * 2, a1 = ((i + 1) / 32) * Math.PI * 2;
+        pushLine(dx+Math.cos(a0)*R, dy+Math.sin(a0)*R, dz, dx+Math.cos(a1)*R, dy+Math.sin(a1)*R, dz, 0.96, 0.62, 0.22, 0.90);
+        pushLine(dx+Math.cos(a0)*Rg, dy+Math.sin(a0)*Rg, 0.02, dx+Math.cos(a1)*Rg, dy+Math.sin(a1)*Rg, 0.02, 0.92, 0.48, 0.18, 0.35);
+      }
+      const spin = simTime * 14.0;
+      const sc = Math.cos(spin) * R, ss = Math.sin(spin) * R;
+      pushLine(dx - sc, dy - ss, dz, dx + sc, dy + ss, dz, 0.98, 0.78, 0.42, 0.85);
+      pushLine(dx + ss, dy - sc, dz, dx - ss, dy + sc, dz, 0.98, 0.78, 0.42, 0.85);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + simTime * 5.0;
+        pushLine(dx+Math.cos(a)*R*0.8, dy+Math.sin(a)*R*0.8, dz-0.02, dx+Math.cos(a)*Rg*0.9, dy+Math.sin(a)*Rg*0.9, 0.04, 0.96, 0.62, 0.22, 0.28);
+      }
+    }
+
+    if (showSkel && plant && telemetry.simNodesCPU) {
+      const sim = telemetry.simNodesCPU, ch = plant.chainsU32;
+      const isTree = plant.maxTier >= 3;
+      const dScale = isTree ? 2.4 : 1.0;
+      for (let c = 0; c < plant.nChains; c++) {
+        const st = ch[c*4], cnt = ch[c*4+1], tier = ch[c*4+2];
+        const rx = sim[st*16], ry = sim[st*16+1], rz = sim[st*16+2];
+        if (tier === 1) pushDiamond(rx, ry, rz, 0.022 * dScale, 1.0, 0.84, 0.22, 1.0);
+        else if (tier === 2) pushDiamond(rx, ry, rz, 0.013 * dScale, 0.96, 0.38, 0.60, 0.92);
+        else if (tier === 3) pushDiamond(rx, ry, rz, 0.011 * dScale, 0.35, 0.90, 1.0, 0.85);
+        else pushDiamond(rx, ry, rz, 0.008 * dScale, 0.42, 0.98, 0.56, 0.80);
+        for (let k = 1; k < cnt; k++) {
+          const i0 = (st + k - 1) * 16, i1 = (st + k) * 16;
+          if (isTree) {
+            if (tier === 1) pushLine(sim[i0], sim[i0+1], sim[i0+2], sim[i1], sim[i1+1], sim[i1+2], 1.0, 0.80, 0.24, 0.98);
+            else if (tier === 2) pushLine(sim[i0], sim[i0+1], sim[i0+2], sim[i1], sim[i1+1], sim[i1+2], 0.94, 0.36, 0.56, 0.92);
+            else if (tier === 3) pushLine(sim[i0], sim[i0+1], sim[i0+2], sim[i1], sim[i1+1], sim[i1+2], 0.35, 0.88, 1.0, 0.82);
+            else pushLine(sim[i0], sim[i0+1], sim[i0+2], sim[i1], sim[i1+1], sim[i1+2], 0.42, 0.98, 0.56, 0.68);
+          } else {
+            if (tier === 1) pushLine(sim[i0], sim[i0+1], sim[i0+2], sim[i1], sim[i1+1], sim[i1+2], 0.94, 0.36, 0.56, 0.90);
+            else pushLine(sim[i0], sim[i0+1], sim[i0+2], sim[i1], sim[i1+1], sim[i1+2], 0.35, 0.88, 1.0, 0.72);
+          }
+        }
+      }
+    }
+    return n;
+  }
+
+  const impBar = document.getElementById("imp-bar");
+  const impBtn = document.getElementById("btn-impulse");
+
+  function refreshHud() {
+    document.getElementById("k-root").textContent    = `${telemetry.maxAnchorDriftMm.toFixed(3)} mm`;
+    document.getElementById("k-arch").textContent    = `base ${telemetry.baseDeg.toFixed(1)}° · mid ${telemetry.midDeg.toFixed(1)}° · tip ${telemetry.tipDeg.toFixed(1)}°`;
+    document.getElementById("k-disp").innerHTML      = `${telemetry.meanTipDispCm.toFixed(1)} cm <small>(p95 ${telemetry.p95TipDispCm.toFixed(1)})</small>`;
+    document.getElementById("k-va").textContent      = `${telemetry.tipVelRms.toFixed(2)} m/s · ${telemetry.tipAccRms.toFixed(1)} m/s²`;
+    document.getElementById("k-jerk").textContent    = `${telemetry.tipJerkP95.toFixed(0)} m/s³`;
+    document.getElementById("k-wing").textContent    = `${telemetry.wingP95Deg.toFixed(1)}°`;
+    document.getElementById("k-stretch").innerHTML   = `<span class="ok">${telemetry.maxStretchPct.toFixed(3)}%</span>`;
+    document.getElementById("bar-disp").textContent    = `TIP ${telemetry.meanTipDispCm.toFixed(1)} cm`;
+    document.getElementById("bar-stretch").textContent = `STRETCH ${telemetry.maxStretchPct.toFixed(3)}%`;
+    document.getElementById("bar-fps").textContent     = `${currentFps.toFixed(1)} FPS`;
+  }
+
+  function processReadback(curPlant, sampleT, arr) {
+    telemetry.simNodesCPU = arr;
+    let maxStretch = 0, maxAnchorDrift = 0;
+    const tipDisps = [], wingDegs = [];
+    let baseDegSum = 0, midDegSum = 0, tipDegSum = 0, archCnt = 0;
+    const tipPs = [];
+    const rest = curPlant.restF32, ch = curPlant.chainsU32;
+    const segAngle = (kA, kB) => {
+      const iA = kA * 16, iB = kB * 16;
+      const cx = arr[iB]-arr[iA], cy = arr[iB+1]-arr[iA+1], cz = arr[iB+2]-arr[iA+2];
+      const rx = rest[iB]-rest[iA], ry = rest[iB+1]-rest[iA+1], rz = rest[iB+2]-rest[iA+2];
+      const cl = Math.hypot(cx, cy, cz) * Math.hypot(rx, ry, rz) + 1e-9;
+      return Math.acos(Math.max(-1, Math.min(1, (cx*rx + cy*ry + cz*rz) / cl))) * 57.29578;
+    };
+
+    const pinnaFlexDegs = [];
+    const isTree = curPlant.maxTier >= 3;
+    for (let c = 0; c < curPlant.nChains; c++) {
+      const st = ch[c*4], cnt = ch[c*4+1], tier = ch[c*4+2], role = ch[c*4+3];
+      if (tier === 1) {
+        const drift = Math.hypot(arr[st*16]-rest[st*16], arr[st*16+1]-rest[st*16+1], arr[st*16+2]-rest[st*16+2]) * 1000;
+        if (drift > maxAnchorDrift) maxAnchorDrift = drift;
+      }
+      for (let k = 1; k < cnt; k++) {
+        const se = arr[(st + k)*16 + 11] * 100;
+        if (se > maxStretch) maxStretch = se;
+      }
+      if ((role === 2 || role === 6) && cnt >= 2) {
+        let totRad = 0;
+        for (let k = 1; k < cnt; k++) {
+          const i = (st + k) * 16;
+          totRad += Math.hypot(arr[i+4], arr[i+5], arr[i+6]);
+        }
+        pinnaFlexDegs.push(totRad * 57.29578);
+      }
+      const trackTip = isTree ? ((tier === 1 || tier === 2) && cnt >= 3) : (tier === 1 && cnt >= 3);
+      if (trackTip) {
+        const tip = st + cnt - 1;
+        const td = Math.hypot(arr[tip*16]-rest[tip*16], arr[tip*16+1]-rest[tip*16+1], arr[tip*16+2]-rest[tip*16+2]) * 100;
+        tipDisps.push(td);
+        wingDegs.push(Math.abs(arr[tip*16 + 3]) * 57.29578);
+        if (tipPs.length < 48) tipPs.push([arr[tip*16], arr[tip*16+1], arr[tip*16+2]]);
+        baseDegSum += segAngle(st, st + 1);
+        midDegSum  += segAngle(st + Math.max(1, Math.floor(cnt/2)) - 1, st + Math.max(1, Math.floor(cnt/2)));
+        tipDegSum  += segAngle(tip - 1, tip);
+        archCnt++;
+      }
+    }
+
+    const pct = (a, q) => { if (!a.length) return 0; const s = [...a].sort((x,y)=>x-y); return s[Math.min(s.length-1, Math.floor(s.length*q))]; };
+    telemetry.maxStretchPct = maxStretch;
+    telemetry.maxAnchorDriftMm = maxAnchorDrift;
+    telemetry.meanTipDispCm = tipDisps.length ? tipDisps.reduce((a,b)=>a+b,0) / tipDisps.length : 0;
+    telemetry.p95TipDispCm  = pct(tipDisps, 0.95);
+    telemetry.maxTipDispCm  = tipDisps.length ? Math.max(...tipDisps) : 0;
+    telemetry.wingP95Deg    = pinnaFlexDegs.length ? pct(pinnaFlexDegs, 0.95) : pct(wingDegs, 0.95);
+    if (archCnt) {
+      telemetry.baseDeg = baseDegSum / archCnt;
+      telemetry.midDeg  = midDegSum / archCnt;
+      telemetry.tipDeg  = tipDegSum / archCnt;
+    }
+
+    const dtD = sampleT - derivState.prevT;
+    if (derivState.prevTipP && derivState.prevTipP.length === tipPs.length && dtD > 0.012 && dtD < 0.25) {
+      const vs = tipPs.map((p, i) => [(p[0]-derivState.prevTipP[i][0])/dtD, (p[1]-derivState.prevTipP[i][1])/dtD, (p[2]-derivState.prevTipP[i][2])/dtD]);
+      telemetry.tipVelRms = Math.sqrt(vs.reduce((s, v) => s + v[0]*v[0]+v[1]*v[1]+v[2]*v[2], 0) / Math.max(vs.length, 1));
+      if (derivState.prevTipV && derivState.prevTipV.length === vs.length) {
+        const as = vs.map((v, i) => [(v[0]-derivState.prevTipV[i][0])/dtD, (v[1]-derivState.prevTipV[i][1])/dtD, (v[2]-derivState.prevTipV[i][2])/dtD]);
+        telemetry.tipAccRms = Math.sqrt(as.reduce((s, a) => s + a[0]*a[0]+a[1]*a[1]+a[2]*a[2], 0) / Math.max(as.length, 1));
+        if (derivState.prevTipA && derivState.prevTipA.length === as.length) {
+          const js = as.map((a, i) => Math.hypot((a[0]-derivState.prevTipA[i][0])/dtD, (a[1]-derivState.prevTipA[i][1])/dtD, (a[2]-derivState.prevTipA[i][2])/dtD));
+          telemetry.tipJerkP95 = pct(js, 0.95);
+        }
+        derivState.prevTipA = as;
+      }
+      derivState.prevTipV = vs;
+    }
+    derivState.prevTipP = tipPs;
+    derivState.prevT = sampleT;
+  }
+
+  async function stepAndRender(dt, forceReadback = false, syncAwait = false) {
+    if (!plant) return;
+    simTime += dt;
+
+    const WIND_TABLE = [
+      { speed: 0.0, gust: 0.0 },
+      { speed: 2.8, gust: 2.0 },
+      { speed: 7.4, gust: 4.4 },
+    ];
+    const wCfg = WIND_TABLE[windMode] || WIND_TABLE[1];
+
+    const plantH = plant.info?.bbox_max_m ? plant.info.bbox_max_m[2] : 0.90;
+    const jetScale = Math.max(1.0, plantH / 1.45);
+    const hoverZ = Math.max(0.55, plantH + 0.24 * jetScale);
+    const orbitR = plantH > 2.2 ? Math.min(2.6, plantH * 0.38) : Math.max(0.44, Math.min(0.68, plantH * 0.74));
+    let dronePos = [0, 0, hoverZ + 0.15, 0.0];
+    if (droneMode === 1) {
+      const a = simTime * (plantH > 2.2 ? 0.85 : 1.48);
+      dronePos = [orbitR * Math.cos(a), orbitR * Math.sin(a), hoverZ + 0.04 * jetScale + 0.03 * jetScale * Math.sin(a * 2.0), 13.8];
+    } else if (droneMode === 2) {
+      dronePos = [0.04 * jetScale * Math.sin(simTime * 1.1), 0.03 * jetScale * Math.cos(simTime * 0.95), hoverZ, 13.8];
+    }
+
+    let impVec = [0, 0, 0];
+    if (impulseTimer > 0.0) {
+      impulseTimer = Math.max(0.0, impulseTimer - dt);
+      impVec = [10.5, 4.0, -2.2];
+      impBtn.classList.add("run");
+      impBar.style.width = `${((impulseTimer / impulseDur) * 100).toFixed(1)}%`;
+    } else {
+      impBtn.classList.remove("run");
+      impBar.style.width = "0";
+    }
+
+    const SUBSTEPS = 4, ITERS = 8, dtSub = dt / SUBSTEPS;
+    const u1 = new ArrayBuffer(112);
+    const dv1 = new DataView(u1);
+    const fillSimUbo = (dv, tier) => {
+      dv.setFloat32(0, dtSub, true);
+      dv.setFloat32(4, simTime, true);
+      dv.setFloat32(8, wCfg.speed, true);
+      dv.setFloat32(12, wCfg.gust, true);
+      dv.setFloat32(16, dronePos[0], true);
+      dv.setFloat32(20, dronePos[1], true);
+      dv.setFloat32(24, dronePos[2], true);
+      dv.setFloat32(28, dronePos[3], true);
+      dv.setFloat32(32, impVec[0], true);
+      dv.setFloat32(36, impVec[1], true);
+      dv.setFloat32(40, impVec[2], true);
+      dv.setFloat32(44, tier, true);
+      dv.setUint32(48, plant.nChains, true);
+      dv.setUint32(52, ITERS, true);
+      dv.setUint32(56, 0, true);
+      dv.setUint32(60, 0, true);
+      dv.setFloat32(64, tune.stiffness, true);
+      dv.setFloat32(68, tune.tipFirmness, true);
+      dv.setFloat32(72, tune.wingStiff, true);
+      dv.setFloat32(76, tune.damping, true);
+      dv.setFloat32(80, tune.airForce, true);
+      dv.setFloat32(84, tune.inertia, true);
+      dv.setFloat32(88, jetScale, true);
+    };
+    fillSimUbo(dv1, 1.0);
+    for (let tIdx = 0; tIdx < plant.maxTier; tIdx++) {
+      const ut = u1.slice(0);
+      new DataView(ut).setFloat32(44, tIdx + 1.0, true);
+      device.queue.writeBuffer(simUbos[tIdx], 0, ut);
+    }
+
+    const eye = [
+      camTgt[0] + camDist * Math.cos(camEl) * Math.cos(camAz),
+      camTgt[1] + camDist * Math.cos(camEl) * Math.sin(camAz),
+      camTgt[2] + camDist * Math.sin(camEl),
+    ];
+    const proj = mat4PerspRevZ(42 * Math.PI / 180, canvas.width / canvas.height, 0.02);
+    const view = mat4LookAt(eye, camTgt, [0, 0, 1]);
+    const plantR = plant.info?.bbox_max_m && plant.info?.bbox_min_m
+      ? Math.max(0.35, 0.5 * Math.hypot(plant.info.bbox_max_m[0] - plant.info.bbox_min_m[0], plant.info.bbox_max_m[1] - plant.info.bbox_min_m[1]))
+      : 0.65;
+    const cu = new Float32Array(36);
+    cu.set(mat4Mul(proj, view), 0);
+    cu.set([eye[0], eye[1], eye[2], 1], 16);
+    cu.set([0.55, -0.45, 0.70, plantR], 20);
+    cu.set([2.55, 2.45, 2.15, plantH], 24);
+    cu.set(dronePos, 28);
+    const exposure = lightMode > 0 ? 1.55 : 1.48;
+    cu.set([simTime, exposure, 0.65, lightMode], 32);
+    device.queue.writeBuffer(camUbo, 0, cu);
+
+    const nLineVerts = TRANSPARENT_BG ? 0 : buildOverlayLines(dronePos);
+    if (nLineVerts > 0) device.queue.writeBuffer(lineVB, 0, lineCPU.subarray(0, nLineVerts * 7));
+
+    ensureTargets();
+    const enc = device.createCommandEncoder();
+
+    const wg = Math.ceil(plant.nChains / 64);
+    const cpass = enc.beginComputePass();
+    cpass.setPipeline(compPipe);
+    for (let s = 0; s < SUBSTEPS; s++) {
+      for (let tIdx = 0; tIdx < plant.maxTier; tIdx++) {
+        cpass.setBindGroup(0, plant.compBGs[tIdx]);
+        cpass.dispatchWorkgroups(wg);
+      }
+    }
+    cpass.end();
+
+    const nowMs = performance.now();
+    const wantReadback = !readbackInFlight && (forceReadback || (nowMs - lastReadbackTime > 38));
+    if (wantReadback) {
+      enc.copyBufferToBuffer(plant.simBuf, 0, plant.readBuf, 0, plant.nNodes * 64);
+      readbackInFlight = true;
+      lastReadbackTime = nowMs;
+    }
+
+    const isTrans = TRANSPARENT_BG || lightMode === 2;
+    const bgR = lightMode === 1 ? 0.145 : 0.032;
+    const bgG = lightMode === 1 ? 0.175 : 0.044;
+    const bgB = lightMode === 1 ? 0.190 : 0.032;
+    const pu = new Float32Array([
+      canvas.width, canvas.height, simTime, lightMode,
+      bgR, bgG, bgB, isTrans ? 0.0 : 1.0,
+      camDist, plantH, lightMode === 2 ? 0.018 : 0.010, lightMode > 0 ? 1.15 : 0.72,
+    ]);
+    device.queue.writeBuffer(postUbo, 0, pu);
+
+    // PASS 1: 4x MSAA Linear HDR + Linear Depth MRT
+    const rpass = enc.beginRenderPass({
+      colorAttachments: [
+        {
+          view: hdrMsaa.createView(),
+          resolveTarget: hdrRes.createView(),
+          clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+          loadOp: "clear", storeOp: "discard",
+        },
+        {
+          view: linZMsaa.createView(),
+          resolveTarget: linZRes.createView(),
+          clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+          loadOp: "clear", storeOp: "discard",
+        },
+      ],
+      depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 0.0, depthLoadOp: "clear", depthStoreOp: "discard" },
+    });
+    rpass.setPipeline(rendPipe);
+    rpass.setBindGroup(0, plant.rendBG);
+    rpass.setIndexBuffer(plant.idxBuf, "uint32");
+    rpass.drawIndexed(plant.nTris * 3);
+    rpass.end();
+
+    // PASS 2: Real Screen-Space GTAO + Highland Mist + Soft Bloom + AgX + Scene 03 CMOS Grade + Overlays
+    const ppass = enc.beginRenderPass({
+      colorAttachments: [{
+        view: ctx.getCurrentTexture().createView(),
+        clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+        loadOp: "clear", storeOp: "store",
+      }],
+    });
+    ppass.setPipeline(postPipe);
+    ppass.setBindGroup(0, postBG);
+    ppass.draw(3);
+    if (nLineVerts > 0) {
+      ppass.setPipeline(ovPipe);
+      ppass.setBindGroup(0, ovBG);
+      ppass.setVertexBuffer(0, lineVB);
+      ppass.draw(nLineVerts);
+    }
+    ppass.end();
+
+    device.queue.submit([enc.finish()]);
+
+    if (wantReadback) {
+      const curPlant = plant, sampleT = simTime;
+      const mapP = curPlant.readBuf.mapAsync(GPUMapMode.READ).then(() => {
+        if (plant !== curPlant) { curPlant.readBuf.unmap(); readbackInFlight = false; return; }
+        const arr = new Float32Array(new Float32Array(curPlant.readBuf.getMappedRange()));
+        curPlant.readBuf.unmap();
+        readbackInFlight = false;
+        processReadback(curPlant, sampleT, arr);
+      }).catch(() => { readbackInFlight = false; });
+      if (syncAwait) {
+        await mapP;
+        currentFps = 60.0;
+        refreshHud();
+      }
+    } else if (syncAwait) {
+      await device.queue.onSubmittedWorkDone();
+    }
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (!plant || document.hidden) { lastT = now; return; }
+    const dt = Math.min(Math.max((now - lastT) * 0.001, 0.001), 1 / 30);
+    lastT = now;
+    stepAndRender(dt, false, false);
+    frames++;
+    if (now - tFps >= 250) {
+      currentFps = frames * 1000 / (now - tFps);
+      frames = 0; tFps = now;
+      refreshHud();
+    }
+  }
+  if (!CAPTURE_MODE) {
+    requestAnimationFrame(frame);
+  }
+}
+
+init().catch(e => { errEl.textContent = String(e.stack || e); });
+</script>
+</body>
+</html>

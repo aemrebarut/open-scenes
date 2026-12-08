@@ -1,0 +1,1027 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>North Britain Triple-Hybrid Foliage Lab (Mesh + 3DGS + 3D SDF-AO + PCSS)</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #070a0d; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; color: #e8eef5; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  .hud {
+    position: fixed; top: 14px; left: 14px; z-index: 4; display: flex; flex-direction: column; gap: 8px;
+    background: rgba(10, 14, 18, .82); border: 1px solid rgba(255,255,255,.10); border-radius: 8px;
+    padding: 10px 13px; backdrop-filter: blur(14px); font-size: 12px; max-width: 340px;
+  }
+  .hud h1 { margin: 0; font: 600 12px/1.2 "SF Mono", ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; color: #f4f7fb; }
+  .hud .sub { font-size: 11px; color: rgba(215,226,238,.68); }
+  .hud .grp { display: flex; flex-wrap: wrap; gap: 4px; }
+  .hud button {
+    all: unset; cursor: pointer; padding: 3px 8px; border-radius: 4px; font: 500 11px/15px system-ui;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); color: rgba(226,236,248,.78);
+  }
+  .hud button:hover { background: rgba(255,255,255,.13); color: #fff; }
+  .hud button.on { background: rgba(56, 189, 248, .22); border-color: rgba(56, 189, 248, .65); color: #fff; }
+  .hud .stats { font: 400 10.5px/1.45 "SF Mono", ui-monospace, monospace; color: rgba(205,220,235,.72); border-top: 1px solid rgba(255,255,255,.08); padding-top: 6px; }
+  body.bare .hud { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud">
+  <h1>Scottish Hybrid Foliage Lab</h1>
+  <div class="sub">Triangle Mesh PBR + Relightable 3DGS + 3D SDF-AO + Dual PCSS</div>
+  <div class="grp" id="g-mode">
+    <button data-mode="hybrid">Triple-Hybrid</button>
+    <button data-mode="mesh">Mesh Only</button>
+    <button data-mode="gs">3DGS Only</button>
+    <button data-mode="sdf">3D SDF Only</button>
+  </div>
+  <div class="grp" id="g-light">
+    <button data-light="overcast">Rainy Overcast</button>
+    <button data-light="dusk">Dusk + Cottage</button>
+    <button data-light="intense">Intense Light Shadows</button>
+  </div>
+  <div class="grp" id="g-cam">
+    <button data-cam="wide">Wide Wall</button>
+    <button data-cam="shadow_wall">Wall Shadows</button>
+    <button data-cam="macro_fern">Macro Fern+Moss</button>
+    <button data-cam="macro_heather">Macro Heather+Pine</button>
+  </div>
+  <div class="stats" id="stats">Loading Scottish flora...</div>
+</div>
+<script type="module">
+const params = new URLSearchParams(location.search);
+if (params.has('bare')) document.body.classList.add('bare');
+
+const state = {
+  mode: params.get('mode') || 'hybrid',      // hybrid | mesh | gs | sdf
+  light: params.get('light') || 'overcast',  // overcast | dusk | intense
+  cam: params.get('cam') || 'wide',          // wide | shadow_wall | macro_fern | macro_heather
+  wind: parseFloat(params.get('wind') ?? '0.75'),
+  rain: parseFloat(params.get('rain') ?? '1.0'),
+  tFixed: params.has('t') ? parseFloat(params.get('t')) : null,
+};
+
+// Camera presets looking at our Scottish dry-stone wall & rainy flora arrangement
+const CAMS = {
+  wide:          { eye: [-0.25, 0.92, 2.55], target: [0.02, 0.72, -0.42], fov: 44 },
+  shadow_wall:   { eye: [ 0.78, 0.74, 1.48], target: [-0.08, 0.56, -0.58], fov: 40 },
+  macro_fern:    { eye: [-0.26, 0.50, 0.88], target: [-0.14, 0.34, -0.26], fov: 38 },
+  macro_heather: { eye: [-0.82, 1.56, 0.82], target: [-0.95, 1.38, -0.68], fov: 38 },
+};
+
+// Lighting presets (dir points FROM surface TO light; lightPos used for shadow camera!)
+const LIGHTS = {
+  overcast: {
+    pos: [-1.4, 3.6, 2.4], target: [0.0, 0.65, -0.45], fov: 56,
+    col: [2.15, 2.30, 2.55], skyTop: [0.24, 0.30, 0.36], skyBot: [0.10, 0.12, 0.13],
+    fogCol: [0.16, 0.19, 0.22], fogDen: 0.085, penumbra: 3.4, rainVis: 0.95, exposure: 1.05,
+  },
+  dusk: {
+    pos: [-2.15, 1.35, 1.55], target: [0.10, 0.68, -0.50], fov: 54,
+    col: [4.20, 2.10, 0.85], skyTop: [0.05, 0.09, 0.17], skyBot: [0.025, 0.04, 0.07],
+    fogCol: [0.045, 0.068, 0.11], fogDen: 0.105, penumbra: 2.2, rainVis: 0.85, exposure: 1.15,
+  },
+  intense: {
+    // Low grazing intense headlight/spotlight aimed straight through wet ferns & heather onto the stone wall!
+    pos: [-1.42, 0.36, 1.72], target: [0.22, 0.72, -0.74], fov: 56,
+    col: [8.40, 7.35, 5.65], skyTop: [0.028, 0.042, 0.068], skyBot: [0.012, 0.018, 0.028],
+    fogCol: [0.025, 0.035, 0.048], fogDen: 0.055, penumbra: 0.95, rainVis: 0.65, exposure: 0.94,
+  },
+};
+
+function syncHud() {
+  for (const b of document.querySelectorAll('#g-mode button')) b.classList.toggle('on', b.dataset.mode === state.mode);
+  for (const b of document.querySelectorAll('#g-light button')) b.classList.toggle('on', b.dataset.light === state.light);
+  for (const b of document.querySelectorAll('#g-cam button')) b.classList.toggle('on', b.dataset.cam === state.cam);
+}
+for (const b of document.querySelectorAll('#g-mode button')) b.onclick = () => { state.mode = b.dataset.mode; syncHud(); };
+for (const b of document.querySelectorAll('#g-light button')) b.onclick = () => { state.light = b.dataset.light; syncHud(); };
+for (const b of document.querySelectorAll('#g-cam button')) b.onclick = () => { state.cam = b.dataset.cam; sortDirty = true; syncHud(); };
+syncHud();
+
+// Minimal 4x4 column-major matrix math
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; };
+function lookAt(eye, tgt, up = [0, 1, 0]) {
+  const z = norm(sub(eye, tgt));
+  const x = norm(cross(up, z));
+  const y = cross(z, x);
+  return new Float32Array([
+    x[0], y[0], z[0], 0,
+    x[1], y[1], z[1], 0,
+    x[2], y[2], z[2], 0,
+    -dot(x, eye), -dot(y, eye), -dot(z, eye), 1,
+  ]);
+}
+function perspective(fovDeg, aspect, near, far) {
+  const f = 1 / Math.tan(fovDeg * Math.PI / 360);
+  const nf = 1 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, far * nf, -1,
+    0, 0, near * far * nf, 0,
+  ]);
+}
+function mul4(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    o[c*4+r] = a[0*4+r]*b[c*4+0] + a[1*4+r]*b[c*4+1] + a[2*4+r]*b[c*4+2] + a[3*4+r]*b[c*4+3];
+  }
+  return o;
+}
+
+// ------------------------------------------------------------------ Shared WGSL (Wind + Fast-SDF-AO + Dual PCSS Shadow + PBR)
+const COMMON_WGSL = `
+struct U {
+  view: mat4x4f,
+  proj: mat4x4f,
+  vp: mat4x4f,
+  lightVP: mat4x4f,
+  camPos: vec4f,        // xyz, time
+  lightPos: vec4f,      // xyz, penumbraScale
+  lightCol: vec4f,      // rgb, exposure
+  skyTop: vec4f,        // rgb, windStrength
+  skyBot: vec4f,        // rgb, rainStrength
+  fogCol: vec4f,        // rgb, fogDensity
+  sdfMin: vec4f,        // xyz, modeId (0=hybrid, 1=mesh, 2=gs, 3=sdf)
+  sdfMax: vec4f,        // xyz, aoEnabled (1 or 0)
+  res: vec4f,           // width, height, fx, fy
+};
+
+fn windOffset(p: vec3f, windW: f32, phase: f32, t: f32, strength: f32) -> vec3f {
+  if (windW < 0.002 || strength < 0.001) { return vec3f(0.); }
+  // Traveling Scottish Atlantic gust wave + high-frequency wet-leaf flutter
+  let gust = 0.55 + 0.45 * sin(t * 1.15 - p.x * 0.85 + p.z * 0.45);
+  let sway1 = sin(t * 2.4 + p.x * 1.6 + phase) * 0.055 * gust;
+  let sway2 = sin(t * 5.8 + p.x * 4.2 + p.y * 3.1 + phase * 1.7) * 0.014 * gust;
+  let dx = (sway1 + sway2) * windW * strength;
+  let dz = (sway1 * 0.35 + cos(t * 4.9 + phase) * 0.012) * windW * strength;
+  let dy = -abs(dx) * 0.28; // arc-length preservation droop!
+  return vec3f(dx, dy, dz);
+}
+
+fn sampleSdf(p: vec3f, tSdf: texture_3d<f32>, smp: sampler, bmin: vec3f, bmax: vec3f) -> vec4f {
+  let uvw = (p - bmin) / max(bmax - bmin, vec3f(1e-4));
+  if (any(uvw < vec3f(0.005)) || any(uvw > vec3f(0.995))) {
+    return vec4f(1.2, 0.08, 0.09, 0.08);
+  }
+  return textureSampleLevel(tSdf, smp, uvw, 0.0);
+}
+
+// Fast-SDF-AO: 5-step multi-scale cone march + multi-bounce moss/chlorophyll GI!
+fn evalFastSdfAoGi(p: vec3f, N: vec3f, tSdf: texture_3d<f32>, smp: sampler, bmin: vec3f, bmax: vec3f) -> vec4f {
+  var occ = 0.0;
+  var gi = vec3f(0.0);
+  var w = 0.52;
+  let steps = array<f32, 5>(0.035, 0.085, 0.175, 0.34, 0.62);
+  for (var i = 0; i < 5; i++) {
+    let h = steps[i];
+    let q = p + N * h;
+    let s = sampleSdf(q, tSdf, smp, bmin, bmax);
+    let d = s.r;
+    let pen = clamp((h - d) / max(h, 0.02), 0.0, 1.0);
+    occ += pen * w;
+    // Proximity-weighted multi-bounce color bleed from nearby wet emerald moss, heather & ferns!
+    gi += s.gba * (pen * w * 0.85);
+    w *= 0.56;
+  }
+  let ao = clamp(1.0 - occ * 0.88, 0.12, 1.0);
+  return vec4f(gi, ao);
+}
+
+// Dual Light-Space Shadow Map (PCSS on Mesh Depth + Transmittance Opacity Map on 3DGS!)
+// Completely eliminates screen-space raymarch sawtooth stripes under intense lighting!
+fn evalDualPcssShadow(
+  wp: vec3f, N: vec3f, L: vec3f, penScale: f32,
+  lightVP: mat4x4f, tShMesh: texture_depth_2d, tShGs: texture_2d<f32>, smpLin: sampler
+) -> vec4f {
+  let ndl = max(dot(N, L), 0.0);
+  let biasP = wp + N * mix(0.022, 0.008, ndl) + L * 0.008;
+  let clip = lightVP * vec4f(biasP, 1.0);
+  if (clip.w <= 0.01) { return vec4f(1.0); }
+  let ndc = clip.xyz / clip.w;
+  let suv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  let zRec = ndc.z;
+  if (any(suv < vec2f(0.01)) || any(suv > vec2f(0.99)) || zRec <= 0.0 || zRec >= 1.0) {
+    return vec4f(1.0);
+  }
+
+  // Step 1: Blocker search (8-tap Vogel disk) to compute physical blocker-distance penumbra radius!
+  let texel = 1.0 / 1024.0;
+  var blkSum = 0.0;
+  var blkCnt = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let ang = f32(i) * 2.399963 + fract(sin(dot(wp.xz, vec2f(12.9898, 78.233))) * 43758.5) * 6.283;
+    let rad = sqrt((f32(i) + 0.5) / 8.0) * 6.5 * texel * penScale;
+    let q = clamp(suv + vec2f(cos(ang), sin(ang)) * rad, vec2f(0.002), vec2f(0.998));
+    let zm = textureLoad(tShMesh, vec2i(clamp(q * 1024.0, vec2f(0.0), vec2f(1023.0))), 0);
+    if (zm < zRec - 0.0006) {
+      blkSum += zm;
+      blkCnt += 1.0;
+    }
+  }
+  let avgBlk = select(zRec, blkSum / max(blkCnt, 1.0), blkCnt > 0.5);
+  // Crisp shadows right near contact (0..15 cm), smoothly softening with distance across the wall!
+  let distRatio = clamp((zRec - avgBlk) / max(avgBlk, 0.05), 0.0, 0.35);
+  let filtR = clamp((1.1 + distRatio * 48.0) * penScale, 1.0, 14.0) * texel;
+
+  // Step 2: 16-tap PCSS on Triangle Mesh shadow map + 3DGS Opacity/Transmittance Shadow Map!
+  var visMesh = 0.0;
+  var gsTau = 0.0;
+  var gsGreen = 0.0;
+  let rot0 = fract(sin(dot(wp.xy + wp.z, vec2f(12.9898, 78.233))) * 43758.5453) * 6.28318;
+  for (var i = 0; i < 16; i++) {
+    let ang = f32(i) * 2.399963 + rot0;
+    let rad = sqrt((f32(i) + 0.5) / 16.0) * filtR;
+    let q = clamp(suv + vec2f(cos(ang), sin(ang)) * rad, vec2f(0.002), vec2f(0.998));
+    let zm = textureLoad(tShMesh, vec2i(clamp(q * 1024.0, vec2f(0.0), vec2f(1023.0))), 0);
+    visMesh += select(0.0, 1.0, zRec <= zm + 0.00055);
+    let gs = textureSampleLevel(tShGs, smpLin, q, 0.0);
+    // Only count 3DGS occluder if its depth is strictly in front of the receiver!
+    if (gs.r > 0.01 && gs.g < zRec - 0.0004) {
+      gsTau += gs.r;
+      gsGreen += gs.b;
+    }
+  }
+  visMesh /= 16.0;
+  let visGs = exp(-(gsTau / 16.0) * 1.45);
+  let visTotal = visMesh * visGs;
+  // Subtle warm-olive chlorophyll transmitted light tint inside thin-foliage shadow penumbra!
+  let transTint = vec3f(0.76, 1.08, 0.58) * clamp((1.0 - visTotal) * (0.14 + 0.22 * (gsGreen / 16.0)), 0.0, 0.28);
+  return vec4f(transTint, visTotal);
+}
+
+fn shadeScottishPbr(
+  wp: vec3f, N_in: vec3f, V: vec3f, alb: vec3f, roughIn: f32, sss: f32, wet: f32,
+  u: U, tSdf: texture_3d<f32>, tShMesh: texture_depth_2d, tShGs: texture_2d<f32>, smp: sampler
+) -> vec3f {
+  let N = normalize(N_in);
+  let toL = u.lightPos.xyz - wp;
+  let dL = length(toL);
+  let L = toL / max(dL, 1e-4);
+  let att = 1.0 / (1.0 + 0.14 * dL * dL);
+
+  // Fast-SDF-AO + Multi-bounce moss/chlorophyll GI
+  let aoGi = select(vec4f(0.0, 0.0, 0.0, 1.0), evalFastSdfAoGi(wp, N, tSdf, smp, u.sdfMin.xyz, u.sdfMax.xyz), u.sdfMax.w > 0.5);
+  let ao = aoGi.a;
+  let bounceGi = aoGi.rgb;
+
+  // Dual Light-Space PCSS Shadow (Mesh depth + 3DGS transmittance!)
+  let sh = evalDualPcssShadow(wp, N, L, u.lightPos.w, u.lightVP, tShMesh, tShGs, smp);
+  let vis = sh.a;
+  let shTint = sh.rgb;
+
+  // Rain wetness darkens porous surfaces slightly & adds crisp water clearcoat Fresnel (IOR 1.333, F0=0.02)
+  let albW = alb * mix(1.0, 0.72, wet * 0.65);
+  let rough = clamp(mix(roughIn, min(roughIn, 0.18), wet * 0.7), 0.05, 0.95);
+
+  let ndl = max(dot(N, L), 0.0);
+  let wrap = max(0.0, (dot(N, L) + 0.35 * sss) / (1.0 + 0.35 * sss));
+  let H = normalize(L + V);
+  let ndh = max(dot(N, H), 0.0);
+  let ndv = max(dot(N, V), 0.02);
+  let vdh = max(dot(V, H), 0.0);
+
+  // GGX specular + wet water-film clearcoat glint!
+  let a = max(rough * rough, 0.008);
+  let a2 = a * a;
+  let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+  let D = a2 / max(3.14159265 * denom * denom, 1e-5);
+  let F = 0.024 + 0.976 * pow(clamp(1.0 - vdh, 0.0, 1.0), 5.0);
+  let spec = min(D * F * 0.25, 8.0) * ndl;
+  // Crisp wet raindrop clearcoat highlight
+  let coatA = 0.025;
+  let cDen = ndh * ndh * (coatA - 1.0) + 1.0;
+  let coatSpec = min((coatA / max(3.14159265 * cDen * cDen, 1e-5)) * F * 0.16, 4.0) * wet * ndl;
+
+  // Thin-leaf backlit chlorophyll Subsurface Scattering!
+  let backL = pow(clamp(dot(-L, V), 0.0, 1.0), 2.8) * 0.65 + max(dot(-N, L), 0.0) * 0.45;
+  let sssTerm = albW * vec3f(0.85, 1.35, 0.42) * (sss * backL * (0.25 + 0.75 * vis));
+
+  let direct = (albW * (wrap * vis + shTint * ndl * 0.45) + vec3f(spec + coatSpec) * vis + sssTerm) * u.lightCol.rgb * att;
+
+  // Overcast Scottish hemisphere skylight + wet Fresnel sky reflection + multi-bounce SDF GI!
+  let skyMix = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+  let skyCol = mix(u.skyBot.rgb, u.skyTop.rgb, skyMix);
+  let fresSky = (0.018 + 0.28 * pow(clamp(1.0 - ndv, 0.0, 1.0), 4.0)) * wet * (1.0 - rough * 0.82);
+  let amb = albW * (skyCol * ao + bounceGi * (u.skyTop.rgb * 1.9 + u.lightCol.rgb * 0.14)) + skyCol * fresSky * ao;
+
+  // Distance Highland mist / valley haze
+  let camD = length(wp - u.camPos.xyz);
+  let fogF = 1.0 - exp(-camD * u.fogCol.w);
+  return mix(direct + amb, u.fogCol.rgb, clamp(fogF, 0.0, 0.85));
+}
+`;
+
+const MESH_SH_WGSL = `
+${COMMON_WGSL}
+@group(0) @binding(0) var<uniform> u: U;
+struct VIn {
+  @location(0) v0: vec4f,
+  @location(1) v1: vec4f,
+  @location(2) v2: vec4f,
+  @location(3) v3: vec4f,
+};
+@vertex fn vs(in: VIn) -> @builtin(position) vec4f {
+  let kind = i32(round(in.v3.z));
+  let mode = i32(round(u.sdfMin.w));
+  // In gs_only mode, hide fern (2) and foreground grass (3) meshes so 3DGS renders them instead!
+  if (mode == 2 && (kind == 2 || kind == 3)) { return vec4f(2.0, 2.0, 2.0, 1.0); }
+  let wp = in.v0.xyz + windOffset(in.v0.xyz, in.v0.w, in.v1.w, u.camPos.w, u.skyTop.w);
+  return u.lightVP * vec4f(wp, 1.0);
+}
+`;
+
+const MESH_MAIN_WGSL = `
+${COMMON_WGSL}
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var tSdf: texture_3d<f32>;
+@group(0) @binding(3) var tShMesh: texture_depth_2d;
+@group(0) @binding(4) var tShGs: texture_2d<f32>;
+
+struct VIn {
+  @location(0) v0: vec4f,
+  @location(1) v1: vec4f,
+  @location(2) v2: vec4f,
+  @location(3) v3: vec4f,
+};
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) wp: vec3f,
+  @location(1) nrm: vec3f,
+  @location(2) alb: vec3f,
+  @location(3) mat: vec4f, // rough, sss, wet, kind
+};
+@vertex fn vs(in: VIn) -> VOut {
+  var o: VOut;
+  let kind = i32(round(in.v3.z));
+  let mode = i32(round(u.sdfMin.w));
+  if (mode == 2 && (kind == 2 || kind == 3)) {
+    o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
+    return o;
+  }
+  let dW = windOffset(in.v0.xyz, in.v0.w, in.v1.w, u.camPos.w, u.skyTop.w);
+  let wp = in.v0.xyz + dW;
+  o.pos = u.vp * vec4f(wp, 1.0);
+  o.wp = wp;
+  o.nrm = normalize(in.v1.xyz + vec3f(dW.x * 1.8, 0.0, dW.z * 1.8));
+  o.alb = in.v2.rgb;
+  o.mat = vec4f(in.v2.w, in.v3.x, in.v3.y, in.v3.z);
+  return o;
+}
+fn hash31(p: vec3f) -> f32 {
+  var q = fract(p * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+fn noise3(p: vec3f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash31(i), hash31(i + vec3f(1,0,0)), u.x), mix(hash31(i + vec3f(0,1,0)), hash31(i + vec3f(1,1,0)), u.x), u.y),
+    mix(mix(hash31(i + vec3f(0,0,1)), hash31(i + vec3f(1,0,1)), u.x), mix(hash31(i + vec3f(0,1,1)), hash31(i + vec3f(1,1,1)), u.x), u.y),
+    u.z
+  );
+}
+fn fbm3(p: vec3f) -> f32 {
+  return noise3(p) * 0.55 + noise3(p * 2.13 + 7.1) * 0.30 + noise3(p * 4.41 - 3.7) * 0.15;
+}
+@fragment fn fs(in: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
+  let V = normalize(u.camPos.xyz - in.wp);
+  var N = normalize(select(-in.nrm, in.nrm, ff));
+  var alb = in.alb;
+  var rough = in.mat.x;
+  var wet = in.mat.z;
+  let kind = i32(round(in.mat.w));
+  // Procedural chipped Scottish Highland granite/slate micro-relief + damp moss/lichen mottling!
+  if (kind == 0 || kind == 1) {
+    let sc = select(18.0, 26.0, kind == 1);
+    let q = in.wp * sc;
+    let h0 = fbm3(q);
+    let hx = fbm3(q + vec3f(0.14, 0.0, 0.0)) - h0;
+    let hy = fbm3(q + vec3f(0.0, 0.14, 0.0)) - h0;
+    let hz = fbm3(q + vec3f(0.0, 0.0, 0.14)) - h0;
+    let bumpAmp = select(1.45, 2.2, kind == 1);
+    N = normalize(N - vec3f(hx, hy, hz) * bumpAmp);
+    let macroN = fbm3(in.wp * 3.8 + vec3f(2.1, -1.4, 0.7));
+    let lichen = smoothstep(0.66, 0.80, fbm3(in.wp * 9.5 + 11.3)) * select(0.55, 0.25, kind == 1);
+    alb *= (0.72 + 0.54 * h0) * (0.82 + 0.36 * macroN);
+    alb = mix(alb, vec3f(0.13, 0.165, 0.095), lichen * 0.45);
+    rough = clamp(rough + (0.5 - h0) * 0.25, 0.05, 0.94);
+    wet = clamp(wet * (0.75 + 0.5 * h0), 0.15, 1.0);
+  }
+  let col = shadeScottishPbr(in.wp, N, V, alb, rough, in.mat.y, wet, u, tSdf, tShMesh, tShGs, smp);
+  return vec4f(col, 1.0);
+}
+`;
+
+// 3D Gaussian Splatting (EWA 2D covariance projection + live wind deformation + live PBR relighting!)
+const GS_COMMON_WGSL = `
+struct Splat {
+  s0: vec4f, // pos.xyz, opacity
+  s1: vec4f, // scale.xyz, windWeight
+  s2: vec4f, // quat.xyzw
+  s3: vec4f, // albedo.rgb, sss
+  s4: vec4f, // normal.xyz, roughness
+  s5: vec4f, // anchor.xyz, kindId
+};
+fn quatToMat(q: vec4f) -> mat3x3f {
+  let x = q.x; let y = q.y; let z = q.z; let w = q.w;
+  return mat3x3f(
+    vec3f(1. - 2.*(y*y + z*z), 2.*(x*y + w*z),      2.*(x*z - w*y)),
+    vec3f(2.*(x*y - w*z),      1. - 2.*(x*x + z*z), 2.*(y*z + w*x)),
+    vec3f(2.*(x*z + w*y),      2.*(y*z - w*x),      1. - 2.*(x*x + y*y)),
+  );
+}
+fn projectSplatCov(vpPos: vec3f, R: mat3x3f, sc: vec3f, viewM: mat4x4f, fx: f32, fy: f32) -> vec3f {
+  // World-space 3D covariance Sigma = R * diag(sc^2) * R^T -> view-space -> EWA 2D screen covariance
+  let S = mat3x3f(R[0] * sc.x, R[1] * sc.y, R[2] * sc.z);
+  let Sigma = S * transpose(S);
+  let W = mat3x3f(viewM[0].xyz, viewM[1].xyz, viewM[2].xyz);
+  let tz = max(-vpPos.z, 0.18);
+  let J = mat3x3f(
+    vec3f(fx / tz, 0.0, 0.0),
+    vec3f(0.0, fy / tz, 0.0),
+    vec3f(-fx * vpPos.x / (tz * tz), -fy * vpPos.y / (tz * tz), 0.0),
+  );
+  let T = J * W;
+  let cov = T * Sigma * transpose(T);
+  // 0.35 px anti-aliasing low-pass filter guarantees silky sub-pixel heather & pine needles with ZERO shimmer!
+  return vec3f(cov[0][0] + 0.35, cov[0][1], cov[1][1] + 0.35);
+}
+`;
+
+// Pass 0B: Render 3DGS splats into Light-Space Opacity/Transmittance Shadow Map (additive tau!)
+const GS_SHADOW_WGSL = `
+${COMMON_WGSL}
+${GS_COMMON_WGSL}
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> splats: array<Splat>;
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) info: vec3f, // opacity, zLight, greenTint
+};
+@vertex fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> VOut {
+  var o: VOut;
+  let sp = splats[iid];
+  let kind = i32(round(sp.s5.w));
+  let mode = i32(round(u.sdfMin.w));
+  // Hide 3DGS fern (4) in hybrid mode (Mesh renders crisp fern); hide all GS in mesh_only/sdf_only
+  if (mode == 1 || mode == 3 || (mode == 0 && kind == 4)) {
+    o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
+    return o;
+  }
+  let ph = dot(sp.s5.xyz, vec3f(3.1, 2.7, 4.3));
+  let wp = sp.s0.xyz + windOffset(sp.s0.xyz, sp.s1.w, ph, u.camPos.w, u.skyTop.w);
+  let clip = u.lightVP * vec4f(wp, 1.0);
+  if (clip.w <= 0.05) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let ndc = clip.xyz / clip.w;
+  let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(1,1), vec2f(-1,-1), vec2f(1,1), vec2f(-1,1));
+  let c = corners[vid];
+  // Conservative light-space billboard radius from max scale
+  let rW = max(sp.s1.x, max(sp.s1.y, sp.s1.z)) * 2.4;
+  let rNdc = clamp(rW / max(clip.w * 0.55, 0.2), 0.0025, 0.045);
+  o.pos = vec4f(ndc.xy + c * rNdc, ndc.z, 1.0);
+  o.uv = c;
+  o.info = vec3f(sp.s0.w, ndc.z, sp.s3.w);
+  return o;
+}
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let r2 = dot(in.uv, in.uv);
+  if (r2 > 1.0) { discard; }
+  let g = exp(-r2 * 3.0) * in.info.x;
+  if (g < 0.02) { discard; }
+  // Store optical depth tau in R (additive blend), blocker depth in G (min-like weighted), green sss in B
+  return vec4f(g * 0.65, in.info.y * g * 0.65, g * in.info.z, g * 0.65);
+}
+`;
+
+// Pass 2: Main Camera Relightable Wind-Deformed 3DGS Pass (depth-tested against Mesh Z-buffer!)
+const GS_MAIN_WGSL = `
+${COMMON_WGSL}
+${GS_COMMON_WGSL}
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var tSdf: texture_3d<f32>;
+@group(0) @binding(3) var tShMesh: texture_depth_2d;
+@group(0) @binding(4) var tShGs: texture_2d<f32>;
+@group(0) @binding(5) var<storage, read> splats: array<Splat>;
+@group(0) @binding(6) var<storage, read> orderIdx: array<u32>;
+
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) qOff: vec2f,   // offset in Gaussian-normalized sigma units!
+  @location(1) col: vec3f,    // live PBR-relit linear HDR radiance!
+  @location(2) alpha: f32,
+};
+@vertex fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> VOut {
+  var o: VOut;
+  let sid = orderIdx[iid];
+  let sp = splats[sid];
+  let kind = i32(round(sp.s5.w));
+  let mode = i32(round(u.sdfMin.w));
+  if (mode == 1 || mode == 3 || (mode == 0 && kind == 4)) {
+    o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
+    return o;
+  }
+  let ph = dot(sp.s5.xyz, vec3f(3.1, 2.7, 4.3));
+  let dW = windOffset(sp.s0.xyz, sp.s1.w, ph, u.camPos.w, u.skyTop.w);
+  let wp = sp.s0.xyz + dW;
+  let vp = (u.view * vec4f(wp, 1.0)).xyz;
+  if (-vp.z < 0.16) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let clip = u.proj * vec4f(vp, 1.0);
+  let ndc = clip.xyz / clip.w;
+  if (abs(ndc.x) > 1.25 || abs(ndc.y) > 1.25 || ndc.z <= 0.0 || ndc.z >= 1.0) {
+    o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
+    return o;
+  }
+
+  // Exact EWA 2D covariance eigen-decomposition for true anisotropic needles, heather sprays & moss fibers!
+  let R = quatToMat(sp.s2);
+  let cov = projectSplatCov(vp, R, sp.s1.xyz, u.view, u.res.z, u.res.w);
+  let mid = 0.5 * (cov.x + cov.z);
+  let det = max(cov.x * cov.z - cov.y * cov.y, 1e-4);
+  let disc = sqrt(max(0.0, mid * mid - det));
+  let l1 = max(mid + disc, 0.25);
+  let l2 = max(mid - disc, 0.25);
+  let ev1 = normalize(select(vec2f(1.0, 0.0), vec2f(cov.y, l1 - cov.x), abs(cov.y) + abs(l1 - cov.x) > 1e-5));
+  let ev2 = vec2f(-ev1.y, ev1.x);
+  let r1 = min(sqrt(l1) * 2.25, 40.0);
+  let r2 = min(sqrt(l2) * 2.25, 40.0);
+
+  let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(1,1), vec2f(-1,-1), vec2f(1,1), vec2f(-1,1));
+  let c = corners[vid];
+  let pxOff = ev1 * (c.x * r1) + ev2 * (c.y * r2);
+  let ndcOff = vec2f(pxOff.x * 2.0 / u.res.x, pxOff.y * 2.0 / u.res.y);
+
+  // Live per-splat PBR relighting + Fast-SDF-AO + Dual PCSS Shadow (evaluated once per splat!)
+  let V = normalize(u.camPos.xyz - wp);
+  let N = normalize(sp.s4.xyz + vec3f(dW.x * 1.4, 0.0, dW.z * 1.4));
+  let litCol = shadeScottishPbr(wp, N, V, sp.s3.rgb, sp.s4.w, sp.s3.w, 0.55, u, tSdf, tShMesh, tShGs, smp);
+
+  o.pos = vec4f(ndc.xy + ndcOff, ndc.z, 1.0);
+  o.qOff = c * 2.25;
+  o.col = litCol;
+  o.alpha = sp.s0.w;
+  return o;
+}
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let d2 = dot(in.qOff, in.qOff);
+  if (d2 > 5.06) { discard; }
+  let a = exp(-0.78 * d2) * in.alpha;
+  if (a < 0.02) { discard; }
+  return vec4f(in.col * a, a); // premultiplied alpha over-compositing!
+}
+`;
+
+// Fullscreen Sky / Pure 3D SDF Sphere-Trace Mode / Scottish Rain + AgX Tone-Map Pass
+const POST_WGSL = `
+${COMMON_WGSL}
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var tScene: texture_2d<f32>;
+@group(0) @binding(3) var tSdf: texture_3d<f32>;
+@group(0) @binding(4) var tShMesh: texture_depth_2d;
+@group(0) @binding(5) var tShGs: texture_2d<f32>;
+
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) vid: u32) -> VOut {
+  var o: VOut;
+  let p = array<vec2f, 3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3))[vid];
+  o.pos = vec4f(p, 0.0, 1.0);
+  o.uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+  return o;
+}
+
+fn sdfGrad(p: vec3f) -> vec3f {
+  let e = 0.018;
+  let dx = sampleSdf(p + vec3f(e,0,0), tSdf, smp, u.sdfMin.xyz, u.sdfMax.xyz).r - sampleSdf(p - vec3f(e,0,0), tSdf, smp, u.sdfMin.xyz, u.sdfMax.xyz).r;
+  let dy = sampleSdf(p + vec3f(0,e,0), tSdf, smp, u.sdfMin.xyz, u.sdfMax.xyz).r - sampleSdf(p - vec3f(0,e,0), tSdf, smp, u.sdfMin.xyz, u.sdfMax.xyz).r;
+  let dz = sampleSdf(p + vec3f(0,0,e), tSdf, smp, u.sdfMin.xyz, u.sdfMax.xyz).r - sampleSdf(p - vec3f(0,0,e), tSdf, smp, u.sdfMin.xyz, u.sdfMax.xyz).r;
+  return normalize(vec3f(dx, dy, dz) + vec3f(0, 1e-5, 0));
+}
+
+fn rainLayer(uv: vec2f, t: f32, scale: vec2f, speed: f32, slant: f32) -> f32 {
+  let p = vec2f(uv.x * scale.x + uv.y * slant, uv.y * scale.y - t * speed);
+  let id = floor(p);
+  let f = fract(p);
+  let h = fract(sin(dot(id, vec2f(127.1, 311.7))) * 43758.5453);
+  if (h < 0.72) { return 0.0; }
+  let dx = abs(f.x - 0.5 - (h - 0.85) * 0.4);
+  let streak = smoothstep(0.07, 0.0, dx) * smoothstep(0.0, 0.35, f.y) * smoothstep(1.0, 0.45, f.y);
+  return streak * (0.4 + 0.6 * fract(h * 17.3));
+}
+
+fn aces(x: vec3f) -> vec3f {
+  let a = 2.51; let b = 0.03; let c = 2.43; let d = 0.59; let e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3f(0.0), vec3f(1.0));
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let mode = i32(round(u.sdfMin.w));
+  // Misty Scottish Highland backdrop gradient
+  let skyBg = mix(u.fogCol.rgb * 0.92, u.skyTop.rgb * 0.85, clamp(1.0 - in.uv.y * 1.15, 0.0, 1.0));
+  var col = skyBg;
+
+  if (mode == 3) {
+    // Pure 3D SDF Sphere-Traced comparison view (shows exact smooth concave geometry + Fast-SDF-AO + GI!)
+    let ndc = vec2f(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+    let rx = ndc.x * (u.res.x * 0.5) / u.res.z;
+    let ry = ndc.y * (u.res.y * 0.5) / u.res.w;
+    let rdV = normalize(vec3f(rx, ry, -1.0));
+    let invV = transpose(mat3x3f(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz));
+    let rd = normalize(invV * rdV);
+    var t = 0.25;
+    var hit = false;
+    var p = u.camPos.xyz;
+    var sd = vec4f(1.0);
+    for (var i = 0; i < 84; i++) {
+      p = u.camPos.xyz + rd * t;
+      sd = sampleSdf(p, tSdf, smp, u.sdfMin.xyz, u.sdfMax.xyz);
+      if (sd.r < 0.008) { hit = true; break; }
+      t += clamp(sd.r * 0.85, 0.015, 0.35);
+      if (t > 8.5) { break; }
+    }
+    if (hit) {
+      let N = sdfGrad(p);
+      col = shadeScottishPbr(p, N, -rd, sd.gba, 0.45, 0.25, 0.72, u, tSdf, tShMesh, tShGs, smp);
+    }
+  } else {
+    let sc = textureSampleLevel(tScene, smp, in.uv, 0.0);
+    col = sc.rgb + skyBg * (1.0 - clamp(sc.a, 0.0, 1.0));
+  }
+
+  // Live slanted Atlantic Scottish rain streaks catching light!
+  if (u.skyBot.w > 0.05) {
+    let t = u.camPos.w;
+    let r1 = rainLayer(in.uv, t, vec2f(72.0, 11.0), 4.6, 12.0 * u.skyTop.w);
+    let r2 = rainLayer(in.uv + vec2f(0.37, 0.19), t, vec2f(120.0, 16.0), 6.2, 16.0 * u.skyTop.w);
+    let rCol = mix(u.skyTop.rgb, u.lightCol.rgb * 0.25, 0.45) * 0.55;
+    col += rCol * ((r1 * 0.32 + r2 * 0.18) * u.skyBot.w);
+  }
+
+  // Exposure + ACES filmic tone map + sRGB + subtle documentary sensor grain
+  let graded = aces(col * u.lightCol.w);
+  let srgb = pow(max(graded, vec3f(0.0)), vec3f(1.0 / 2.2));
+  let grain = (fract(sin(dot(in.pos.xy + u.camPos.w * 13.7, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.016;
+  return vec4f(clamp(srgb + grain, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
+
+// ------------------------------------------------------------------ Load Binary Assets & Boot WebGPU
+const [meta, meshBuf, splatBuf, sdfBuf] = await Promise.all([
+  fetch('out/meta.json').then((r) => r.json()),
+  fetch('out/meshes.bin').then((r) => r.arrayBuffer()),
+  fetch('out/splats.bin').then((r) => r.arrayBuffer()),
+  fetch('out/sdf_grid.bin').then((r) => r.arrayBuffer()),
+]);
+
+const meshHdr = new Uint32Array(meshBuf, 0, 2);
+const nVerts = meshHdr[0], nIdx = meshHdr[1];
+const meshVerts = new Float32Array(meshBuf, 8, nVerts * 16);
+const meshIdx = new Uint32Array(meshBuf, 8 + nVerts * 16 * 4, nIdx);
+
+const nSplats = new Uint32Array(splatBuf, 0, 1)[0];
+const splatData = new Float32Array(splatBuf, 4, nSplats * 24);
+// Pre-extract splat XYZ for fast 16-bit bucket depth sorting (only runs when camera changes!)
+const splatPos = new Float32Array(nSplats * 3);
+for (let i = 0; i < nSplats; i++) {
+  splatPos[i * 3 + 0] = splatData[i * 24 + 0];
+  splatPos[i * 3 + 1] = splatData[i * 24 + 1];
+  splatPos[i * 3 + 2] = splatData[i * 24 + 2];
+}
+
+const sdfHdrU = new Uint32Array(sdfBuf, 0, 3);
+const sdfHdrF = new Float32Array(sdfBuf, 12, 6);
+const [sdfNx, sdfNy, sdfNz] = sdfHdrU;
+const sdfMin = [sdfHdrF[0], sdfHdrF[1], sdfHdrF[2]];
+const sdfMax = [sdfHdrF[3], sdfHdrF[4], sdfHdrF[5]];
+// Convert float32 RGBA SDF volume to float16 RGBA (supported universally as filterable texture_3d<f32> in WebGPU!)
+const sdfF32 = new Float32Array(sdfBuf, 36, sdfNx * sdfNy * sdfNz * 4);
+const f32View = new Float32Array(1), u32View = new Uint32Array(f32View.buffer);
+function toHalf(val) {
+  f32View[0] = val;
+  const x = u32View[0];
+  const sign = (x >> 16) & 0x8000;
+  let exp = ((x >> 23) & 0xff) - 127 + 15;
+  let mant = (x >> 13) & 0x03ff;
+  if (exp <= 0) return sign;
+  if (exp >= 31) return sign | 0x7c00;
+  return sign | (exp << 10) | mant;
+}
+const sdfF16 = new Uint16Array(sdfF32.length);
+for (let i = 0; i < sdfF32.length; i++) sdfF16[i] = toHalf(sdfF32[i]);
+
+const adapter = await navigator.gpu?.requestAdapter();
+if (!adapter) { document.getElementById('stats').textContent = 'WebGPU unavailable'; throw new Error('No WebGPU'); }
+const device = await adapter.requestDevice();
+window.__gpuErrors = [];
+device.addEventListener('uncapturederror', (e) => {
+  const m = String(e.error?.message || e.error);
+  window.__gpuErrors.push(m);
+  console.error('[WebGPU]', m);
+});
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('webgpu');
+const fmt = navigator.gpu.getPreferredCanvasFormat();
+
+const mkBuf = (arr, usage) => {
+  const b = device.createBuffer({ size: (arr.byteLength + 15) & ~15, usage: usage | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(b, 0, arr);
+  return b;
+};
+
+const uBuf = device.createBuffer({ size: 512, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+const vBuf = mkBuf(meshVerts, GPUBufferUsage.VERTEX);
+const iBuf = mkBuf(meshIdx, GPUBufferUsage.INDEX);
+const splatBufGpu = mkBuf(splatData, GPUBufferUsage.STORAGE);
+const orderCpu = new Uint32Array(nSplats);
+const orderBufGpu = device.createBuffer({ size: nSplats * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+
+const tSdf = device.createTexture({
+  size: [sdfNx, sdfNy, sdfNz], dimension: '3d', format: 'rgba16float',
+  usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+});
+device.queue.writeTexture({ texture: tSdf }, sdfF16, { bytesPerRow: sdfNx * 8, rowsPerImage: sdfNy }, [sdfNx, sdfNy, sdfNz]);
+
+const tShMesh = device.createTexture({ size: [1024, 1024], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+const tShGs = device.createTexture({ size: [1024, 1024], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+const smpLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+// Fast 16-bit counting sort back-to-front (takes ~1.0 ms for 62k splats, runs ONLY when camera changes!)
+const BUCKETS = 4096;
+const counts = new Uint32Array(BUCKETS);
+const keys = new Uint16Array(nSplats);
+let sortDirty = true;
+function sortSplatsForCam(eye, target) {
+  const dir = norm(sub(target, eye));
+  let dMin = 1e9, dMax = -1e9;
+  const ds = new Float32Array(nSplats);
+  for (let i = 0; i < nSplats; i++) {
+    const d = (splatPos[i*3] - eye[0])*dir[0] + (splatPos[i*3+1] - eye[1])*dir[1] + (splatPos[i*3+2] - eye[2])*dir[2];
+    ds[i] = d;
+    if (d < dMin) dMin = d;
+    if (d > dMax) dMax = d;
+  }
+  const invSpan = (BUCKETS - 1) / Math.max(dMax - dMin, 1e-4);
+  counts.fill(0);
+  for (let i = 0; i < nSplats; i++) {
+    // Back-to-front: largest d gets bucket 0!
+    const b = (BUCKETS - 1) - Math.max(0, Math.min(BUCKETS - 1, ((ds[i] - dMin) * invSpan) | 0));
+    keys[i] = b;
+    counts[b]++;
+  }
+  let acc = 0;
+  for (let b = 0; b < BUCKETS; b++) { const c = counts[b]; counts[b] = acc; acc += c; }
+  for (let i = 0; i < nSplats; i++) { orderCpu[counts[keys[i]]++] = i; }
+  device.queue.writeBuffer(orderBufGpu, 0, orderCpu);
+  sortDirty = false;
+}
+
+const vLayout = [{
+  arrayStride: 64,
+  attributes: [
+    { shaderLocation: 0, offset: 0, format: 'float32x4' },
+    { shaderLocation: 1, offset: 16, format: 'float32x4' },
+    { shaderLocation: 2, offset: 32, format: 'float32x4' },
+    { shaderLocation: 3, offset: 48, format: 'float32x4' },
+  ],
+}];
+
+const shMeshPipe = device.createRenderPipeline({
+  layout: 'auto',
+  vertex: { module: device.createShaderModule({ code: MESH_SH_WGSL }), entryPoint: 'vs', buffers: vLayout },
+  primitive: { topology: 'triangle-list', cullMode: 'none' },
+  depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+});
+const shGsPipe = device.createRenderPipeline({
+  layout: 'auto',
+  vertex: { module: device.createShaderModule({ code: GS_SHADOW_WGSL }), entryPoint: 'vs' },
+  fragment: {
+    module: device.createShaderModule({ code: GS_SHADOW_WGSL }), entryPoint: 'fs',
+    targets: [{
+      format: 'rgba16float',
+      blend: {
+        color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+        alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+      },
+    }],
+  },
+  primitive: { topology: 'triangle-list' },
+});
+const meshPipe = device.createRenderPipeline({
+  layout: 'auto',
+  vertex: { module: device.createShaderModule({ code: MESH_MAIN_WGSL }), entryPoint: 'vs', buffers: vLayout },
+  fragment: { module: device.createShaderModule({ code: MESH_MAIN_WGSL }), entryPoint: 'fs', targets: [{ format: 'rgba16float' }] },
+  primitive: { topology: 'triangle-list', cullMode: 'none' },
+  depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+});
+const gsPipe = device.createRenderPipeline({
+  layout: 'auto',
+  vertex: { module: device.createShaderModule({ code: GS_MAIN_WGSL }), entryPoint: 'vs' },
+  fragment: {
+    module: device.createShaderModule({ code: GS_MAIN_WGSL }), entryPoint: 'fs',
+    targets: [{
+      format: 'rgba16float',
+      blend: {
+        color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+        alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+      },
+    }],
+  },
+  primitive: { topology: 'triangle-list' },
+  depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
+});
+const postPipe = device.createRenderPipeline({
+  layout: 'auto',
+  vertex: { module: device.createShaderModule({ code: POST_WGSL }), entryPoint: 'vs' },
+  fragment: { module: device.createShaderModule({ code: POST_WGSL }), entryPoint: 'fs', targets: [{ format: fmt }] },
+  primitive: { topology: 'triangle-list' },
+});
+
+const bgShMesh = device.createBindGroup({ layout: shMeshPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uBuf } }] });
+const bgShGs = device.createBindGroup({ layout: shGsPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uBuf } }, { binding: 1, resource: { buffer: splatBufGpu } }] });
+const bgMesh = device.createBindGroup({
+  layout: meshPipe.getBindGroupLayout(0),
+  entries: [
+    { binding: 0, resource: { buffer: uBuf } },
+    { binding: 1, resource: smpLin },
+    { binding: 2, resource: tSdf.createView() },
+    { binding: 3, resource: tShMesh.createView() },
+    { binding: 4, resource: tShGs.createView() },
+  ],
+});
+const bgGs = device.createBindGroup({
+  layout: gsPipe.getBindGroupLayout(0),
+  entries: [
+    { binding: 0, resource: { buffer: uBuf } },
+    { binding: 1, resource: smpLin },
+    { binding: 2, resource: tSdf.createView() },
+    { binding: 3, resource: tShMesh.createView() },
+    { binding: 4, resource: tShGs.createView() },
+    { binding: 5, resource: { buffer: splatBufGpu } },
+    { binding: 6, resource: { buffer: orderBufGpu } },
+  ],
+});
+
+let tHdr = null, tDepth = null, bgPost = null, curW = 0, curH = 0;
+function ensureTargets() {
+  const w = Math.max(2, Math.round(innerWidth * Math.min(devicePixelRatio || 1, 2)));
+  const h = Math.max(2, Math.round(innerHeight * Math.min(devicePixelRatio || 1, 2)));
+  if (w === curW && h === curH) return;
+  curW = w; curH = h;
+  canvas.width = w; canvas.height = h;
+  ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
+  tHdr?.destroy(); tDepth?.destroy();
+  tHdr = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  tDepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+  bgPost = device.createBindGroup({
+    layout: postPipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: uBuf } },
+      { binding: 1, resource: smpLin },
+      { binding: 2, resource: tHdr.createView() },
+      { binding: 3, resource: tSdf.createView() },
+      { binding: 4, resource: tShMesh.createView() },
+      { binding: 5, resource: tShGs.createView() },
+    ],
+  });
+}
+
+const uF32 = new Float32Array(128);
+const modeIdMap = { hybrid: 0, mesh: 1, gs: 2, sdf: 3 };
+let frameCnt = 0, fpsLast = performance.now(), fpsCur = 60, tStart = performance.now() / 1000;
+
+function drawFrame(tSec) {
+  ensureTargets();
+  const cSpec = CAMS[state.cam] || CAMS.wide;
+  const lSpec = LIGHTS[state.light] || LIGHTS.overcast;
+  if (sortDirty) sortSplatsForCam(cSpec.eye, cSpec.target);
+
+  const aspect = curW / curH;
+  const V = lookAt(cSpec.eye, cSpec.target);
+  const P = perspective(cSpec.fov, aspect, 0.1, 24.0);
+  const VP = mul4(P, V);
+
+  // Subtle live headlight sweep in `intense` mode if animated!
+  const lPos = [...lSpec.pos];
+  if (state.light === 'intense' && state.tFixed !== null) {
+    lPos[0] += Math.sin(tSec * 0.9) * 0.55;
+    lPos[1] += Math.sin(tSec * 0.6) * 0.10;
+  }
+  const lV = lookAt(lPos, lSpec.target);
+  const lP = perspective(lSpec.fov, 1.0, 0.2, 12.0);
+  const lVP = mul4(lP, lV);
+
+  const fy = (curH * 0.5) / Math.tan(cSpec.fov * Math.PI / 360);
+  const fx = fy;
+  const modeId = modeIdMap[state.mode] ?? 0;
+  const aoOn = (modeId === 0 || modeId === 3) ? 1.0 : 0.0;
+
+  uF32.set(V, 0);
+  uF32.set(P, 16);
+  uF32.set(VP, 32);
+  uF32.set(lVP, 48);
+  uF32.set([cSpec.eye[0], cSpec.eye[1], cSpec.eye[2], tSec], 64);
+  uF32.set([lPos[0], lPos[1], lPos[2], lSpec.penumbra], 68);
+  uF32.set([lSpec.col[0], lSpec.col[1], lSpec.col[2], lSpec.exposure], 72);
+  uF32.set([lSpec.skyTop[0], lSpec.skyTop[1], lSpec.skyTop[2], state.wind], 76);
+  uF32.set([lSpec.skyBot[0], lSpec.skyBot[1], lSpec.skyBot[2], state.rain * lSpec.rainVis], 80);
+  uF32.set([lSpec.fogCol[0], lSpec.fogCol[1], lSpec.fogCol[2], lSpec.fogDen], 84);
+  uF32.set([sdfMin[0], sdfMin[1], sdfMin[2], modeId], 88);
+  uF32.set([sdfMax[0], sdfMax[1], sdfMax[2], aoOn], 92);
+  uF32.set([curW, curH, fx, fy], 96);
+  device.queue.writeBuffer(uBuf, 0, uF32);
+
+  const enc = device.createCommandEncoder();
+
+  // Pass 0A: Triangle Mesh Light-Space Depth Shadow Map (1024x1024)
+  {
+    const p = enc.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: tShMesh.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+    });
+    p.setPipeline(shMeshPipe); p.setBindGroup(0, bgShMesh);
+    p.setVertexBuffer(0, vBuf); p.setIndexBuffer(iBuf, 'uint32');
+    p.drawIndexed(nIdx);
+    p.end();
+  }
+  // Pass 0B: 3DGS Light-Space Transmittance Opacity Shadow Map (1024x1024)
+  {
+    const p = enc.beginRenderPass({
+      colorAttachments: [{ view: tShGs.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+    });
+    if (modeId === 0 || modeId === 2) {
+      p.setPipeline(shGsPipe); p.setBindGroup(0, bgShGs);
+      p.draw(6, nSplats);
+    }
+    p.end();
+  }
+  // Pass 1+2: Main Camera HDR (Triangle Meshes + Depth-Tested Relightable 3DGS Splats!)
+  if (modeId !== 3) {
+    const p = enc.beginRenderPass({
+      colorAttachments: [{ view: tHdr.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: { view: tDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+    });
+    p.setPipeline(meshPipe); p.setBindGroup(0, bgMesh);
+    p.setVertexBuffer(0, vBuf); p.setIndexBuffer(iBuf, 'uint32');
+    p.drawIndexed(nIdx);
+    if (modeId === 0 || modeId === 2) {
+      p.setPipeline(gsPipe); p.setBindGroup(0, bgGs);
+      p.draw(6, nSplats);
+    }
+    p.end();
+  }
+  // Pass 3: Sky + Pure SDF mode + Live Scottish Rain + ACES Tone-Map
+  {
+    const p = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }],
+    });
+    p.setPipeline(postPipe); p.setBindGroup(0, bgPost);
+    p.draw(3);
+    p.end();
+  }
+  device.queue.submit([enc.finish()]);
+}
+
+window.setState = (patch) => {
+  Object.assign(state, patch);
+  if (patch.cam) sortDirty = true;
+  syncHud();
+};
+window.renderAt = (tSec) => new Promise((done) => {
+  state.tFixed = tSec;
+  drawFrame(tSec);
+  requestAnimationFrame(() => requestAnimationFrame(() => done(tSec)));
+});
+
+window.getLabStats = () => ({
+  fps: fpsCur, w: curW, h: curH, tris: meta.tris, splats: meta.splats,
+  sdf: [sdfNx, sdfNy, sdfNz], mode: state.mode, light: state.light, cam: state.cam,
+  gpuErrors: window.__gpuErrors,
+});
+document.body.dataset.ready = '1';
+document.body.dataset.state = 'live';
+const statsEl = document.getElementById('stats');
+function loop() {
+  const now = performance.now();
+  const tSec = state.tFixed !== null ? state.tFixed : (now / 1000 - tStart);
+  drawFrame(tSec);
+  frameCnt++;
+  if (now - fpsLast > 500) {
+    fpsCur = (frameCnt * 1000) / (now - fpsLast);
+    frameCnt = 0; fpsLast = now;
+    statsEl.textContent = `${fpsCur.toFixed(0)} fps · ${curW}×${curH} · ${meta.tris.toLocaleString()} tris + ${meta.splats.toLocaleString()} 3DGS + ${sdfNx}×${sdfNy}×${sdfNz} SDF`;
+  }
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

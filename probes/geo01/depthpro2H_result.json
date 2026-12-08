@@ -1,0 +1,49 @@
+{
+ "model": "apple/DepthPro2-H",
+ "load_s": 43.5,
+ "infer_s": 0.72,
+ "peak_vram_gb": 8.09,
+ "focal_px_exif": null,
+ "focal_px": 1747.23291015625,
+ "fov_x_deg": 60.75,
+ "focal_35mm_equiv_horizontal_mm": 30.7,
+ "infinite_fraction": 0.0779,
+ "depth_m": {
+  "min": 3.8,
+  "median": 10.21,
+  "p99": 53.9,
+  "max": 45802664.0
+ },
+ "landmarks_window_13px": {
+  "figure": {
+   "px": [
+    1024,
+    818
+   ],
+   "depth_m_median": 19.98
+  },
+  "streetlamp_head": {
+   "px": [
+    970,
+    347
+   ],
+   "depth_m_median": 44.53
+  },
+  "lit_doorway": {
+   "px": [
+    1269,
+    777
+   ],
+   "depth_m_median": 25.06
+  },
+  "far_house": {
+   "px": [
+    819,
+    545
+   ],
+   "depth_m_median": 47.44
+  }
+ },
+ "median_ratio_to_moge2": 0.975,
+ "median_ratio_to_depthpro1": 1.982
+}

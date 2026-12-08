@@ -1,0 +1,26 @@
+{
+  "source": "quixel_refs/firewood_quixel/tiukbj3qx_tier_0.gltf",
+  "source_tris": 1074254,
+  "source_verts": 542531,
+  "aabb_min": [
+    -0.13369540870189667,
+    -0.039199553430080414,
+    0.0
+  ],
+  "aabb_max": [
+    0.13369540870189667,
+    0.039199553430080414,
+    0.07115243375301361
+  ],
+  "files_bytes": {
+    "pilot_alb.jpg": 1099186,
+    "pilot_lod0.hmesh": 2450752,
+    "pilot_lod1.hmesh": 635188,
+    "pilot_lod2.hmesh": 169396,
+    "pilot_nrm.jpg": 1593509,
+    "pilot_orm.jpg": 617954,
+    "pilot_ref_lod0.hmesh": 38932552,
+    "pilot_scan.vgm": 14669925,
+    "pilot_shadow_proxy.hmesh": 67888
+  }
+}

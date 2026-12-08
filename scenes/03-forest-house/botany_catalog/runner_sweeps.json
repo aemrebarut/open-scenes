@@ -1,0 +1,34 @@
+{
+ "about": "Executable parameter sweeps for harness/stages/botany_experiment_runner.py, run alongside the design matrix (experiments_matrix.json). Each id names what it varies. X00 rows are the current card bundle, kept as the control every candidate must beat.",
+ "defaults": {"stage": {"res": 768, "samples": 128}},
+ "experiments": [
+  {"id": "X00-cards_fern", "family": "X00_control", "subject": "S1_buckler_fern", "generator": "bundle_v2", "params": {"archetype": 0}, "notes": "current shipped fern cards (control)"},
+  {"id": "X00-cards_sitka", "family": "X00_control", "subject": "S2_sitka_sapling", "generator": "bundle_v2", "params": {"archetype": 1}, "notes": "current shipped Sitka twig cards (control)"}
+ ],
+ "sweeps": [
+  {"prefix": "X01-fern", "family": "X01_fern_sweep", "subject": "S1_buckler_fern", "generator": "procedural",
+   "base": {"species": "broad_buckler", "seed": 7},
+   "grid": {"representation": ["mesh", "hybrid"], "pinnules": [10, 16], "tooth_depth": [0.25, 0.5], "translucency": [0.18, 0.35]},
+   "abbrev": {"representation": "", "pinnules": "q", "tooth_depth": "t", "translucency": "tr"}},
+  {"prefix": "X02-lady", "family": "X02_lady_fern_sweep", "subject": "S1_buckler_fern", "generator": "procedural",
+   "base": {"species": "lady_fern", "seed": 11},
+   "grid": {"representation": ["mesh", "gspl"], "fronds": [5, 9], "wet": [0.3, 1.0]},
+   "abbrev": {"representation": "", "fronds": "f", "wet": "w"}},
+  {"prefix": "X03-sitka", "family": "X03_sitka_sweep", "subject": "S2_sitka_sapling", "generator": "procedural",
+   "base": {"species": "sitka_sapling", "seed": 5},
+   "grid": {"representation": ["mesh", "hybrid"], "needle_density": [220, 420], "needle_len": [0.016, 0.022]},
+   "abbrev": {"representation": "", "needle_density": "d", "needle_len": "l"}},
+  {"prefix": "X04-moss", "family": "X04_moss_sweep", "subject": "S4_moss_rock_duff", "generator": "procedural",
+   "base": {"species": "moss_cushion", "seed": 3},
+   "grid": {"representation": ["mesh", "gspl"], "shoots": [1800, 4200], "wet": [0.4, 1.0]},
+   "abbrev": {"representation": "", "shoots": "s", "wet": "w"}},
+  {"prefix": "X05-grass", "family": "X05_molinia_sweep", "subject": "S5_bracken_tussock_mix", "generator": "procedural",
+   "base": {"species": "molinia_tuft", "seed": 9},
+   "grid": {"blades": [90, 180], "straw": [0.5, 0.9]},
+   "abbrev": {"blades": "b", "straw": "s"}},
+  {"prefix": "X06-bracken", "family": "X06_bracken_sweep", "subject": "S5_bracken_tussock_mix", "generator": "procedural",
+   "base": {"species": "bracken", "seed": 13},
+   "grid": {"representation": ["mesh", "hybrid"], "fronds": [3, 6], "senescence": [0.6, 0.95]},
+   "abbrev": {"representation": "", "fronds": "f", "senescence": "sen"}}
+ ]
+}

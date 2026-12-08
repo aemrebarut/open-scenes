@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "character": "Scottish Highland Micro-Jeep Driver (Cartographer 52-bone -> 26-bone GPU Skinned + Articulated Eyes)",
+  "coord_frame": "jeep_local (+X forward, +Y left, +Z up, meters, pelvis at 0,0,0)",
+  "bones": [
+    "pelvis",
+    "spine1",
+    "spine2",
+    "spine3",
+    "neck",
+    "head",
+    "eye_l",
+    "eye_r",
+    "left_collar",
+    "left_shoulder",
+    "left_elbow",
+    "left_wrist",
+    "left_fingers",
+    "right_collar",
+    "right_shoulder",
+    "right_elbow",
+    "right_wrist",
+    "right_fingers",
+    "left_hip",
+    "left_knee",
+    "left_ankle",
+    "left_foot",
+    "right_hip",
+    "right_knee",
+    "right_ankle",
+    "right_foot"
+  ],
+  "parents": [
+    -1,
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    5,
+    3,
+    8,
+    9,
+    10,
+    11,
+    3,
+    13,
+    14,
+    15,
+    16,
+    0,
+    18,
+    19,
+    20,
+    0,
+    22,
+    23,
+    24
+  ],
+  "rest_pos": {
+    "pelvis": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "spine1": [
+      -0.00692,
+      0.00015,
+      0.09693
+    ],
+    "spine2": [
+      -0.00635,
+      0.002,
+      0.21259
+    ],
+    "spine3": [
+      -0.00573,
+      0.00489,
+      0.35148
+    ],
+    "neck": [
+      -0.01899,
+      0.00405,
+      0.53125
+    ],
+    "head": [
+      0.00546,
+      0.00195,
+      0.60457
+    ],
+    "left_collar": [
+      -0.01895,
+      0.08923,
+      0.51662
+    ],
+    "left_shoulder": [
+      -0.02595,
+      0.20493,
+      0.41436
+    ],
+    "left_elbow": [
+      -0.04343,
+      0.30691,
+      0.21678
+    ],
+    "left_wrist": [
+      0.03535,
+      0.39695,
+      0.0134
+    ],
+    "right_collar": [
+      -0.02092,
+      -0.07776,
+      0.51968
+    ],
+    "right_shoulder": [
+      -0.0244,
+      -0.19897,
+      0.41717
+    ],
+    "right_elbow": [
+      -0.04351,
+      -0.30262,
+      0.21548
+    ],
+    "right_wrist": [
+      0.03599,
+      -0.38582,
+      0.01351
+    ],
+    "left_hip": [
+      0.01241,
+      0.09275,
+      -0.04634
+    ],
+    "left_knee": [
+      -0.00865,
+      0.11448,
+      -0.42056
+    ],
+    "left_ankle": [
+      -0.03592,
+      0.13278,
+      -0.77282
+    ],
+    "left_foot": [
+      0.0835,
+      0.15586,
+      -0.85005
+    ],
+    "right_hip": [
+      0.00995,
+      -0.08778,
+      -0.04606
+    ],
+    "right_knee": [
+      -0.00699,
+      -0.10725,
+      -0.417
+    ],
+    "right_ankle": [
+      -0.02876,
+      -0.12637,
+      -0.77005
+    ],
+    "right_foot": [
+      0.08613,
+      -0.14596,
+      -0.85099
+    ],
+    "left_fingers": [
+      0.06742,
+      0.44123,
+      -0.06536
+    ],
+    "right_fingers": [
+      0.0667,
+      -0.43193,
+      -0.06406
+    ],
+    "eye_l": [
+      0.11182,
+      0.03755,
+      0.72606
+    ],
+    "eye_r": [
+      0.11182,
+      -0.02712,
+      0.72711
+    ]
+  },
+  "landmarks": {
+    "left_palm_bind": [
+      0.07114,
+      0.44468,
+      -0.09524
+    ],
+    "right_palm_bind": [
+      0.0705,
+      -0.43556,
+      -0.09415
+    ],
+    "L_upperarm_l": 0.22302,
+    "L_forearm_l": 0.23596,
+    "L_upperarm_r": 0.22757,
+    "L_forearm_r": 0.23245,
+    "L_thigh_l": 0.37544,
+    "L_shin_l": 0.35378,
+    "L_thigh_r": 0.37183,
+    "L_shin_r": 0.35424,
+    "head_top_z": 0.8463,
+    "seat_hip_drop": 0.105
+  },
+  "vertex_count": 14421,
+  "triangle_count": 18559
+}

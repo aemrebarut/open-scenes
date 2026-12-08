@@ -1,0 +1,65 @@
+{
+  "probe": "foliage_hybrid",
+  "date": "2026-11-29",
+  "target_biome": "North Britain / Rainy Scottish Highlands",
+  "engine_metrics": {
+    "renderer": "WebGPU (Chrome headless Metal/Dawn)",
+    "resolution": [1280, 720],
+    "fps_locked": 61.3,
+    "gpu_errors": 0,
+    "assets": {
+      "meshes_tris": 32628,
+      "meshes_verts": 27003,
+      "meshes_mb": 2.12,
+      "splats_count": 62724,
+      "splats_mb": 6.02,
+      "sdf_dims": [96, 64, 96],
+      "sdf_mb": 9.44,
+      "shadow_maps": ["1024x1024 depth32float (Mesh PCSS)", "1024x1024 rgba16float (3DGS Transmittance)"]
+    },
+    "static_camera_sort_advantage": "Locked-off Open Scenes cameras run 16-bit counting sort (~1.0 ms for 62.7k splats) ONCE at load time, eliminating per-frame GPU sort cost."
+  },
+  "plant_archetype_ranking": [
+    {
+      "archetype": "Lady Fern / Bracken (Athyrium / Pteridium)",
+      "winner": "Triangle Mesh + PBR (double-pinnate geo, thin-leaf SSS, elastic rachis bend)",
+      "secondary": "Fast-SDF-AO + Dual PCSS Shadow",
+      "why": "3DGS blurs serrated leaflet silhouettes under macro & intense backlighting; low-poly curved pinnae stay razor sharp and cast countable teeth shadows on stone walls."
+    },
+    {
+      "archetype": "Scottish Purple Heather (Calluna vulgaris)",
+      "winner": "Decomposed-PBR Relightable 3DGS (anisotropic floret & twig splats)",
+      "secondary": "Fast-SDF-AO + 3DGS Optical-Depth Shadow Map",
+      "why": "Sub-pixel bell florets & fine evergreen sprays would require millions of alpha-tested triangles (heavy overdraw + shimmering). 5k relightable splats per bush look lush at 60 fps and relight cleanly from overcast to 2700K dusk."
+    },
+    {
+      "archetype": "Velvety Sphagnum Moss Cushions",
+      "winner": "Decomposed-PBR Relightable 3DGS (micro-fiber clusters) + 3D SDF Bounce Albedo",
+      "secondary": "Wet Mesh granite base",
+      "why": "Soft upright fuzz hugging dry-stone joints reads naturally with tight 5-11mm anisotropic splats; SDF volume contributes emerald multi-bounce GI onto adjacent wet stones."
+    },
+    {
+      "archetype": "Scots Pine / Birch Overhanging Boughs",
+      "winner": "Hybrid: Triangle Mesh PBR woody trunk/boughs + 3DGS Needle/Catkin Clusters",
+      "secondary": "Dual PCSS (Mesh bough shadow + 3DGS needle transmittance)",
+      "why": "Hard-surface chipped bark needs crisp triangle normals & specular, while 20k anisotropic needle-tuft splats anchored to the bough spline sway cohesively in wind without alpha-card popping."
+    },
+    {
+      "archetype": "Wet Moorland Tussock Grass (Molinia)",
+      "winner": "Distance-Tiered Hybrid: Foreground (<3m) curved Triangle Mesh blades; Mid/Far (>3m) anisotropic 3DGS tufts",
+      "secondary": "Fast-SDF-AO ground contact",
+      "why": "Foreground blades need crisp backlit edges and individual specular glints; mid-ground tussocks stay alias-free and cheap as oriented splats."
+    },
+    {
+      "archetype": "Wet Dry-Stone Wall, Boulders & Slate Verge",
+      "winner": "Triangle Mesh + PBR (procedural granite bump/lichen) + 3D SDF Volume (AO, GI, collision)",
+      "secondary": "Dual PCSS shadow receiver",
+      "why": "Hard surfaces require exact faceted normals, wet Fresnel clearcoat, and crisp shadow reception; 3D SDF supplies crevice AO and multi-bounce moss/chlorophyll GI."
+    }
+  ],
+  "intense_lighting_shadow_conclusions": {
+    "scene_02a_bug": "web/rt_light.js rtTraceDepthShadow used 28 unjittered deterministic steps across 7.0 m (~25-35 cm step spacing), printing 5 parallel diagonal sawtooth echo stripes across the wall behind the potted palm under close bright RT light.",
+    "scene_02a_fix": "Upgraded rtTraceDepthShadow to 44 interleaved-gradient-noise (IGN) jittered steps (web/rt_light.js:101-106). Sawtooth bands completely eliminated.",
+    "scene_03_architecture": "Screen-space 2D depth marching cannot resolve thin 3mm overlapping leaves from a single heightfield. Scene 03 hero foliage MUST use 3D geometry + Dual Light-Space Shadow Maps: 1024x1024 depth32float 16-tap Vogel-disk PCSS (Mesh) + 1024x1024 rgba16float Optical-Depth Transmittance Map (3DGS) with warm-olive chlorophyll transmission tint, reserving 3D SDFs strictly for Fast-SDF-AO and multi-bounce GI."
+  }
+}

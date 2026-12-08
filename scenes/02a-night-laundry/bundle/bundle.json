@@ -1,0 +1,828 @@
+{
+  "size": [
+    5504,
+    3072
+  ],
+  "direct_hi": true,
+  "shift_wall_off": [
+    0.45,
+    0.06,
+    0.499
+  ],
+  "shift_all_off": [
+    0.34,
+    0.11,
+    0.378
+  ],
+  "gain_wall_off": [
+    1,
+    1,
+    1
+  ],
+  "gain_all_off": [
+    1,
+    1,
+    1
+  ],
+  "shift_sign_off": [
+    0.4,
+    -0.01,
+    0.359
+  ],
+  "plate_hi": [
+    5504,
+    3072
+  ],
+  "lights_size": [
+    5504,
+    3072
+  ],
+  "has_alley": true,
+  "off_fix": {
+    "file": "off_fix.jpg",
+    "largest": [
+      0,
+      0,
+      0
+    ]
+  },
+  "rebuild_error_srgb_max": 0,
+  "rebuild_error_srgb_p999": 0,
+  "light_share_of_frame": {
+    "wall": 0.271,
+    "far": 0.457,
+    "alley": 0.36
+  },
+  "depth_near_m": 7.86,
+  "sky_fraction": 0,
+  "lamp_wall_uv": [
+    0.6831,
+    0.5378
+  ],
+  "lamp_far_uv": [
+    0.7347,
+    0.224
+  ],
+  "lamp_alley_uv": [
+    0.8074,
+    0.2227
+  ],
+  "light_gamma": 2,
+  "air": {
+    "fx": 0.9112101793289185,
+    "fy": 1.632584810256958,
+    "near_m": 7.86,
+    "fog_sigma": 0.036,
+    "lamp_wall_m": [
+      2.47,
+      -0.29,
+      12.32
+    ],
+    "k_wall": [
+      1.8942,
+      0.7847,
+      0.0056
+    ],
+    "n_wall": 220507,
+    "lamp_far_m": [
+      2.45,
+      1.61,
+      9.51
+    ],
+    "k_far": [
+      1.5489,
+      0.6848,
+      0.5333
+    ],
+    "n_far": 1238143,
+    "ambient": [
+      0.0123,
+      0.0105,
+      0.0208
+    ],
+    "fog_scatter": 0.034,
+    "n_fog_scatter": 1924
+  },
+  "wind": {
+    "file": "wind.png",
+    "dims": [
+      96,
+      36,
+      128
+    ],
+    "cell_m": 0.5,
+    "origin_m": [
+      -24,
+      -3.282,
+      0
+    ],
+    "cols": 6,
+    "rows": 6,
+    "dir": [
+      0.882,
+      0,
+      -0.471
+    ],
+    "ground_m": -2.28,
+    "solid_share": 0.176,
+    "speed_median": 1.195,
+    "speed_p95": 1.698,
+    "still_share": 0.021,
+    "gust_median": 0.21,
+    "divergence_left": 0.0351
+  },
+  "gbuffer": {
+    "file": "gbuffer.png",
+    "size": [
+      4128,
+      2304
+    ],
+    "mode": "plate",
+    "objects": []
+  },
+  "events": {
+    "headlights": {
+      "id": "headlights",
+      "kind": "light_atlas",
+      "file": "event_headlights.jpg",
+      "keys": 12,
+      "cols": 4,
+      "rows": 3,
+      "size": [
+        1376,
+        768
+      ],
+      "k": 1.32,
+      "label": "Passing car headlights",
+      "hotkey": "1",
+      "url_param": "car",
+      "lead_s": 1.2,
+      "duration_s": 7.8,
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 420,
+        "offset_s": 55,
+        "jitter_s": 300,
+        "salt": 203
+      },
+      "audio": "car_engine",
+      "audio_file": "sfx_car_pass.mp3",
+      "tags": [
+        "traffic",
+        "light_sweep"
+      ],
+      "car": {
+        "mode": "arc",
+        "xc": 3.5,
+        "zc": 4.2,
+        "radius": 6.5,
+        "y": -2.35,
+        "yaw_deg": [
+          -76,
+          84
+        ],
+        "dip_deg": -8.5,
+        "edge_deg": 69,
+        "core_deg": 60,
+        "beam": "dipped",
+        "soft_size": 0.22
+      },
+      "k_flake": [
+        127.208,
+        100.583,
+        52.562
+      ],
+      "n_flake": 1402383,
+      "k_spread": [
+        0.77,
+        1.75
+      ],
+      "k_ratio": [
+        9234.283,
+        10879.753,
+        2871.675
+      ]
+    },
+    "interior_stutter": {
+      "id": "interior_stutter",
+      "kind": "channel",
+      "label": "Interior ballast stutter",
+      "hotkey": "2",
+      "lead_s": 0,
+      "duration_s": 1.4,
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 22,
+        "prob": 0.25,
+        "offset_s": 4,
+        "jitter_s": 14,
+        "duration_range_s": [
+          0.25,
+          1.8
+        ],
+        "salt": 211
+      },
+      "channel": "wall",
+      "effect": "stutter",
+      "audio": "ballast_crackle",
+      "tags": [
+        "electrical"
+      ]
+    },
+    "interior_dropout": {
+      "id": "interior_dropout",
+      "kind": "channel",
+      "label": "Interior power dip",
+      "hotkey": "3",
+      "lead_s": 0,
+      "duration_s": 8.5,
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 460,
+        "offset_s": 45,
+        "jitter_s": 360,
+        "dark_range_s": [
+          2.2,
+          5
+        ],
+        "salt": 223
+      },
+      "channel": "wall",
+      "effect": "dropout",
+      "dark_s": 3.2,
+      "audio": "ballast_crackle",
+      "tags": [
+        "electrical",
+        "darkness"
+      ]
+    },
+    "sign_stutter": {
+      "id": "sign_stutter",
+      "kind": "channel",
+      "label": "Sign ballast stutter",
+      "hotkey": "4",
+      "lead_s": 0,
+      "duration_s": 1.2,
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 18,
+        "prob": 0.3,
+        "offset_s": 7,
+        "jitter_s": 11,
+        "duration_range_s": [
+          0.2,
+          1.5
+        ],
+        "salt": 237
+      },
+      "channel": "far",
+      "effect": "stutter",
+      "audio": "ballast_crackle",
+      "tags": [
+        "electrical"
+      ]
+    },
+    "sign_dropout": {
+      "id": "sign_dropout",
+      "kind": "channel",
+      "label": "Sign cutout",
+      "hotkey": "5",
+      "lead_s": 0,
+      "duration_s": 7.5,
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 380,
+        "offset_s": 120,
+        "jitter_s": 290,
+        "dark_range_s": [
+          2,
+          4.5
+        ],
+        "salt": 249
+      },
+      "channel": "far",
+      "effect": "dropout",
+      "dark_s": 2.8,
+      "audio": "ballast_crackle",
+      "tags": [
+        "electrical",
+        "darkness"
+      ]
+    },
+    "alley_stutter": {
+      "id": "alley_stutter",
+      "kind": "channel",
+      "label": "Alley bulb stutter",
+      "hotkey": "6",
+      "lead_s": 0,
+      "duration_s": 1.3,
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 26,
+        "prob": 0.25,
+        "offset_s": 9,
+        "jitter_s": 15,
+        "duration_range_s": [
+          0.2,
+          1.6
+        ],
+        "salt": 261
+      },
+      "channel": "alley",
+      "effect": "stutter",
+      "audio": "ballast_crackle",
+      "tags": [
+        "electrical"
+      ]
+    },
+    "alley_dropout": {
+      "id": "alley_dropout",
+      "kind": "channel",
+      "label": "Alley bulb cutout",
+      "hotkey": "7",
+      "lead_s": 0,
+      "duration_s": 8,
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 440,
+        "offset_s": 180,
+        "jitter_s": 310,
+        "dark_range_s": [
+          2.2,
+          5
+        ],
+        "salt": 273
+      },
+      "channel": "alley",
+      "effect": "dropout",
+      "dark_s": 3.4,
+      "audio": "ballast_crackle",
+      "tags": [
+        "electrical",
+        "darkness"
+      ]
+    },
+    "potted_palm": {
+      "id": "potted_palm",
+      "kind": "actor",
+      "foliage": true,
+      "persistent": true,
+      "loop": true,
+      "file": "actor_potted_palm.bin",
+      "textures": {
+        "albedo": "actor_potted_palm_albedo.jpg",
+        "normal": "actor_potted_palm_normal.png",
+        "orm": "actor_potted_palm_orm.png"
+      },
+      "verts": 15983,
+      "tris": 19542,
+      "frames": 2,
+      "fps": 1,
+      "duration_s": 1,
+      "label": "Potted palm (breeze)",
+      "lead_s": 0,
+      "schedule": {
+        "mode": "cued"
+      },
+      "tags": [
+        "foliage",
+        "wind"
+      ]
+    },
+    "washer_spin": {
+      "id": "washer_spin",
+      "kind": "channel",
+      "label": "Washer spin cycle",
+      "hotkey": "8",
+      "channel": "spin",
+      "effect": "spin",
+      "lead_s": 0,
+      "duration_s": 20,
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 360,
+        "offset_s": 95,
+        "jitter_s": 180,
+        "salt": 289
+      },
+      "tags": [
+        "machinery",
+        "interior"
+      ]
+    },
+    "open_neon": {
+      "id": "open_neon",
+      "kind": "actor",
+      "neon": true,
+      "persistent": true,
+      "loop": true,
+      "file": "actor_open_neon.bin",
+      "textures": {
+        "albedo": "actor_open_neon_albedo.jpg",
+        "normal": "actor_open_neon_normal.png",
+        "orm": "actor_open_neon_orm.png"
+      },
+      "center_m": [
+        3.0337,
+        0.9082,
+        11.22
+      ],
+      "front_nrm": [
+        0.8116,
+        -0.0858,
+        -0.5778
+      ],
+      "verts": 1626,
+      "tris": 2736,
+      "frames": 2,
+      "fps": 1,
+      "duration_s": 1,
+      "label": "OPEN neon sign (3D)",
+      "lead_s": 0,
+      "schedule": {
+        "mode": "cued"
+      },
+      "tags": [
+        "neon",
+        "electrical"
+      ]
+    },
+    "awning_canopy": {
+      "id": "awning_canopy",
+      "kind": "actor",
+      "label": "Corrugated metal awning",
+      "file": "actor_awning_canopy.bin",
+      "format": "ACT2",
+      "persistent": true,
+      "loop": true,
+      "awning": true,
+      "duration_s": 12,
+      "textures": {
+        "albedo": "actor_awning_canopy_albedo.jpg",
+        "normal": "actor_awning_canopy_normal.png",
+        "orm": "actor_awning_canopy_orm.png"
+      },
+      "rods": [
+        {
+          "a": [
+            -2.5412,
+            2.5467,
+            13.9852
+          ],
+          "b": [
+            -3.1763,
+            0.9386,
+            13.3308
+          ],
+          "r": 0.012
+        },
+        {
+          "a": [
+            -0.2456,
+            2.3535,
+            12.9674
+          ],
+          "b": [
+            -0.8064,
+            0.7411,
+            12.2545
+          ],
+          "r": 0.012
+        },
+        {
+          "a": [
+            1.733,
+            2.1907,
+            12.0897
+          ],
+          "b": [
+            1.1731,
+            0.5699,
+            11.3451
+          ],
+          "r": 0.012
+        },
+        {
+          "a": [
+            2.8027,
+            0.5247,
+            11.8333
+          ],
+          "b": [
+            2.2361,
+            0.2904,
+            10.8272
+          ],
+          "r": 0.014
+        }
+      ],
+      "frame": {
+        "bL": [
+          -3.68,
+          1.6023,
+          14.6585
+        ],
+        "bR": [
+          2.7627,
+          1.1039,
+          11.7968
+        ],
+        "cL": [
+          -4.1839,
+          0.8997,
+          13.6465
+        ],
+        "n_out": [
+          -0.41049,
+          -0.10619,
+          -0.90566
+        ],
+        "t_up": [
+          0.02088,
+          0.99184,
+          -0.12576
+        ],
+        "n_roof": [
+          -0.16013,
+          0.84639,
+          -0.50792
+        ]
+      },
+      "schedule": {
+        "mode": "cued"
+      },
+      "tags": [
+        "architecture",
+        "metal"
+      ]
+    },
+    "alley_garage": {
+      "id": "alley_garage",
+      "kind": "actor",
+      "garage": true,
+      "persistent": false,
+      "loop": false,
+      "file": "actor_alley_garage.bin",
+      "textures": {
+        "albedo": "actor_alley_garage_albedo.jpg",
+        "normal": "actor_alley_garage_normal.png",
+        "orm": "actor_alley_garage_orm.png"
+      },
+      "verts": 5770,
+      "tris": 8822,
+      "frames": 383,
+      "fps": 20,
+      "duration_s": 19.1,
+      "label": "Alley garage door (Alt)",
+      "url_param": "garage",
+      "lead_s": 0,
+      "schedule": {
+        "mode": "manual"
+      },
+      "tags": [
+        "alley",
+        "garage",
+        "silhouette",
+        "alt"
+      ]
+    },
+    "alley_courier": {
+      "id": "alley_courier",
+      "kind": "actor",
+      "courier": true,
+      "persistent": false,
+      "loop": false,
+      "file": "actor_alley_courier.bin",
+      "textures": {
+        "albedo": "actor_alley_courier_albedo.jpg",
+        "normal": "actor_alley_courier_normal.png",
+        "orm": "actor_alley_courier_orm.png"
+      },
+      "verts": 15248,
+      "tris": 28064,
+      "frames": 470,
+      "fps": 20,
+      "duration_s": 23.45,
+      "label": "Alley delivery courier",
+      "hotkey": "0",
+      "url_param": "courier",
+      "lead_s": 0,
+      "couples": [
+        {
+          "id": "alley_garage_parka",
+          "offset_s": 3.84
+        },
+        {
+          "id": "interior_stutter",
+          "offset_s": 53.94
+        },
+        {
+          "id": "sign_stutter",
+          "offset_s": 54.34
+        }
+      ],
+      "schedule": {
+        "mode": "ambient",
+        "period_s": 720,
+        "offset_s": 210,
+        "jitter_s": 360,
+        "salt": 409
+      },
+      "tags": [
+        "alley",
+        "agv",
+        "anymachine",
+        "pass-through-vault",
+        "hardware",
+        "delivery"
+      ]
+    },
+    "alley_garage_parka": {
+      "id": "alley_garage_parka",
+      "kind": "actor",
+      "garage": true,
+      "persistent": false,
+      "loop": false,
+      "file": "actor_alley_garage_parka.bin",
+      "textures": {
+        "albedo": "actor_alley_garage_parka_albedo.jpg",
+        "normal": "actor_alley_garage_parka_normal.png",
+        "orm": "actor_alley_garage_parka_orm.png"
+      },
+      "verts": 36899,
+      "tris": 53824,
+      "frames": 383,
+      "fps": 20,
+      "duration_s": 19.1,
+      "label": "Alley garage door",
+      "url_param": "alley_garage_parka",
+      "lead_s": 0,
+      "schedule": {
+        "mode": "cued"
+      },
+      "tags": [
+        "alley",
+        "garage",
+        "silhouette",
+        "cartographer"
+      ],
+      "hotkey": "9"
+    }
+  },
+  "stream": {
+    "tap_code": "02A",
+    "osd_cam": "CAM-07  COIN LAUNDRY",
+    "rtsp": "rtsp://10.41.18.205:554/stream0",
+    "tz_offset_h": -8,
+    "defaults": {
+      "snow": 0,
+      "fog": 0.85,
+      "shutter": 60
+    },
+    "camera": {
+      "wall_tint": [
+        0.94,
+        0.96,
+        1.02
+      ],
+      "wall_clip": 0,
+      "far_tint": [
+        0.97,
+        0.98,
+        1
+      ],
+      "far_clip": 0.25,
+      "sat": 0.92,
+      "iso": 1.55,
+      "night_cmos": 1
+    },
+    "audio_profile": "night_laundry"
+  },
+  "washers": {
+    "atlas": "washers_atlas.jpg",
+    "mask": "washers_mask.png",
+    "gamma": 2,
+    "frames": 360,
+    "fps": 30,
+    "cols": 30,
+    "rows_per_track": 12,
+    "tracks": 3,
+    "tile": [
+      72,
+      120
+    ],
+    "spin_track": {
+      "slot": 2,
+      "ramp_end": 60,
+      "loop_start": 60,
+      "loop_end": 140,
+      "stop_frame": 220,
+      "drop_start": 235,
+      "end_frame": 359
+    },
+    "items": [
+      {
+        "id": 2,
+        "slot": 0,
+        "load": "heavy_darks",
+        "roi_uv": [
+          0.33579,
+          0.49311,
+          0.34811,
+          0.53008
+        ],
+        "center_uv": [
+          0.34199,
+          0.5116
+        ],
+        "led_uv": [
+          0.3422,
+          0.4742
+        ],
+        "led_rgb": [
+          0.95,
+          0.58,
+          0.12
+        ],
+        "phase_off": 0,
+        "pause_s": 2.6
+      },
+      {
+        "id": 3,
+        "slot": 1,
+        "spin_slot": 2,
+        "load": "whites_towels",
+        "roi_uv": [
+          0.35638,
+          0.48395,
+          0.36799,
+          0.51969
+        ],
+        "center_uv": [
+          0.36222,
+          0.50183
+        ],
+        "led_uv": [
+          0.3635,
+          0.4648
+        ],
+        "led_rgb": [
+          0.22,
+          0.92,
+          0.36
+        ],
+        "phase_off": 6.8,
+        "pause_s": 2.4
+      }
+    ]
+  },
+  "puddle": {
+    "mask": "puddle_mask.png",
+    "roi_uv": [
+      0.275,
+      0.785,
+      0.43,
+      0.862
+    ]
+  },
+  "relight": {
+    "albedo": "albedo.jpg",
+    "material": "material.png",
+    "sdf": "sdf.png",
+    "depth16": "depth16.png",
+    "sdf_dims": [
+      128,
+      64,
+      128
+    ],
+    "sdf_atlas": [
+      8,
+      16
+    ],
+    "sdf_origin": [
+      -10.5,
+      -3.2,
+      5
+    ],
+    "sdf_extent": [
+      22,
+      8.4,
+      21
+    ],
+    "sdf_range": [
+      -2,
+      6
+    ],
+    "interior_gbuf": "interior_gbuf.png",
+    "interior_roi": [
+      0.298,
+      0.428,
+      0.7,
+      0.715
+    ],
+    "interior_dz_range": [
+      0.02,
+      8
+    ]
+  }
+}

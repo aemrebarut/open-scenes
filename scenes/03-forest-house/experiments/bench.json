@@ -1,0 +1,611 @@
+{
+ "bundle": {
+  "frame_ms": 1.799999713897705,
+  "p95_ms": 1.9000000953674316,
+  "light": "headlight",
+  "stats": {
+   "tris": 32616,
+   "verts": 29448,
+   "splats": 0,
+   "branches": 229,
+   "bones": 1832,
+   "bytes": {
+    "mesh": 1922688,
+    "splats": 0,
+    "palette": 117248,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 94314622,
+   "bounds": {
+    "center": [
+     -2.569605827331543,
+     0.481609582901001,
+     9.426939010620117
+    ],
+    "radius": 11.480975800425817
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X02-lady_gspl_f5_w1p0": {
+  "frame_ms": 3.9000000953674316,
+  "p95_ms": 4,
+  "light": "headlight",
+  "stats": {
+   "tris": 0,
+   "verts": 0,
+   "splats": 43131,
+   "branches": 5,
+   "bones": 40,
+   "bytes": {
+    "mesh": 0,
+    "splats": 8453676,
+    "palette": 2560,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 100730922,
+   "bounds": {
+    "center": [
+     -3.1985135078430176,
+     -1.721207320690155,
+     4.777268648147583
+    ],
+    "radius": 1.3813048078997705
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X02-lady_mesh_f9_w1p0": {
+  "frame_ms": 1.799999713897705,
+  "p95_ms": 1.9000000953674316,
+  "light": "headlight",
+  "stats": {
+   "tris": 310648,
+   "verts": 250212,
+   "splats": 0,
+   "branches": 9,
+   "bones": 72,
+   "bytes": {
+    "mesh": 16738800,
+    "splats": 0,
+    "palette": 4608,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 109018094,
+   "bounds": {
+    "center": [
+     -3.209220290184021,
+     -1.7295792698860168,
+     4.842475891113281
+    ],
+    "radius": 1.4496734139045204
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X02-lady_gspl_f9_w1p0": {
+  "frame_ms": 6.100000381469727,
+  "p95_ms": 6.399999618530273,
+  "light": "headlight",
+  "stats": {
+   "tris": 0,
+   "verts": 0,
+   "splats": 77662,
+   "branches": 9,
+   "bones": 72,
+   "bytes": {
+    "mesh": 0,
+    "splats": 15221752,
+    "palette": 4608,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 107501046,
+   "bounds": {
+    "center": [
+     -3.2111388444900513,
+     -1.725139558315277,
+     4.8422417640686035
+    ],
+    "radius": 1.430851037873242
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X02-lady_mesh_f5_w1p0": {
+  "frame_ms": 1.299999713897705,
+  "p95_ms": 1.5999999046325684,
+  "light": "headlight",
+  "stats": {
+   "tris": 172524,
+   "verts": 138960,
+   "splats": 0,
+   "branches": 5,
+   "bones": 40,
+   "bytes": {
+    "mesh": 9296208,
+    "splats": 0,
+    "palette": 2560,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 101573454,
+   "bounds": {
+    "center": [
+     -3.1922106742858887,
+     -1.724790871143341,
+     4.776864290237427
+    ],
+    "radius": 1.398147308057299
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "F07-05": {
+  "frame_ms": 4.800000190734863,
+  "p95_ms": 5,
+  "light": "headlight",
+  "stats": {
+   "tris": 0,
+   "verts": 0,
+   "splats": 57630,
+   "branches": 6,
+   "bones": 48,
+   "bytes": {
+    "mesh": 0,
+    "splats": 11295480,
+    "palette": 3072,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 103573238,
+   "bounds": {
+    "center": [
+     -3.2025307416915894,
+     -1.715333640575409,
+     4.761852264404297
+    ],
+    "radius": 1.4527850542504326
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "F08-03": {
+  "frame_ms": 5.5,
+  "p95_ms": 5.699999809265137,
+  "light": "headlight",
+  "stats": {
+   "tris": 9624,
+   "verts": 5616,
+   "splats": 55224,
+   "branches": 6,
+   "bones": 48,
+   "bytes": {
+    "mesh": 407520,
+    "splats": 10823904,
+    "palette": 3072,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 103509182,
+   "bounds": {
+    "center": [
+     -3.198886275291443,
+     -1.718263566493988,
+     4.761852264404297
+    ],
+    "radius": 1.4647158062075611
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X01-fern_hybrid_q16_t0p25_tr0p35": {
+  "frame_ms": 5.599999904632568,
+  "p95_ms": 5.700000286102295,
+  "light": "headlight",
+  "stats": {
+   "tris": 9624,
+   "verts": 5616,
+   "splats": 63492,
+   "branches": 6,
+   "bones": 48,
+   "bytes": {
+    "mesh": 407520,
+    "splats": 12444432,
+    "palette": 3072,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 105129710,
+   "bounds": {
+    "center": [
+     -3.24511981010437,
+     -1.718278706073761,
+     4.823263883590698
+    ],
+    "radius": 1.5820905155941751
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X01-fern_hybrid_q16_t0p5_tr0p35": {
+  "frame_ms": 5.599999904632568,
+  "p95_ms": 5.800000190734863,
+  "light": "headlight",
+  "stats": {
+   "tris": 9624,
+   "verts": 5616,
+   "splats": 63492,
+   "branches": 6,
+   "bones": 48,
+   "bytes": {
+    "mesh": 407520,
+    "splats": 12444432,
+    "palette": 3072,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 105129710,
+   "bounds": {
+    "center": [
+     -3.24511981010437,
+     -1.718278706073761,
+     4.823263883590698
+    ],
+    "radius": 1.5820905155941751
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X01-fern_hybrid_q10_t0p25_tr0p35": {
+  "frame_ms": 3.5999999046325684,
+  "p95_ms": 4.599999904632568,
+  "light": "headlight",
+  "stats": {
+   "tris": 9624,
+   "verts": 5616,
+   "splats": 38688,
+   "branches": 6,
+   "bones": 48,
+   "bytes": {
+    "mesh": 407520,
+    "splats": 7582848,
+    "palette": 3072,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 100268126,
+   "bounds": {
+    "center": [
+     -3.2341103553771973,
+     -1.718144953250885,
+     4.814321517944336
+    ],
+    "radius": 1.5201585112018792
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X01-fern_hybrid_q10_t0p5_tr0p35": {
+  "frame_ms": 3.6999998092651367,
+  "p95_ms": 4.900000095367432,
+  "light": "headlight",
+  "stats": {
+   "tris": 9624,
+   "verts": 5616,
+   "splats": 38688,
+   "branches": 6,
+   "bones": 48,
+   "bytes": {
+    "mesh": 407520,
+    "splats": 7582848,
+    "palette": 3072,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 100268126,
+   "bounds": {
+    "center": [
+     -3.2341103553771973,
+     -1.718144953250885,
+     4.814321517944336
+    ],
+    "radius": 1.5201585112018792
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "F01-01": {
+  "frame_ms": 1.700000286102295,
+  "p95_ms": 2.0999999046325684,
+  "light": "headlight",
+  "stats": {
+   "tris": 230520,
+   "verts": 184032,
+   "splats": 0,
+   "branches": 6,
+   "bones": 48,
+   "bytes": {
+    "mesh": 12335904,
+    "splats": 0,
+    "palette": 3072,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 104613662,
+   "bounds": {
+    "center": [
+     -3.198886275291443,
+     -1.718263566493988,
+     4.76196551322937
+    ],
+    "radius": 1.4650072857459793
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X06-bracken_hybrid_f3_sen0p95": {
+  "frame_ms": 1.200000286102295,
+  "p95_ms": 1.4000000953674316,
+  "light": "headlight",
+  "stats": {
+   "tris": 3372,
+   "verts": 1944,
+   "splats": 7710,
+   "branches": 3,
+   "bones": 24,
+   "bytes": {
+    "mesh": 141552,
+    "splats": 1511160,
+    "palette": 1536,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 93928934,
+   "bounds": {
+    "center": [
+     -3.2029422521591187,
+     -1.544626235961914,
+     4.688059091567993
+    ],
+    "radius": 1.4179714041854994
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X06-bracken_hybrid_f3_sen0p6": {
+  "frame_ms": 1.200000286102295,
+  "p95_ms": 1.4000000953674316,
+  "light": "headlight",
+  "stats": {
+   "tris": 3372,
+   "verts": 1944,
+   "splats": 7710,
+   "branches": 3,
+   "bones": 24,
+   "bytes": {
+    "mesh": 141552,
+    "splats": 1511160,
+    "palette": 1536,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 93928934,
+   "bounds": {
+    "center": [
+     -3.2029422521591187,
+     -1.544626235961914,
+     4.688059091567993
+    ],
+    "radius": 1.4179714041854994
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "F07-07": {
+  "frame_ms": 1.4000000953674316,
+  "p95_ms": 1.700000286102295,
+  "light": "headlight",
+  "stats": {
+   "tris": 0,
+   "verts": 0,
+   "splats": 11404,
+   "branches": 4,
+   "bones": 32,
+   "bytes": {
+    "mesh": 0,
+    "splats": 2235184,
+    "palette": 2048,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 94511918,
+   "bounds": {
+    "center": [
+     -3.1738003492355347,
+     -1.539905607700348,
+     4.7701239585876465
+    ],
+    "radius": 1.470661540617616
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "F01-04": {
+  "frame_ms": 1.5999999046325684,
+  "p95_ms": 3.5,
+  "light": "headlight",
+  "stats": {
+   "tris": 45616,
+   "verts": 39600,
+   "splats": 0,
+   "branches": 4,
+   "bones": 32,
+   "bytes": {
+    "mesh": 2606592,
+    "splats": 0,
+    "palette": 2048,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 94883326,
+   "bounds": {
+    "center": [
+     -3.1722110509872437,
+     -1.5422536730766296,
+     4.771784782409668
+    ],
+    "radius": 1.4934610307656215
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X06-bracken_mesh_f3_sen0p6": {
+  "frame_ms": 0.7000002861022949,
+  "p95_ms": 0.8000001907348633,
+  "light": "headlight",
+  "stats": {
+   "tris": 34212,
+   "verts": 29700,
+   "splats": 0,
+   "branches": 3,
+   "bones": 24,
+   "bytes": {
+    "mesh": 1954944,
+    "splats": 0,
+    "palette": 1536,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 94231166,
+   "bounds": {
+    "center": [
+     -3.2060389518737793,
+     -1.544626235961914,
+     4.690220355987549
+    ],
+    "radius": 1.4214793046655103
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X03-sitka_hybrid_d420_l0p022": {
+  "frame_ms": 2.3000001907348633,
+  "p95_ms": 5,
+  "light": "headlight",
+  "stats": {
+   "tris": 5820,
+   "verts": 3428,
+   "splats": 22558,
+   "branches": 31,
+   "bones": 248,
+   "bytes": {
+    "mesh": 248096,
+    "splats": 4421368,
+    "palette": 15872,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 96960022,
+   "bounds": {
+    "center": [
+     -3.1748154163360596,
+     -1.355728656053543,
+     4.822857141494751
+    ],
+    "radius": 1.6594574520953937
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X03-sitka_hybrid_d420_l0p016": {
+  "frame_ms": 2.0999999046325684,
+  "p95_ms": 2.9000000953674316,
+  "light": "headlight",
+  "stats": {
+   "tris": 5820,
+   "verts": 3428,
+   "splats": 22558,
+   "branches": 31,
+   "bones": 248,
+   "bytes": {
+    "mesh": 248096,
+    "splats": 4421368,
+    "palette": 15872,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 96960022,
+   "bounds": {
+    "center": [
+     -3.174241065979004,
+     -1.3567216098308563,
+     4.823317289352417
+    ],
+    "radius": 1.6560603507557903
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X04-moss_mesh_s4200_w1p0": {
+  "frame_ms": 1.9000000953674316,
+  "p95_ms": 4.899999618530273,
+  "light": "headlight",
+  "stats": {
+   "tris": 327600,
+   "verts": 302400,
+   "splats": 0,
+   "branches": 1,
+   "bones": 8,
+   "bytes": {
+    "mesh": 19656000,
+    "splats": 0,
+    "palette": 512,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 111931198,
+   "bounds": {
+    "center": [
+     -3.2143757343292236,
+     -1.976645588874817,
+     4.861099720001221
+    ],
+    "radius": 0.8409466875764758
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ },
+ "X04-moss_mesh_s4200_w0p4": {
+  "frame_ms": 3.299999713897705,
+  "p95_ms": 4.800000190734863,
+  "light": "headlight",
+  "stats": {
+   "tris": 327600,
+   "verts": 302400,
+   "splats": 0,
+   "branches": 1,
+   "bones": 8,
+   "bytes": {
+    "mesh": 19656000,
+    "splats": 0,
+    "palette": 512,
+    "textures": 33554430,
+    "shadows": 58720256
+   },
+   "totalBytes": 111931198,
+   "bounds": {
+    "center": [
+     -3.2143757343292236,
+     -1.976645588874817,
+     4.861099720001221
+    ],
+    "radius": 0.8409466875764758
+   }
+  },
+  "note": "botany_probe 1920x1080 MSAA4, submit -> onSubmittedWorkDone, includes plate composite + queue latency"
+ }
+}

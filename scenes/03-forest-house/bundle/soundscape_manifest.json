@@ -1,0 +1,108 @@
+{
+  "scene": "03-forest-house",
+  "profile": "scottish_forest",
+  "mic_chain": {
+    "hp_hz": 82,
+    "presence_hz": 2150,
+    "presence_db": 2.4,
+    "rtsp_lp_hz": 6100,
+    "mains_hz": 50
+  },
+  "stems": {
+    "rain_foliage": {
+      "file": "sfx_rain_foliage.mp3",
+      "source": "wikimedia_pd",
+      "license": "Public domain",
+      "acoustics": {
+        "kind": "ambient_bed",
+        "d_ref_m": 3.2,
+        "coupled_to": "rain"
+      },
+      "duration_s": 14.6,
+      "mean_db": -20.7,
+      "max_db": -6.5,
+      "bytes": 234668
+    },
+    "rain_tin_roof": {
+      "file": "sfx_rain_tin_roof.mp3",
+      "source": "fal_elevenlabs_sfx",
+      "license": "generated",
+      "acoustics": {
+        "kind": "static_emitter",
+        "pos_w": [
+          4.6,
+          15.8,
+          -1.6
+        ],
+        "d_ref_m": 16.0,
+        "coupled_to": "rain"
+      },
+      "duration_s": 13.1,
+      "mean_db": -28.1,
+      "max_db": -4.9,
+      "bytes": 210476
+    },
+    "wind_pines": {
+      "file": "sfx_wind_pines.mp3",
+      "source": "fal_elevenlabs_sfx",
+      "license": "generated",
+      "acoustics": {
+        "kind": "ambient_bed",
+        "d_ref_m": 10.5,
+        "coupled_to": "wind_gust"
+      },
+      "duration_s": 14.8,
+      "mean_db": -24.9,
+      "max_db": -10.0,
+      "bytes": 237740
+    },
+    "drone_coaxial": {
+      "file": "sfx_drone_coaxial.mp3",
+      "source": "fal_elevenlabs_sfx",
+      "license": "generated",
+      "acoustics": {
+        "kind": "dynamic_actor",
+        "actor": "drone",
+        "d_ref_m": 5.5,
+        "doppler": true,
+        "occlude_cottage": true
+      },
+      "duration_s": 9.2,
+      "mean_db": -23.3,
+      "max_db": -11.3,
+      "bytes": 148268
+    },
+    "jeep_mud_drive": {
+      "file": "sfx_jeep_mud_drive.mp3",
+      "source": "fal_elevenlabs_sfx",
+      "license": "generated",
+      "acoustics": {
+        "kind": "dynamic_actor",
+        "actor": "jeep_tires",
+        "d_ref_m": 6.5,
+        "doppler": true,
+        "occlude_cottage": true
+      },
+      "duration_s": 11.2,
+      "mean_db": -26.9,
+      "max_db": -2.0,
+      "bytes": 180140
+    },
+    "jeep_electric": {
+      "file": "sfx_jeep_electric.mp3",
+      "source": "fal_elevenlabs_sfx",
+      "license": "generated",
+      "acoustics": {
+        "kind": "dynamic_actor",
+        "actor": "jeep_motor",
+        "d_ref_m": 6.5,
+        "doppler": true,
+        "occlude_cottage": true
+      },
+      "duration_s": 9.3,
+      "mean_db": -24.8,
+      "max_db": -16.1,
+      "bytes": 149804
+    }
+  }
+}

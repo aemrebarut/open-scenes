@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Performance review · __SCENE__</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#151717;color:#eeeae3}
+*{box-sizing:border-box}body{max-width:1000px;margin:auto;padding:30px 20px}h1,h2{font-family:Georgia,serif;font-weight:500}
+h1{font-size:clamp(32px,5vw,52px);margin:0 0 5px}h2{margin:32px 0 10px}p{line-height:1.55;color:#c6c5bc}
+a{color:#a7d8e0}button,select{font:inherit;color:inherit;background:#292f2f;border:1px solid #505959;padding:8px 12px;border-radius:5px;cursor:pointer}
+button:hover,a:hover{color:#fff}button:focus-visible,select:focus-visible{outline:2px solid #90e2e6}
+button.picked{background:#2d5a46;border-color:#58b087;color:#fff}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.pair figure{margin:0}.pair video{background:#101113;width:100%;aspect-ratio:1;display:block}
+figcaption{margin:7px 0}.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.axis-label{min-width:155px;color:#c6c5bc;font-size:14px}
+#entries{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:16px}article{border-top:1px solid #525752;padding-top:12px}
+article img{width:100%}article h3{font-size:17px;margin:0 0 5px}article p{margin:4px 0}#status{min-height:1.5em;color:#a7d8e0}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:8px}td,th{padding:6px 16px 6px 0;text-align:left;border-bottom:1px solid #454949}
+</style>
+<h1>Crossing performances</h1>
+<p>__SCENE__ · <a href="/index.html?scene=__SCENE__&amp;debug=1">Open the live director</a></p>
+<h2>Blind comparison</h2>
+<p>Watch both crossings at their recorded tempo. Rate <strong>Naturalness</strong> (weight transfer, curb landings, hands, coat) separately from <strong>Scene / character fit</strong> (right mood &amp; pacing for this scene).</p>
+<div class="pair"><figure><video muted playsinline controls id="va"></video><figcaption id="la">A</figcaption></figure><figure><video muted playsinline controls id="vb"></video><figcaption id="lb">B</figcaption></figure></div>
+<div class="actions"><button id="play">Play both from start</button><button id="reveal">Reveal names</button><button id="next">Next pair</button><button id="undo" style="margin-left:auto;opacity:.85">Undo last vote</button><button id="reset" style="opacity:.7">Reset saved votes</button></div>
+<div class="actions"><span class="axis-label">1. More natural</span><button data-axis="natural" data-vote="0">A</button><button data-axis="natural" data-vote="tie">Tie</button><button data-axis="natural" data-vote="1">B</button></div>
+<div class="actions"><span class="axis-label">2. Better scene fit</span><button data-axis="fit" data-vote="0">A</button><button data-axis="fit" data-vote="tie">Tie</button><button data-axis="fit" data-vote="1">B</button></div>
+<p aria-live="polite" id="status"></p>
+<details open><summary>My session ranking (saved automatically)</summary><div id="votes"><p style="opacity:.7">No votes recorded yet — click A, Tie, or B above.</p></div></details>
+<details id="editorial"><summary>Visual review and suggested viewing order</summary><ol id="ranking"></ol></details>
+<h2>All performances</h2>
+<div id="entries"></div>
+<script>
+const catalog=__CATALOG__, selection=__SELECTION__, pick=id=>document.getElementById(id);
+const VOTE_URL='/api/debug/__SCENE__/motion-votes';
+const LS_KEY='motion_votes___SCENE__';
+const idxById=Object.fromEntries(catalog.map((c,i)=>[c.id,i]));
+let pairs=[],pair=[],revealed=false,voteLog=[],pairVotes={natural:null,fit:null};
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function clearPicked(){document.querySelectorAll('[data-vote]').forEach(b=>b.classList.remove('picked'))}
+function next(){
+ if(!pairs.length){for(let i=0;i<catalog.length;i++)for(let j=i+1;j<catalog.length;j++)pairs.push([i,j]);shuffle(pairs)}
+ pair=shuffle(pairs.pop());revealed=false;pairVotes={natural:null,fit:null};clearPicked();pick('status').textContent='';
+ for(const [i,k] of ['a','b'].entries()){const v=pick('v'+k);v.src=catalog[pair[i]].id+'/walk.mp4';pick('l'+k).textContent=k.toUpperCase()}
+}
+function revealNames(){revealed=true;['a','b'].forEach((k,i)=>pick('l'+k).textContent=k.toUpperCase()+' · '+catalog[pair[i]].name)}
+pick('play').onclick=async()=>{const vs=[pick('va'),pick('vb')];vs.forEach(v=>v.currentTime=0);await Promise.allSettled(vs.map(v=>v.play()))};
+pick('reveal').onclick=revealNames;
+pick('next').onclick=next;
+function tally(axis){
+ const s=catalog.map(c=>({id:c.id,name:c.name,wins:0,draws:0,losses:0,comparisons:0}));
+ for(const v of voteLog){
+  const vAxis=v.axis||'natural';if(vAxis!==axis)continue;
+  const ia=idxById[v.a],ib=idxById[v.b];if(ia===undefined||ib===undefined)continue;
+  s[ia].comparisons++;s[ib].comparisons++;
+  if(v.winner==='tie'){s[ia].draws++;s[ib].draws++}
+  else if(v.winner===v.a){s[ia].wins++;s[ib].losses++}
+  else if(v.winner===v.b){s[ib].wins++;s[ia].losses++}
+ }
+ return s;
+}
+function computeSummary(){
+ const nat=tally('natural'), fit=tally('fit');
+ return catalog.map((c,i)=>({
+  id:c.id,name:c.name,
+  wins:nat[i].wins,draws:nat[i].draws,losses:nat[i].losses,comparisons:nat[i].comparisons,
+  fit_wins:fit[i].wins,fit_draws:fit[i].draws,fit_losses:fit[i].losses,fit_comparisons:fit[i].comparisons
+ })).filter(r=>r.comparisons||r.fit_comparisons).sort((a,b)=>{
+  const sa=a.comparisons?(a.wins+.5*a.draws)/a.comparisons:-1;
+  const sb=b.comparisons?(b.wins+.5*b.draws)/b.comparisons:-1;
+  return sb-sa||b.wins-a.wins;
+ });
+}
+function updateScores(){
+ const summary=computeSummary();
+ if(!summary.length){pick('votes').innerHTML='<p style="opacity:.7">No votes recorded yet — click A, Tie, or B above.</p>';return summary}
+ const table=document.createElement('table');
+ const hdr=table.insertRow();for(const h of ['Performance','Naturalness','Scene fit','Judged']){const th=document.createElement('th');th.textContent=h;hdr.appendChild(th)}
+ for(const s of summary){
+  let row=table.insertRow();
+  const nStr=s.comparisons?Math.round(100*(s.wins+.5*s.draws)/s.comparisons)+'% ('+s.wins+'W/'+s.draws+'T/'+s.losses+'L)':'—';
+  const fStr=s.fit_comparisons?Math.round(100*(s.fit_wins+.5*s.fit_draws)/s.fit_comparisons)+'% ('+s.fit_wins+'W/'+s.fit_draws+'T/'+s.fit_losses+'L)':'—';
+  for(const val of [s.name,nStr,fStr,(s.comparisons+s.fit_comparisons)+' votes'])row.insertCell().textContent=val;
+ }
+ pick('votes').replaceChildren(table);
+ return summary;
+}
+async function persistVotes(){
+ const summary=updateScores();
+ try{localStorage.setItem(LS_KEY,JSON.stringify(voteLog))}catch{}
+ try{await fetch(VOTE_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({votes:voteLog,summary})})}catch{}
+}
+document.querySelectorAll('[data-vote]').forEach(b=>b.onclick=async()=>{
+ const axis=b.dataset.axis||'natural';
+ const aId=catalog[pair[0]].id,bId=catalog[pair[1]].id;
+ const winner=b.dataset.vote==='tie'?'tie':(b.dataset.vote==='0'?aId:bId);
+ if(pairVotes[axis]!==null){voteLog[pairVotes[axis]]={a:aId,b:bId,axis,winner,blind:!revealed,ts:new Date().toISOString()}}
+ else{pairVotes[axis]=voteLog.length;voteLog.push({a:aId,b:bId,axis,winner,blind:!revealed,ts:new Date().toISOString()})}
+ document.querySelectorAll('[data-axis="'+axis+'"]').forEach(x=>x.classList.remove('picked'));
+ b.classList.add('picked');
+ if(pairVotes.natural!==null&&pairVotes.fit!==null)revealNames();
+ await persistVotes();
+ pick('status').textContent='Saved '+axis+' vote ('+(winner==='tie'?'Tie':catalog[idxById[winner]].name)+'). Total votes: '+voteLog.length+'.';
+});
+pick('undo').onclick=async()=>{if(!voteLog.length)return;voteLog.pop();pairVotes={natural:null,fit:null};clearPicked();await persistVotes();pick('status').textContent='Undid last vote. Total votes: '+voteLog.length+'.'};
+pick('reset').onclick=async()=>{voteLog=[];pairVotes={natural:null,fit:null};clearPicked();await persistVotes();pick('status').textContent='Cleared saved votes.'};
+(async()=>{
+ try{const r=await fetch(VOTE_URL);const d=await r.json();if(Array.isArray(d.votes)&&d.votes.length)voteLog=d.votes}catch{}
+ if(!voteLog.length){try{const s=JSON.parse(localStorage.getItem(LS_KEY)||'[]');if(Array.isArray(s))voteLog=s}catch{}}
+ updateScores();
+})();
+function link(parent,url,label){let a=document.createElement('a');a.href=url;a.textContent=label;parent.append(a)}
+for(const c of catalog){let article=document.createElement('article'),head=document.createElement('h3'),img=document.createElement('img'),body=document.createElement('p'),links=document.createElement('p');head.textContent=c.name;img.src=c.id+'/poses.jpg';img.alt='Four poses across the crossing';body.textContent=c.duration+' s'+(c.baseline?' · standing baseline':'');for(const [i,[label,file]] of Object.entries(c.links).entries()){if(i)links.append(' · ');link(links,c.id+'/'+file,label)}links.append(' · ');link(links,'/index.html?scene=__SCENE__&debug=1&review_event='+encodeURIComponent(c.id),'Play live');article.append(head,body,img,links);pick('entries').append(article)}
+for(const r of selection){const c=catalog.find(c=>c.id===r.actor);if(!c)continue;const li=document.createElement('li'),strong=document.createElement('strong');strong.textContent=c.name;li.append(strong,' · '+r.observation);pick('ranking').append(li)}pick('editorial').hidden=!selection.length;
+next();
+</script></html>

@@ -1,0 +1,1198 @@
+{
+  "lady_fern": {
+    "pack": "lady_fern",
+    "archetype": "fern",
+    "mesh_name": "SM_wdvlditia_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/lady_fern.qrig",
+    "n_verts": 13204,
+    "n_tris": 21969,
+    "n_chains": 351,
+    "n_tier1_ground_anchors": 27,
+    "n_tier2_parent_joints": 324,
+    "n_pinna_ribs": 324,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 1479,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -1.0115,
+      -0.8554,
+      -0.045
+    ],
+    "bbox_max_m": [
+      0.8812,
+      1.0956,
+      0.9514
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/lady_fern/Textures/T_wdvlditia_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/lady_fern/Textures/T_wdvlditia_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/lady_fern/Textures/T_wdvlditia_4K_ORT.png"
+    }
+  },
+  "beech_fern": {
+    "pack": "beech_fern",
+    "archetype": "fern",
+    "mesh_name": "SM_vmkpdbeia_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/beech_fern.qrig",
+    "n_verts": 4112,
+    "n_tris": 5853,
+    "n_chains": 191,
+    "n_tier1_ground_anchors": 18,
+    "n_tier2_parent_joints": 173,
+    "n_pinna_ribs": 97,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 750,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.6607,
+      -0.6255,
+      -0.0229
+    ],
+    "bbox_max_m": [
+      0.5685,
+      0.6257,
+      0.5187
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/beech_fern/Textures/T_vmkpdbeia_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/beech_fern/Textures/T_vmkpdbeia_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/beech_fern/Textures/T_vmkpdbeia_4K_ORT.png"
+    }
+  },
+  "common_fern": {
+    "pack": "common_fern",
+    "archetype": "fern",
+    "mesh_name": "SM_rhDso_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/common_fern.qrig",
+    "n_verts": 621,
+    "n_tris": 752,
+    "n_chains": 19,
+    "n_tier1_ground_anchors": 19,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 225,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.6975,
+      -0.715,
+      -0.015
+    ],
+    "bbox_max_m": [
+      0.6411,
+      0.6752,
+      0.65
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/common_fern/Textures/T_rhDso_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/common_fern/Textures/T_rhDso_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/common_fern/Textures/T_rhDso_4K_ORT.png"
+    }
+  },
+  "bracken_fern": {
+    "pack": "bracken_fern",
+    "archetype": "fern",
+    "mesh_name": "SM_seEoW_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/bracken_fern.qrig",
+    "n_verts": 91,
+    "n_tris": 88,
+    "n_chains": 10,
+    "n_tier1_ground_anchors": 4,
+    "n_tier2_parent_joints": 6,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 57,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.8503,
+      -0.8623,
+      -0.0132
+    ],
+    "bbox_max_m": [
+      0.5459,
+      0.641,
+      0.8435
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/bracken_fern/Textures/T_seEoW_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/bracken_fern/Textures/T_seEoW_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/bracken_fern/Textures/T_seEoW_4K_ORT.png"
+    }
+  },
+  "wild_grass": {
+    "pack": "wild_grass",
+    "archetype": "grass",
+    "mesh_name": "SM_vlkhcbxia_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/wild_grass.qrig",
+    "n_verts": 3220,
+    "n_tris": 2992,
+    "n_chains": 114,
+    "n_tier1_ground_anchors": 114,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 536,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.2774,
+      -0.2179,
+      -0.0098
+    ],
+    "bbox_max_m": [
+      0.2531,
+      0.2722,
+      0.3989
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/wild_grass/Textures/T_vlkhcbxia_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/wild_grass/Textures/T_vlkhcbxia_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/wild_grass/Textures/T_vlkhcbxia_4K_ORT.png"
+    }
+  },
+  "tundra_grass": {
+    "pack": "tundra_grass",
+    "archetype": "grass",
+    "mesh_name": "SM_wk2oaeyqx_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/tundra_grass.qrig",
+    "n_verts": 4940,
+    "n_tris": 5743,
+    "n_chains": 182,
+    "n_tier1_ground_anchors": 182,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 591,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.142,
+      -0.1838,
+      -0.0021
+    ],
+    "bbox_max_m": [
+      0.1943,
+      0.1891,
+      0.3135
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/tundra_grass/Textures/T_wk2oaeyqx_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/tundra_grass/Textures/T_wk2oaeyqx_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/tundra_grass/Textures/T_wk2oaeyqx_4K_ORT.png"
+    }
+  },
+  "grass_clumps": {
+    "pack": "grass_clumps",
+    "archetype": "grass",
+    "mesh_name": "SM_rbdoo_VarA_LOD1",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/grass_clumps.qrig",
+    "n_verts": 5490,
+    "n_tris": 3660,
+    "n_chains": 915,
+    "n_tier1_ground_anchors": 915,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 3016,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.3276,
+      -0.2841,
+      -0.0233
+    ],
+    "bbox_max_m": [
+      0.3521,
+      0.3582,
+      0.2318
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/grass_clumps/Textures/T_rbdoo_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/grass_clumps/Textures/T_rbdoo_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/grass_clumps/Textures/T_rbdoo_4K_ORT.png"
+    }
+  },
+  "clover_varieties": {
+    "pack": "clover_varieties",
+    "archetype": "clover",
+    "mesh_name": "SM_rbpof_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/clover_varieties.qrig",
+    "n_verts": 4702,
+    "n_tris": 3668,
+    "n_chains": 327,
+    "n_tier1_ground_anchors": 327,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 1406,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.6422,
+      -0.6702,
+      -0.0016
+    ],
+    "bbox_max_m": [
+      0.7149,
+      0.6089,
+      0.1441
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/clover_varieties/Textures/T_rbpof_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/clover_varieties/Textures/T_rbpof_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/clover_varieties/Textures/T_rbpof_4K_ORT.png"
+    }
+  },
+  "blackberry_bramble": {
+    "pack": "blackberry_bramble",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_vkmofctha_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/blackberry_bramble.qrig",
+    "n_verts": 6028,
+    "n_tris": 7539,
+    "n_chains": 132,
+    "n_tier1_ground_anchors": 31,
+    "n_tier2_parent_joints": 101,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 173,
+    "n_rod_nodes": 540,
+    "max_rest_recon_err_mm": 2.1e-05,
+    "bbox_min_m": [
+      -0.6927,
+      -0.9939,
+      -0.063
+    ],
+    "bbox_max_m": [
+      0.6225,
+      0.8893,
+      0.8831
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/blackberry_bramble/Textures/T_vkmofctha_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/blackberry_bramble/Textures/T_vkmofctha_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/blackberry_bramble/Textures/T_vkmofctha_4K_ORT.png"
+    }
+  },
+  "english_ivy": {
+    "pack": "english_ivy",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_rkEit_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/english_ivy.qrig",
+    "n_verts": 5185,
+    "n_tris": 5354,
+    "n_chains": 42,
+    "n_tier1_ground_anchors": 12,
+    "n_tier2_parent_joints": 30,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 232,
+    "n_rod_nodes": 188,
+    "max_rest_recon_err_mm": 5.2e-05,
+    "bbox_min_m": [
+      -1.2092,
+      -0.0914,
+      -0.1108
+    ],
+    "bbox_max_m": [
+      0.0539,
+      0.0015,
+      0.8239
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/english_ivy/Textures/T_rkEit_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/english_ivy/Textures/T_rkEit_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/english_ivy/Textures/T_rkEit_4K_ORT.png"
+    }
+  },
+  "bog_bilberry": {
+    "pack": "bog_bilberry",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_wkekfjlia_VarA_LOD1",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/bog_bilberry.qrig",
+    "n_verts": 6652,
+    "n_tris": 8070,
+    "n_chains": 31,
+    "n_tier1_ground_anchors": 31,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 427,
+    "n_rod_nodes": 124,
+    "max_rest_recon_err_mm": 1.1e-05,
+    "bbox_min_m": [
+      -0.1374,
+      -0.1369,
+      -0.0803
+    ],
+    "bbox_max_m": [
+      0.1258,
+      0.0825,
+      0.2051
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/bog_bilberry/Textures/T_wkekfjlia_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/bog_bilberry/Textures/T_wkekfjlia_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/bog_bilberry/Textures/T_wkekfjlia_4K_ORT.png"
+    }
+  },
+  "lingonberry": {
+    "pack": "lingonberry",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_wjhjahlqx_VarA_LOD1",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/lingonberry.qrig",
+    "n_verts": 10695,
+    "n_tris": 10423,
+    "n_chains": 70,
+    "n_tier1_ground_anchors": 70,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 877,
+    "n_rod_nodes": 280,
+    "max_rest_recon_err_mm": 8e-06,
+    "bbox_min_m": [
+      -0.2479,
+      -0.1871,
+      -0.0082
+    ],
+    "bbox_max_m": [
+      0.2519,
+      0.2795,
+      0.2388
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/lingonberry/Textures/T_wjhjahlqx_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/lingonberry/Textures/T_wjhjahlqx_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/lingonberry/Textures/T_wjhjahlqx_4K_ORT.png"
+    }
+  },
+  "bilberry": {
+    "pack": "bilberry",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_wmqlahuqx_VarA_LOD2",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/bilberry.qrig",
+    "n_verts": 7426,
+    "n_tris": 6363,
+    "n_chains": 101,
+    "n_tier1_ground_anchors": 101,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 575,
+    "n_rod_nodes": 404,
+    "max_rest_recon_err_mm": 2.8e-05,
+    "bbox_min_m": [
+      -0.4625,
+      -0.4092,
+      -0.0051
+    ],
+    "bbox_max_m": [
+      0.4152,
+      0.513,
+      0.4348
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/bilberry/Textures/T_wmqlahuqx_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/bilberry/Textures/T_wmqlahuqx_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/bilberry/Textures/T_wmqlahuqx_4K_ORT.png"
+    }
+  },
+  "dwarf_birch": {
+    "pack": "dwarf_birch",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_xblnaabqx_VarA_LOD1",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/dwarf_birch.qrig",
+    "n_verts": 78843,
+    "n_tris": 87696,
+    "n_chains": 27,
+    "n_tier1_ground_anchors": 23,
+    "n_tier2_parent_joints": 4,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 5410,
+    "n_rod_nodes": 149,
+    "max_rest_recon_err_mm": 8.5e-05,
+    "bbox_min_m": [
+      -0.9888,
+      -0.7818,
+      -0.0382
+    ],
+    "bbox_max_m": [
+      0.6988,
+      0.8645,
+      0.6723
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/quixel_refs/dwarf_birch/Textures/T_xblnaabqx_4K_B.png",
+      "normal": "scenes/03-forest-house/quixel_refs/dwarf_birch/Textures/T_xblnaabqx_4K_N.png",
+      "ort": "scenes/03-forest-house/quixel_refs/dwarf_birch/Textures/T_xblnaabqx_4K_ORT.png"
+    }
+  },
+  "sitka_spruce": {
+    "pack": "sitka_spruce",
+    "archetype": "tree_conifer",
+    "mesh_name": "SitkaSpruce_Highland_5p8m_4Tier",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/sitka_spruce.qrig",
+    "n_verts": 43069,
+    "n_tris": 43533,
+    "n_chains": 424,
+    "n_tier1_ground_anchors": 1,
+    "n_tier2_parent_joints": 45,
+    "n_tier3_limbs": 166,
+    "n_tier4_sprays": 212,
+    "n_rod_nodes": 1350,
+    "max_rest_recon_err_mm": 4.9e-05,
+    "bbox_min_m": [
+      -1.1646,
+      -1.2748,
+      -0.0057
+    ],
+    "bbox_max_m": [
+      1.3692,
+      1.238,
+      5.9669
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_ORT.png"
+    }
+  },
+  "sitka_sapling": {
+    "pack": "sitka_sapling",
+    "archetype": "tree_conifer",
+    "mesh_name": "SitkaSpruce_Sapling_2p1m_4Tier",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/sitka_sapling.qrig",
+    "n_verts": 37138,
+    "n_tris": 36353,
+    "n_chains": 360,
+    "n_tier1_ground_anchors": 1,
+    "n_tier2_parent_joints": 42,
+    "n_tier3_limbs": 135,
+    "n_tier4_sprays": 182,
+    "n_rod_nodes": 1136,
+    "max_rest_recon_err_mm": 3.7e-05,
+    "bbox_min_m": [
+      -0.7528,
+      -0.8976,
+      -0.0565
+    ],
+    "bbox_max_m": [
+      1.0811,
+      0.9862,
+      2.2341
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_ORT.png"
+    }
+  },
+  "beech_fern_highland": {
+    "pack": "beech_fern_highland",
+    "archetype": "fern",
+    "mesh_name": "SM_vmkpdbeia_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/beech_fern_highland.qrig",
+    "n_verts": 4112,
+    "n_tris": 5853,
+    "n_chains": 191,
+    "n_tier1_ground_anchors": 18,
+    "n_tier2_parent_joints": 173,
+    "n_pinna_ribs": 97,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 750,
+    "max_rest_recon_err_mm": 2.2e-05,
+    "bbox_min_m": [
+      -0.6607,
+      -0.6255,
+      -0.0229
+    ],
+    "bbox_max_m": [
+      0.5685,
+      0.6257,
+      0.5187
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_ORT.png"
+    }
+  },
+  "lady_fern_highland": {
+    "pack": "lady_fern_highland",
+    "archetype": "fern",
+    "mesh_name": "SM_wdvlditia_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/lady_fern.qrig",
+    "n_verts": 13204,
+    "n_tris": 21969,
+    "n_chains": 351,
+    "n_tier1_ground_anchors": 27,
+    "n_tier2_parent_joints": 324,
+    "n_pinna_ribs": 324,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 1479,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -1.0115,
+      -0.8554,
+      -0.045
+    ],
+    "bbox_max_m": [
+      0.8812,
+      1.0956,
+      0.9514
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_ORT.png"
+    }
+  },
+  "bracken_fern_highland": {
+    "pack": "bracken_fern_highland",
+    "archetype": "fern",
+    "mesh_name": "SM_seEoW_HighlandThicket_3Clump",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/bracken_fern_highland.qrig",
+    "n_verts": 2568,
+    "n_tris": 4224,
+    "n_chains": 30,
+    "n_tier1_ground_anchors": 12,
+    "n_tier2_parent_joints": 18,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 171,
+    "max_rest_recon_err_mm": 2.7e-05,
+    "bbox_min_m": [
+      -0.9631,
+      -0.8147,
+      -0.0134
+    ],
+    "bbox_max_m": [
+      0.8311,
+      0.8782,
+      0.7616
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_ORT.png"
+    }
+  },
+  "grass_clumps_highland": {
+    "pack": "grass_clumps_highland",
+    "archetype": "grass",
+    "mesh_name": "SM_rbdoo_VarA_LOD1",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/grass_clumps.qrig",
+    "n_verts": 5490,
+    "n_tris": 3660,
+    "n_chains": 915,
+    "n_tier1_ground_anchors": 915,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 3016,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.3276,
+      -0.2841,
+      -0.0233
+    ],
+    "bbox_max_m": [
+      0.3521,
+      0.3582,
+      0.2318
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_ORT.png"
+    }
+  },
+  "wild_grass_highland": {
+    "pack": "wild_grass_highland",
+    "archetype": "grass",
+    "mesh_name": "SM_vlkhcbxia_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/wild_grass.qrig",
+    "n_verts": 3220,
+    "n_tris": 2992,
+    "n_chains": 114,
+    "n_tier1_ground_anchors": 114,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 536,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.2774,
+      -0.2179,
+      -0.0098
+    ],
+    "bbox_max_m": [
+      0.2531,
+      0.2722,
+      0.3989
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_ORT.png"
+    }
+  },
+  "bilberry_highland": {
+    "pack": "bilberry_highland",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_wmqlahuqx_VarA_LOD2",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/bilberry.qrig",
+    "n_verts": 7426,
+    "n_tris": 6363,
+    "n_chains": 101,
+    "n_tier1_ground_anchors": 101,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 575,
+    "n_rod_nodes": 404,
+    "max_rest_recon_err_mm": 2.8e-05,
+    "bbox_min_m": [
+      -0.4625,
+      -0.4092,
+      -0.0051
+    ],
+    "bbox_max_m": [
+      0.4152,
+      0.513,
+      0.4348
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_ORT.png"
+    }
+  },
+  "common_fern_highland": {
+    "pack": "common_fern_highland",
+    "archetype": "fern",
+    "mesh_name": "SM_rhDso_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/common_fern.qrig",
+    "n_verts": 621,
+    "n_tris": 752,
+    "n_chains": 19,
+    "n_tier1_ground_anchors": 19,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 225,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.6975,
+      -0.715,
+      -0.015
+    ],
+    "bbox_max_m": [
+      0.6411,
+      0.6752,
+      0.65
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_ORT.png"
+    }
+  },
+  "fern_proc_vase_lady": {
+    "pack": "fern_proc_vase_lady",
+    "archetype": "fern",
+    "mesh_name": "ProcFern_lady_fern_highland_fountain_vase_s101",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/procedural_ferns/fern_proc_vase_lady.qrig",
+    "n_verts": 12312,
+    "n_tris": 20654,
+    "n_chains": 329,
+    "n_tier1_ground_anchors": 18,
+    "n_tier2_parent_joints": 311,
+    "n_pinna_ribs": 311,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 1360,
+    "max_rest_recon_err_mm": 0.000124,
+    "bbox_min_m": [
+      -1.0615,
+      -0.8963,
+      -0.0159
+    ],
+    "bbox_max_m": [
+      1.1667,
+      0.6816,
+      1.054
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_ORT.png"
+    },
+    "procedural_spec": {
+      "donor_species": "lady_fern_highland",
+      "shape_preset": "fountain_vase",
+      "seed": 101,
+      "size_mult": 1.0,
+      "n_fronds": 18,
+      "wind_dir_deg": 20.0
+    }
+  },
+  "fern_proc_mound_beech": {
+    "pack": "fern_proc_mound_beech",
+    "archetype": "fern",
+    "mesh_name": "ProcFern_beech_fern_highland_sprawling_mound_s202",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/procedural_ferns/fern_proc_mound_beech.qrig",
+    "n_verts": 7412,
+    "n_tris": 10527,
+    "n_chains": 328,
+    "n_tier1_ground_anchors": 20,
+    "n_tier2_parent_joints": 308,
+    "n_pinna_ribs": 308,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 1271,
+    "max_rest_recon_err_mm": 9.8e-05,
+    "bbox_min_m": [
+      -0.7544,
+      -0.864,
+      -0.2283
+    ],
+    "bbox_max_m": [
+      0.7954,
+      0.8717,
+      0.4692
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_ORT.png"
+    },
+    "procedural_spec": {
+      "donor_species": "beech_fern_highland",
+      "shape_preset": "sprawling_mound",
+      "seed": 202,
+      "size_mult": 1.05,
+      "n_fronds": 20,
+      "wind_dir_deg": 40.0
+    }
+  },
+  "fern_proc_juvenile_beech": {
+    "pack": "fern_proc_juvenile_beech",
+    "archetype": "fern",
+    "mesh_name": "ProcFern_beech_fern_highland_juvenile_tuft_s303",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/procedural_ferns/fern_proc_juvenile_beech.qrig",
+    "n_verts": 2790,
+    "n_tris": 4221,
+    "n_chains": 155,
+    "n_tier1_ground_anchors": 10,
+    "n_tier2_parent_joints": 145,
+    "n_pinna_ribs": 145,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 621,
+    "max_rest_recon_err_mm": 3.5e-05,
+    "bbox_min_m": [
+      -0.2129,
+      -0.2591,
+      -0.0068
+    ],
+    "bbox_max_m": [
+      0.2536,
+      0.29,
+      0.3271
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_ORT.png"
+    },
+    "procedural_spec": {
+      "donor_species": "beech_fern_highland",
+      "shape_preset": "juvenile_tuft",
+      "seed": 303,
+      "size_mult": 0.95,
+      "n_fronds": 10,
+      "wind_dir_deg": 15.0
+    }
+  },
+  "fern_proc_windswept_common": {
+    "pack": "fern_proc_windswept_common",
+    "archetype": "fern",
+    "mesh_name": "ProcFern_common_fern_highland_wind_swept_s404",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/procedural_ferns/fern_proc_windswept_common.qrig",
+    "n_verts": 564,
+    "n_tris": 676,
+    "n_chains": 19,
+    "n_tier1_ground_anchors": 19,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 226,
+    "max_rest_recon_err_mm": 7.1e-05,
+    "bbox_min_m": [
+      -0.6176,
+      -0.9591,
+      -0.1477
+    ],
+    "bbox_max_m": [
+      0.9044,
+      0.902,
+      0.6648
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_ORT.png"
+    },
+    "procedural_spec": {
+      "donor_species": "common_fern_highland",
+      "shape_preset": "wind_swept",
+      "seed": 404,
+      "size_mult": 1.08,
+      "n_fronds": 19,
+      "wind_dir_deg": 30.0
+    }
+  },
+  "fern_proc_giant_lady": {
+    "pack": "fern_proc_giant_lady",
+    "archetype": "fern",
+    "mesh_name": "ProcFern_lady_fern_highland_giant_crown_s505",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/procedural_ferns/fern_proc_giant_lady.qrig",
+    "n_verts": 16826,
+    "n_tris": 28181,
+    "n_chains": 463,
+    "n_tier1_ground_anchors": 24,
+    "n_tier2_parent_joints": 439,
+    "n_pinna_ribs": 439,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 1920,
+    "max_rest_recon_err_mm": 0.000169,
+    "bbox_min_m": [
+      -1.5697,
+      -1.8637,
+      -0.2255
+    ],
+    "bbox_max_m": [
+      1.442,
+      1.4653,
+      0.8976
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_ORT.png"
+    },
+    "procedural_spec": {
+      "donor_species": "lady_fern_highland",
+      "shape_preset": "giant_crown",
+      "seed": 505,
+      "size_mult": 1.05,
+      "n_fronds": 24,
+      "wind_dir_deg": 10.0
+    }
+  },
+  "fern_proc_autumn_common": {
+    "pack": "fern_proc_autumn_common",
+    "archetype": "fern",
+    "mesh_name": "ProcFern_common_fern_highland_autumn_droop_s606",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/procedural_ferns/fern_proc_autumn_common.qrig",
+    "n_verts": 597,
+    "n_tris": 724,
+    "n_chains": 18,
+    "n_tier1_ground_anchors": 18,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 215,
+    "max_rest_recon_err_mm": 9.5e-05,
+    "bbox_min_m": [
+      -0.6243,
+      -0.9003,
+      -0.4656
+    ],
+    "bbox_max_m": [
+      0.7523,
+      0.7656,
+      0.4969
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_ORT.png"
+    },
+    "procedural_spec": {
+      "donor_species": "common_fern_highland",
+      "shape_preset": "autumn_droop",
+      "seed": 606,
+      "size_mult": 1.05,
+      "n_fronds": 18,
+      "wind_dir_deg": -35.0
+    }
+  },
+  "clover_varieties_highland": {
+    "pack": "clover_varieties_highland",
+    "archetype": "clover",
+    "mesh_name": "SM_rbpof_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/clover_varieties.qrig",
+    "n_verts": 4702,
+    "n_tris": 3668,
+    "n_chains": 327,
+    "n_tier1_ground_anchors": 327,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 1406,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.6422,
+      -0.6702,
+      -0.0016
+    ],
+    "bbox_max_m": [
+      0.7149,
+      0.6089,
+      0.1441
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_ORT.png"
+    }
+  },
+  "tundra_grass_highland": {
+    "pack": "tundra_grass_highland",
+    "archetype": "grass",
+    "mesh_name": "SM_wk2oaeyqx_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/tundra_grass.qrig",
+    "n_verts": 4940,
+    "n_tris": 5743,
+    "n_chains": 182,
+    "n_tier1_ground_anchors": 182,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 591,
+    "max_rest_recon_err_mm": 0.0,
+    "bbox_min_m": [
+      -0.142,
+      -0.1838,
+      -0.0021
+    ],
+    "bbox_max_m": [
+      0.1943,
+      0.1891,
+      0.3135
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_ORT.png"
+    }
+  },
+  "lingonberry_highland": {
+    "pack": "lingonberry_highland",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_wjhjahlqx_VarA_LOD1",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/lingonberry.qrig",
+    "n_verts": 10695,
+    "n_tris": 10423,
+    "n_chains": 70,
+    "n_tier1_ground_anchors": 70,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 877,
+    "n_rod_nodes": 280,
+    "max_rest_recon_err_mm": 8e-06,
+    "bbox_min_m": [
+      -0.2479,
+      -0.1871,
+      -0.0082
+    ],
+    "bbox_max_m": [
+      0.2519,
+      0.2795,
+      0.2388
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_ORT.png"
+    }
+  },
+  "bog_bilberry_highland": {
+    "pack": "bog_bilberry_highland",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_wkekfjlia_VarA_LOD1",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/bog_bilberry.qrig",
+    "n_verts": 6652,
+    "n_tris": 8070,
+    "n_chains": 31,
+    "n_tier1_ground_anchors": 31,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 427,
+    "n_rod_nodes": 124,
+    "max_rest_recon_err_mm": 1.1e-05,
+    "bbox_min_m": [
+      -0.1374,
+      -0.1369,
+      -0.0803
+    ],
+    "bbox_max_m": [
+      0.1258,
+      0.0825,
+      0.2051
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_ORT.png"
+    }
+  },
+  "blackberry_bramble_highland": {
+    "pack": "blackberry_bramble_highland",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_vkmofctha_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/blackberry_bramble.qrig",
+    "n_verts": 6028,
+    "n_tris": 7539,
+    "n_chains": 132,
+    "n_tier1_ground_anchors": 31,
+    "n_tier2_parent_joints": 101,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 173,
+    "n_rod_nodes": 540,
+    "max_rest_recon_err_mm": 2.1e-05,
+    "bbox_min_m": [
+      -0.6927,
+      -0.9939,
+      -0.063
+    ],
+    "bbox_max_m": [
+      0.6225,
+      0.8893,
+      0.8831
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_ORT.png"
+    }
+  },
+  "beech_fern_highland_amber": {
+    "pack": "beech_fern_highland_amber",
+    "archetype": "fern",
+    "mesh_name": "SM_vmkpdbeia_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/beech_fern_highland.qrig",
+    "n_verts": 4112,
+    "n_tris": 5853,
+    "n_chains": 191,
+    "n_tier1_ground_anchors": 18,
+    "n_tier2_parent_joints": 173,
+    "n_pinna_ribs": 97,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 750,
+    "max_rest_recon_err_mm": 2.2e-05,
+    "bbox_min_m": [
+      -0.6607,
+      -0.6255,
+      -0.0229
+    ],
+    "bbox_max_m": [
+      0.5685,
+      0.6257,
+      0.5187
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_amber_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_ORT.png"
+    }
+  },
+  "fern_proc_autumn_amber": {
+    "pack": "fern_proc_autumn_amber",
+    "archetype": "fern",
+    "mesh_name": "ProcFern_beech_fern_highland_amber_autumn_droop_s606",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/procedural_ferns/fern_proc_autumn_amber.qrig",
+    "n_verts": 5744,
+    "n_tris": 8588,
+    "n_chains": 295,
+    "n_tier1_ground_anchors": 18,
+    "n_tier2_parent_joints": 277,
+    "n_pinna_ribs": 277,
+    "n_bound_leaves": 0,
+    "n_rod_nodes": 1158,
+    "max_rest_recon_err_mm": 7.8e-05,
+    "bbox_min_m": [
+      -0.689,
+      -0.7689,
+      -0.287
+    ],
+    "bbox_max_m": [
+      0.6684,
+      0.7601,
+      0.4677
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_amber_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_ORT.png"
+    },
+    "procedural_spec": {
+      "donor_species": "beech_fern_highland_amber",
+      "shape_preset": "autumn_droop",
+      "seed": 606,
+      "size_mult": 1.05,
+      "n_fronds": 18,
+      "wind_dir_deg": -35.0
+    }
+  },
+  "english_ivy_highland": {
+    "pack": "english_ivy_highland",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_rkEit_VarA",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/english_ivy_highland.qrig",
+    "n_verts": 5185,
+    "n_tris": 5354,
+    "n_chains": 42,
+    "n_tier1_ground_anchors": 12,
+    "n_tier2_parent_joints": 30,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 232,
+    "n_rod_nodes": 188,
+    "max_rest_recon_err_mm": 2e-05,
+    "bbox_min_m": [
+      -0.5506,
+      -0.3515,
+      0.0317
+    ],
+    "bbox_max_m": [
+      0.4347,
+      0.3601,
+      0.2361
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_ORT.png"
+    }
+  },
+  "dwarf_birch_highland": {
+    "pack": "dwarf_birch_highland",
+    "archetype": "woody_shrub",
+    "mesh_name": "SM_xblnaabqx_VarA_LOD1",
+    "qrig": "scenes/03-forest-house/botany_v2/quixel_rigged/dwarf_birch_highland.qrig",
+    "n_verts": 12449,
+    "n_tris": 14472,
+    "n_chains": 12,
+    "n_tier1_ground_anchors": 12,
+    "n_tier2_parent_joints": 0,
+    "n_pinna_ribs": 0,
+    "n_bound_leaves": 5410,
+    "n_rod_nodes": 49,
+    "max_rest_recon_err_mm": 3.6e-05,
+    "bbox_min_m": [
+      -0.5179,
+      -0.3908,
+      -0.0009
+    ],
+    "bbox_max_m": [
+      0.7147,
+      0.3507,
+      0.4819
+    ],
+    "textures": {
+      "albedo": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_B.png",
+      "normal": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_N.png",
+      "ort": "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_ORT.png"
+    }
+  }
+}

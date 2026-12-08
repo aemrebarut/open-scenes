@@ -1,0 +1,32 @@
+{
+ "camera": {
+  "judge": "camera",
+  "score": 0.677,
+  "outside": [],
+  "z": {
+   "noise_dark": 0.38,
+   "noise_mid": -0.31,
+   "noise_bright": NaN,
+   "noise_corr_x1": -0.7,
+   "noise_corr_x2": -0.24,
+   "chroma_noise_ratio": 2.5,
+   "spectrum_slope": -0.72,
+   "high_freq_share": -0.48,
+   "edge_sharpness": -0.82,
+   "black_level": -0.37,
+   "white_level": -1.61,
+   "mean_luma": -0.46,
+   "saturation_p95": -0.21
+  }
+ },
+ "temporal": {
+  "judge": "temporal",
+  "noise_frame_to_frame_corr": -0.0,
+  "temporal_noise_sd": 1.951,
+  "frame_mean_jitter": 0.003,
+  "scene_change_sd_median": 0.238,
+  "scene_change_sd_p99": 2.927,
+  "moving_area_share": 0.096,
+  "step_change_mean": 0.525
+ }
+}

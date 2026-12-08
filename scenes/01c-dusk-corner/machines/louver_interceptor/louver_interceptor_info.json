@@ -1,0 +1,20 @@
+{
+  "variant": "v2_clean",
+  "title": "V2 clean Open-bore ducted lift fan",
+  "parts": 27,
+  "verts": 31746,
+  "polys": 29454,
+  "stowed_dims_m": [
+    0.1177,
+    0.3162,
+    0.0394
+  ],
+  "clashes_60f": 0,
+  "bones": [
+    "B_Root",
+    "B_Optic",
+    "B_FrontFan",
+    "B_Wing_L",
+    "B_Wing_R"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+ "scene": "01c",
+ "targets": [
+  "web/stream.js"
+ ],
+ "capture": [
+  {
+   "sub": "frames",
+   "t0": 1795000000,
+   "n": 6,
+   "dt": 0.0334,
+   "query": "freeze=1"
+  },
+  {
+   "sub": "frames_long",
+   "t0": 1795000000,
+   "n": 10,
+   "dt": 6
+  }
+ ],
+ "judges": [
+  "camera",
+  "temporal"
+ ],
+ "metric": "r['camera']['score'] + 3 * max(0, abs(r['temporal']['noise_frame_to_frame_corr']) - 0.05)",
+ "min_gain": 0.005
+}

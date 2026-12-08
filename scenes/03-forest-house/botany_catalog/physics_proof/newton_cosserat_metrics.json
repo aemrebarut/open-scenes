@@ -1,0 +1,30 @@
+{
+  "engine": "NVIDIA Warp 1.19.0 + Newton 1.8.0 SolverVBD",
+  "topology": {
+    "bodies": 61,
+    "joints": 60,
+    "pinna_pairs": 6,
+    "dt_s": 0.0008333333333333334,
+    "steps": 720
+  },
+  "raindrop_test": {
+    "drop_diameter_mm": 2.0,
+    "drop_speed_ms": 5.0,
+    "impulse_uNs": 20.94,
+    "hit_time_s": 0.1,
+    "root_drift_mm": 0.0,
+    "pre_impact_max_mm": 0.0,
+    "struck_pinna_peak_mm": 0.212,
+    "sibling_pinna_sympathetic_peak_mm": 0.209,
+    "rachis_tip_coupled_peak_mm": 0.072,
+    "pod4_energy_capture": 0.990498,
+    "pod8_energy_capture": 0.99892,
+    "pass_zero_root_drift": true,
+    "pass_causality": false
+  },
+  "wind_plus_rain_test": {
+    "rachis_tip_gust_peak_mm": 94.907,
+    "pod4_energy_capture": 0.999776,
+    "pod8_energy_capture": 0.999999
+  }
+}

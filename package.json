@@ -1,0 +1,35 @@
+{
+  "name": "open-scenes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One image. Alive forever. Turn a single image into a calibrated, physically simulated, relightable 60 fps WebGPU world.",
+  "homepage": "https://open-scenes.ege-017.workers.dev/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/egeozin/open-scenes.git"
+  },
+  "keywords": [
+    "webgpu",
+    "wgsl",
+    "3d-engine",
+    "world-model",
+    "relighting",
+    "physics-simulation",
+    "raytracing",
+    "interactive"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "serve": "node server/director.mjs",
+    "fetch-assets": "node scripts/fetch_assets.mjs",
+    "fetch-assets:quick": "node scripts/fetch_assets.mjs --skip-actors",
+    "smoke": "node harness/lib/audit_actor.mjs --smoke",
+    "deploy": "node deploy/deploy.mjs",
+    "deploy:web": "node deploy/upload_r2.mjs --only-web",
+    "deploy:assets": "node deploy/upload_r2.mjs"
+  },
+  "license": "MIT"
+}

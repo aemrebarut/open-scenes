@@ -1,0 +1,11 @@
+# Cloudflare Worker + R2 configuration for Open Scenes.
+# Set CLOUDFLARE_ACCOUNT_ID in `.env` (or shell env) if your Cloudflare login has multiple accounts.
+# Customize `name` and `bucket_name` for your own deployment.
+name = "open-scenes"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+workers_dev = true
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "open-scenes-assets"

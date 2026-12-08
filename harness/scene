@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""scene: the harness's one command. Runs locally by default; set SCENE_WORKER=user@host in .env for a remote GPU worker.
+
+1. Lifecycle & Build DAG
+  scene init  <slug>               scaffold a new scenes/<slug>/ directory (seed.md, climb.md, starter scene.json)
+  scene fetch-assets [scene|all]   download pre-built scene bundles from Cloudflare R2 (default: ASSETS_BASE_URL)
+  scene serve                      serve web/ + server/director.mjs at http://127.0.0.1:8731
+  scene push                       send harness/ and web/ to the remote GPU worker (no-op in local mode)
+  scene pull  <scene>              bring the scene's small files back from the worker (no-op in local mode)
+  scene build <scene> [--from <stage>] [--only <stage>] [--dry-run] [--force] [--with-wind] [--no-pull] [--no-verify]
+                                   run the declarative scene.json build DAG (idempotent, cache-safe, validates bundle)
+  scene py    <scene> <script> [args] [--gpu N]       run harness/<script>.py (locally or on SCENE_WORKER)
+  scene blender <scene> <script> [args] [--gpu N]     run a Blender script (locally or on SCENE_WORKER)
+  scene log   <scene> <stage> <what> <result> [cost]  append a row to scenes/<scene>/climb.md
+
+2. Live WebGPU Verification & Capture
+  scene verify-live <url> [opts]   fast zero-dep local WebGPU verify (--fire id@ms --click u,v@ms --eval js --snap out.png)
+  scene smoke [s1,s2,...]          6-second WebGPU zero-error smoke check across all built scenes
+  scene frames <scene> <t0> <n> <dt> [query] [sub]    capture n frames at fixed times (SIZE=WxH env overrides 1920x1080)
+  scene clip  <scene> <t0> <seconds> [query] [name]   capture a 30 fps clip into score/clips/<name>.mp4
+  scene capture-event <scene> [--fire id@t ...] [--duration S] [--fps F] [--mp4 P] [--strip P]
+                                   canonical production-settings (noise=1) deterministic live WebGPU event capture
+  scene plate-probe <scene> [--lines J | --site-plan] [--out P]  3D-to-plate camera overlay or top-down site plan
+
+3. Media Pipelines (Audio & Matting)
+  scene soundscape <scene> [opts]  build & master declarative soundscape.json stems into bundle/ (--only id --force --dry-run)
+  scene sky-matte <scene> [--image plate/albedo_dusk_hi.jpg] [--depth bundle/depth.png] [--out scratch/fg_alpha.png] [--max-sky-v 0.42] [--gpu N]
+                                   GPU SegFormer-B5 + MoGe-2 depth + tiled 4K ViTMatte sub-pixel sky/silhouette alpha matte
+
+4. Automated Judges & Autoresearch Loops
+  scene judge <scene> [judge ...]  run judges and write score/<judge>.json; with none named, runs every worker judge
+  scene event-realism <scene> --actor <id> [--kind human|machine] [--night-dark] [--frames-dir D]
+                                   pre-bake PBR + live WebGPU darkness/noise realism gate
+  scene try   <loop> "<what changed>"   one experiment of loops/<loop>: capture, judge, score, keep or revert, log
+
+5. Human Motion & Retargeting
+  scene motion-workflow <scene> triage|fetch|bake|install|promote --recipe JSON --out DIR [--assets DIR --blender PATH --actor ID]
+                                   stage, simulate, and install scene-fitted human performances and XPBD garments
+  scene motion-review <scene> --recipe JSON --assets DIR --work DIR --out DIR [--capture --model POSE_TASK]
+                                   capture tracked WebGPU movies, compare source motion, and build a blind gallery
+  scene eval-motion <scene> <actor_id> [--capture] [--kind auto|human|machine] [--tag T] [--compare J]
+                                   3D derivative + 15-fps live WebGPU optical-flow motion assessment
+  scene debug-anim <scene> <actor_id> [--bvh P] [--source-video P] [--c4-preview P] [--live-frames D] --out-dir D
+                                   cross-stage d0..d3 derivatives, ACT2 protrusion audit, & long-exposure skeleton trails
+  scene bvh-inspect <path.bvh> [--out P] [--mp4]    inspect raw BVH glitches & floating landings before retargeting
+  scene retarget-audit <asset_path> --out-json J --out-sheet S [--local | --gpu N] [...]
+                                   Blender anthropometric, skinning-stretch, contact & 8-panel visual retarget judge
+  scene finish-retarget --input <asset> --out-blend <out.blend> [--height-m 1.75] [--rigid-boots] [--local | --gpu N]
+                                   normalize scale, auto-fix Y/Z pitch, clear split normals, enable DQ, grade PBR for any scene
+
+6. Multi-GPU Botany Lab
+  scene botany-run <scene> [runner args] [--detach]   run botany experiments on GPUs (--family/--ids/--gpus/--force/--list)
+  scene botany-judge <scene> [--bench] [judge args]   judge every experiment against gates and real photos (--bench runs live WebGPU probe)
+  scene botany-hillclimb [args]                       run automated botany v2 hillclimber (harness/hillclimb_botany.py)
+
+Global flags: --gpu N selects CUDA device (default 0).
+Environment: set SCENE_WORKER=user@host in .env to run GPU stages remotely over SSH; leave unset to run locally.
+A scene is a folder scenes/<name>/ with: seed.md, climb.md, scene.json, soundscape.json, plate/, read/, proxy/, bundle/, score/.
+"""
+import datetime, json, os, shlex, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "harness"))
+from lib.env import find_blender, find_python, get_worker, load_dotenv
+
+load_dotenv()
+WORKER, WROOT = get_worker()
+PORT = int(os.environ.get("PORT", "8731"))
+LIGHT = ["--include=*/", "--include=*.jpg", "--include=*.png", "--include=*.json", "--include=*.md", "--include=*.webp", "--include=*.mp4", "--include=*.mp3", "--include=*.ogg", "--include=*.wav", "--include=*.txt", "--include=*.bin", "--exclude=*"]
+JUDGES_WORKER = ["camera", "temporal", "textures"]      # judges/<name>.py, run on the worker or locally
+
+
+def sh(cmd, **kw): return subprocess.run(cmd, check=kw.pop("check", True), **kw)
+def ssh(command, **kw):
+    if not WORKER:
+        return sh(["bash", "-lc", command], cwd=ROOT, **kw)
+    return sh(["ssh", "-o", "BatchMode=yes", WORKER, f"cd {WROOT} && {command}"], **kw)
+def scene_dir(name):
+    hits = [p for p in (ROOT / "scenes").iterdir() if p.name == name or p.name.startswith(name + "-")]
+    if len(hits) != 1: sys.exit(f"no single scene matches {name!r}")
+    return hits[0]
+
+
+def init_scene(slug):
+    sd = ROOT / "scenes" / slug
+    if sd.exists():
+        sys.exit(f"scene already exists: {sd}")
+    for sub in ("plate", "read", "proxy", "bundle", "score", "machines"):
+        (sd / sub).mkdir(parents=True, exist_ok=True)
+    tap = slug.split("-")[0].upper()
+    cam_label = slug.replace("-", " ").upper()
+    (sd / "seed.md").write_text(
+        f"# {slug}\n\n"
+        "## Narrative & Mystery Beat\n"
+        "- Where in the mystery:\n"
+        "- Camera vantage & lens mood:\n"
+        "- Time of day / weather / light sources:\n"
+        "- Planned events & clues:\n"
+    )
+    (sd / "climb.md").write_text(
+        f"# {slug} — Climb Log\n\n"
+        "| Date | Stage | What | Result | Cost |\n"
+        "|---|---|---|---|---|\n"
+    )
+    manifest = {
+        "name": slug,
+        "stream": {
+            "tap_code": tap,
+            "osd_cam": f"CAM-{tap}  {cam_label}",
+            "rtsp": f"rtsp://10.41.18.204:554/{slug}",
+            "tz_offset_h": 1,
+        },
+        "proxy": {"tag": "m1", "samples": 256, "sigma": 0.03, "g": 0.75, "model": 1},
+        "extend_lights": {"proxy_tag": "m1"},
+        "cables": {"enabled": False},
+        "objects": [],
+        "events": [],
+        "air": {"proxy_tag": None},
+        "wind": {"dir": [0.94, -0.34]},
+        "gbuffer": {
+            "width": 4128,
+            "variants": [{"mode": "plate", "out": "bundle/gbuffer.png"}],
+        },
+        "verify_judges": [["reach", "m1"]],
+    }
+    (sd / "scene.json").write_text(json.dumps(manifest, indent=1) + "\n")
+    (sd / "soundscape.json").write_text(json.dumps({
+        "scene": slug,
+        "profile": "default",
+        "mic_chain": {"hp_hz": 82, "presence_hz": 2150, "presence_db": 2.4, "rtsp_lp_hz": 6100},
+        "stems": [],
+    }, indent=2) + "\n")
+    print(f"initialized {sd}")
+
+
+def push():
+    if not WORKER: return
+    sh(["rsync", "-a", "--delete", "--exclude=__pycache__", "--exclude=scenes", f"{ROOT}/harness", f"{ROOT}/web", f"{WORKER}:{WROOT}/"])
+
+def push_scene(sd, sub):
+    """Send part of a scene (for example captured frames) to the worker (no-op in local mode)."""
+    if not WORKER: return
+    ssh(f"mkdir -p scenes/{sd.name}/{sub}"); sh(["rsync", "-a", "--delete", f"{sd}/{sub}/", f"{WORKER}:{WROOT}/scenes/{sd.name}/{sub}/"])
+
+def pull(sd):
+    if not WORKER: return
+    # Notes (*.md) and the judges that run on this machine are written here only. The worker's copies are stale or
+    # empty, and rsync would put them over ours: that is how climb.md lost its rows until 2026-11-23.
+    local = ["--exclude=*.md", "--exclude=scene.json", "--exclude=.build_state.json", *(f"--exclude=score/{n}.json" for n in ("blind", "motion", "twins", "ab", "copy_check"))]
+    sh(["rsync", "-a", "--prune-empty-dirs", "--exclude=frames/", *local, *LIGHT, f"{WORKER}:{WROOT}/scenes/{sd.name}/", f"{sd}/"])
+
+ENV = "HF_HOME=$PWD/hf_cache OPENCV_IO_ENABLE_OPENEXR=1"
+def _py_bin():
+    return ".venv/bin/python" if WORKER else shlex.quote(find_python())
+def _blender_bin():
+    return "blender/run" if WORKER else shlex.quote(find_blender(prefer_repo_wrapper=True))
+def py(sd, script, args, gpu=0, capture=False):
+    return ssh(f"{ENV} CUDA_VISIBLE_DEVICES={gpu} {_py_bin()} -I harness/{script}.py scenes/{sd.name} {' '.join(map(shlex.quote, args))}", capture_output=capture, text=True)
+
+def blender(sd, script, args, gpu=0):
+    return ssh(f"CUDA_VISIBLE_DEVICES={gpu} {_blender_bin()} -b --factory-startup -P harness/{script}.py -- scenes/{sd.name} {' '.join(map(shlex.quote, args))} 2>&1 | grep -E 'RESULT|Error|Traceback|^  File|Exception' ; true")
+
+def serve():
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if s.connect_ex(("127.0.0.1", PORT)) == 0:
+            return
+    env = {**os.environ, "PORT": str(PORT), "HOST": "127.0.0.1"}
+    env.setdefault("ENABLE_DEBUG", "1")
+    subprocess.Popen(["node", str(ROOT / "server/director.mjs")], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(0.8)
+
+def frames(sd, t0, n, dt, query="", size=(1920, 1080), sub="frames"):
+    """The director is a function of the clock, so any moment can be rendered again: ?at=<utc seconds>."""
+    serve(); out = sd / "score" / sub; out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.png"): old.unlink()
+    url = f"http://127.0.0.1:{PORT}/index.html?scene={sd.name}&bare=1" + (f"&{query}" if query else "")
+    r = subprocess.run(["node", str(ROOT / "harness/lib/capture.mjs"), url, str(out), repr(float(t0)), str(n), repr(float(dt)), str(size[0]), str(size[1])], capture_output=True, text=True)
+    if r.returncode: sys.exit(f"capture failed: {r.stderr.strip()}")
+    # A capture that did not draw is black; a black frame must never reach a judge.
+    probe = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out / "0000.png"), "-vf", "scale=8:8,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    if not probe or max(probe) < 12: sys.exit(f"capture failed: {out}/0000.png is black (the page did not draw in time)")
+    (out / "frames.json").write_text(json.dumps({"t0": t0, "n": n, "dt": dt, "query": query, "size": size}))
+    return out
+
+def clip(sd, t0, seconds, query="", name="clip"):
+    """Motion needs motion: a real-time clip, frame by frame at the stream's 30 frames a second."""
+    tmp = frames(sd, t0, int(round(seconds * 30)), 1 / 30, query, sub="clip_tmp"); out = sd / "score/clips"; out.mkdir(exist_ok=True)
+    sh(["ffmpeg", "-v", "error", "-y", "-framerate", "30", "-i", str(tmp / "%04d.png"), "-c:v", "libx264", "-crf", "14", "-preset", "slow", "-pix_fmt", "yuv420p", str(out / f"{name}.mp4")])
+    for f in tmp.glob("*"): f.unlink()
+    tmp.rmdir(); return out / f"{name}.mp4"
+
+def judge(sd, names):
+    names = names or JUDGES_WORKER; push(); results = {}
+    for name in names:
+        r = py(sd, f"judges/{name}", [], capture=True)
+        line = next((l for l in reversed(r.stdout.splitlines()) if l.startswith("{")), None)
+        results[name] = json.loads(line) if line else {"error": (r.stderr or r.stdout)[-400:]}
+        print(f"{name:10s}", json.dumps(results[name])[:300])
+    pull(sd); return results
+
+def experiment(loop, description):
+    """One step of a research loop (after karpathy/autoresearch): the change is already made in the loop's target
+    files; capture, judge, score, then keep it (snapshot the targets) or put the last kept version back."""
+    L = ROOT / "loops" / loop; cfg = json.loads((L / "loop.json").read_text()); sd = scene_dir(cfg["scene"])
+    for c in cfg.get("capture", []): frames(sd, c["t0"], c["n"], c["dt"], c.get("query", ""), sub=c["sub"]); push_scene(sd, f"score/{c['sub']}")
+    r = judge(sd, cfg["judges"]); score = float(eval(cfg["metric"], {"r": r, "abs": abs, "max": max, "min": min}))
+    tsv = L / "results.tsv"; rows = tsv.read_text().splitlines()[1:] if tsv.exists() else []
+    best = min((float(x.split("\t")[1]) for x in rows if x.split("\t")[2] in ("keep", "baseline")), default=None)
+    status = "baseline" if best is None else ("keep" if score < best - cfg.get("min_gain", 0) else "discard")
+    kept = L / "kept"; kept.mkdir(exist_ok=True); n = len(rows)
+    if status != "discard":
+        for t in cfg["targets"]: (kept / Path(t).name).write_bytes((ROOT / t).read_bytes())
+        (kept / "scores.json").write_text(json.dumps(r, indent=1))
+    else:
+        for t in cfg["targets"]: (ROOT / t).write_bytes((kept / Path(t).name).read_bytes())
+    if not tsv.exists(): tsv.write_text("n\tscore\tstatus\tdescription\n")
+    with open(tsv, "a") as f: f.write(f"{n}\t{score:.4f}\t{status}\t{description}\n")
+    print(f"experiment {n}: score {score:.4f} ({'first' if best is None else f'best was {best:.4f}'}) -> {status}")
+
+BOTANY_PULL = ["--include=*/", "--include=*.jpg", "--include=*.json", "--exclude=work/", "--exclude=*"]   # PNGs stay on the worker; judge writes web/*.jpg
+def botany_push(sd):
+    if not WORKER:
+        (sd / "experiments/_runs").mkdir(parents=True, exist_ok=True)
+        return
+    push()
+    cat = sd / "botany_catalog"
+    files = [str(cat / f) for f in ("experiments_matrix.json", "runner_sweeps.json") if (cat / f).exists()]
+    ssh(f"mkdir -p scenes/{sd.name}/botany_catalog scenes/{sd.name}/experiments/_runs")
+    if files: sh(["rsync", "-a", *files, f"{WORKER}:{WROOT}/scenes/{sd.name}/botany_catalog/"])
+
+def botany_pull(sd, runtime_ids=()):
+    if not WORKER: return
+    sh(["rsync", "-a", "--prune-empty-dirs", *BOTANY_PULL, f"{WORKER}:{WROOT}/scenes/{sd.name}/experiments/", f"{sd}/experiments/"])
+    for i in runtime_ids:     # the live probe needs the runtime binaries; only for the candidates we bench
+        sh(["rsync", "-a", f"{WORKER}:{WROOT}/scenes/{sd.name}/experiments/{i}/runtime", f"{sd}/experiments/{i}/"])
+
+def botany_run(sd, args):
+    detach = "--detach" in args; args = [x for x in args if x != "--detach"]
+    botany_push(sd)
+    cmd = f"{_py_bin()} -I harness/stages/botany_experiment_runner.py scenes/{sd.name} {' '.join(map(shlex.quote, args))}"
+    if detach:
+        logf = f"scenes/{sd.name}/experiments/_runs/{time.strftime('%Y%m%d-%H%M%S')}.log"
+        ssh(f"nohup {cmd} > {logf} 2>&1 < /dev/null & echo started; echo {logf}")
+        return
+    ssh(cmd); botany_pull(sd)
+
+def botany_judge(sd, args):
+    bench = "--bench" in args; args = [x for x in args if x != "--bench"]
+    botany_push(sd)
+    run = lambda extra=(): ssh(f"{ENV} CUDA_VISIBLE_DEVICES=0 {_py_bin()} -I harness/judges/botany.py scenes/{sd.name} {' '.join(map(shlex.quote, [*args, *extra]))} | tail -3")
+    run(); botany_pull(sd)
+    if bench:
+        top = json.loads((sd / "experiments/leaderboard.json").read_text())["top"]
+        botany_pull(sd, top)
+        out = sd / "experiments/bench.json"
+        sh(["node", str(ROOT / "harness/lib/botany_bench.mjs"), str(out), "headlight", "bundle", *top])
+        if WORKER:
+            sh(["rsync", "-a", str(out), f"{WORKER}:{WROOT}/scenes/{sd.name}/experiments/bench.json"])
+        run(["--bench", f"scenes/{sd.name}/experiments/bench.json"]); botany_pull(sd)
+    print(f"catalog: http://127.0.0.1:{PORT}/scenes/{sd.name}/experiments/index.html")
+
+def log(sd, stage, what, result, cost="free"):
+    with open(sd / "climb.md", "a") as f: f.write(f"| {datetime.date.today()} | {stage} | {what} | {result} | {cost} |\n")
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"): sys.exit(__doc__)
+    cmd, a = a[0], a[1:]
+    gpu = int(a.pop(a.index("--gpu") + 1)) if "--gpu" in a else 0
+    if "--gpu" in a: a.remove("--gpu")
+    if cmd == "init": init_scene(a[0])
+    elif cmd == "fetch-assets": sh(["node", str(ROOT / "scripts/fetch_assets.mjs"), *a])
+    elif cmd == "push": push()
+    elif cmd == "serve": serve(); print(f"http://127.0.0.1:{PORT}")
+    elif cmd == "pull": pull(scene_dir(a[0]))
+    elif cmd == "build":
+        from lib.dag import run_build
+        run_build(ROOT, scene_dir(a[0]), a[1:], push=push, ssh=ssh, py=py, blender=blender, pull=pull, gpu=gpu)
+    elif cmd == "py": push(); py(scene_dir(a[0]), a[1], a[2:], gpu)
+    elif cmd == "blender": push(); blender(scene_dir(a[0]), a[1], a[2:], gpu)
+    elif cmd == "frames":
+        sz = tuple(map(int, os.environ["SIZE"].split("x"))) if "SIZE" in os.environ else (1920, 1080)
+        print(frames(scene_dir(a[0]), float(a[1]), int(a[2]), float(a[3]), a[4] if len(a) > 4 else "", size=sz, sub=a[5] if len(a) > 5 else "frames"))
+    elif cmd == "clip": print(clip(scene_dir(a[0]), float(a[1]), float(a[2]), a[3] if len(a) > 3 else "", a[4] if len(a) > 4 else "clip"))
+    elif cmd == "judge": judge(scene_dir(a[0]), a[1:])
+    elif cmd == "smoke":
+        serve()
+        smoke_args = ["--smoke", a[0]] if a else ["--smoke"]
+        sh(["node", str(ROOT / "harness/lib/audit_actor.mjs"), *smoke_args])
+    elif cmd == "verify-live":
+        sh(["node", str(ROOT / "harness/lib/verify_live.mjs"), *a])
+    elif cmd == "soundscape":
+        sd = scene_dir(a[0])
+        sh([sys.executable, str(ROOT / "harness/stages/soundscape.py"), str(sd), *a[1:]])
+    elif cmd == "eval-motion":
+        serve()
+        sd = scene_dir(a[0])
+        sh([sys.executable, str(ROOT / "harness/judges/movement_eval.py"), str(sd), *a[1:]])
+    elif cmd == "motion-review":
+        if "--capture" in a: serve()
+        sh([sys.executable,str(ROOT/"harness/motion/review.py"),str(scene_dir(a[0])),*a[1:]])
+    elif cmd == "motion-workflow":
+        sh([sys.executable,str(ROOT/"harness/motion/workflow.py"),str(scene_dir(a[0])),*a[1:]])
+    elif cmd == "debug-anim":
+        sd = scene_dir(a[0])
+        sh([sys.executable, str(ROOT / "harness/judges/anim_debug.py"), "--scene", str(sd), "--actor", a[1], *a[2:]])
+    elif cmd == "bvh-inspect":
+        sh([sys.executable, str(ROOT / "harness/lib/bvh_inspect.py"), *a])
+    elif cmd == "plate-probe":
+        sd = scene_dir(a[0])
+        sh([sys.executable, str(ROOT / "harness/lib/plate_probe.py"), str(sd), *a[1:]])
+    elif cmd == "capture-event":
+        serve()
+        sd = scene_dir(a[0])
+        sh(["node", str(ROOT / "harness/lib/capture_event.mjs"), "--scene", sd.name, *a[1:]])
+    elif cmd == "event-realism":
+        sd = scene_dir(a[0])
+        sh([sys.executable, str(ROOT / "harness/judges/event_realism.py"), str(sd), *a[1:]])
+    elif cmd == "retarget-audit":
+        use_local = ("--local" in a) or (not WORKER)
+        rem = [x for x in a if x != "--local"]
+        if use_local:
+            bl = find_blender()
+            sh([bl, "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(ROOT / "harness/judges/retarget_audit.py"), "--", *rem])
+        else:
+            push()
+            ssh(f"CUDA_VISIBLE_DEVICES={gpu} blender/run -b --factory-startup --python-exit-code 1 -P harness/judges/retarget_audit.py -- {' '.join(map(shlex.quote, rem))}")
+    elif cmd == "finish-retarget":
+        use_local = ("--local" in a) or (not WORKER)
+        rem = [x for x in a if x != "--local"]
+        if use_local:
+            bl = find_blender()
+            sh([bl, "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(ROOT / "harness/lib/retarget_pipeline.py"), "--", *rem])
+        else:
+            push()
+            ssh(f"CUDA_VISIBLE_DEVICES={gpu} blender/run -b --factory-startup --python-exit-code 1 -P harness/lib/retarget_pipeline.py -- {' '.join(map(shlex.quote, rem))}")
+    elif cmd == "sky-matte":
+        sd = scene_dir(a[0])
+        rest = a[1:]
+        def _arg(flag, default):
+            return rest[rest.index(flag) + 1] if flag in rest else default
+        img_rel = _arg("--image", "plate/albedo_dusk_hi.jpg")
+        dep_rel = _arg("--depth", "bundle/depth.png")
+        out_rel = _arg("--out", "scratch/fg_alpha.png")
+        max_v = _arg("--max-sky-v", "0.42")
+        if WORKER:
+            sh(["rsync", "-a", str(ROOT / "tools/sky_matte.py"), f"{WORKER}:{WROOT}/tools/sky_matte.py"])
+            ssh(f"mkdir -p scenes/{sd.name}/{Path(img_rel).parent} scenes/{sd.name}/{Path(dep_rel).parent} scenes/{sd.name}/{Path(out_rel).parent}")
+            sh(["rsync", "-a", str(sd / img_rel), f"{WORKER}:{WROOT}/scenes/{sd.name}/{img_rel}"])
+            if (sd / dep_rel).exists():
+                sh(["rsync", "-a", str(sd / dep_rel), f"{WORKER}:{WROOT}/scenes/{sd.name}/{dep_rel}"])
+        else:
+            (sd / out_rel).parent.mkdir(parents=True, exist_ok=True)
+        dep_flag = f"--depth scenes/{sd.name}/{shlex.quote(dep_rel)}" if (sd / dep_rel).exists() else ""
+        ssh(f"{ENV} CUDA_VISIBLE_DEVICES={gpu} {_py_bin()} tools/sky_matte.py --image scenes/{sd.name}/{shlex.quote(img_rel)} {dep_flag} --out scenes/{sd.name}/{shlex.quote(out_rel)} --max-sky-v {shlex.quote(max_v)}")
+        if WORKER:
+            (sd / out_rel).parent.mkdir(parents=True, exist_ok=True)
+            sh(["rsync", "-a", f"{WORKER}:{WROOT}/scenes/{sd.name}/{out_rel}", str(sd / out_rel)])
+    elif cmd == "botany-run": botany_run(scene_dir(a[0]), a[1:])
+    elif cmd == "botany-judge": botany_judge(scene_dir(a[0]), a[1:])
+    elif cmd == "botany-hillclimb":
+        sh([sys.executable, str(ROOT / "harness/hillclimb_botany.py"), *a])
+    elif cmd == "try": experiment(a[0], a[1])
+    elif cmd == "log": log(scene_dir(a[0]), *a[1:])
+    else: sys.exit(__doc__)

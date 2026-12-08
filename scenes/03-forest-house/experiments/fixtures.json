@@ -1,0 +1,35 @@
+{
+ "zero_foliage": true,
+ "empty_front_bins": true,
+ "monotonic_in_depth": true,
+ "density_doubling_squares_T": true,
+ "splat_subdivision_invariant": true,
+ "splat_mass_conserved": true,
+ "intra_bin_counterexample": {
+  "receiver_m": 3.0,
+  "true_T": 0.3679,
+  "fourbin_T": 0.3679,
+  "note": "equal here by symmetry; move the receiver to 2.2 m and the error is the known intra-bin limit",
+  "at_2p2": {
+   "true_T": 0.3679,
+   "fourbin_T": 0.8187
+  }
+ },
+ "weighted_mean_failure": {
+  "receiver_m": 3.0,
+  "true_T": 0.2231,
+  "naive_T": 1.0,
+  "fourbin_T": 0.2231,
+  "naive_wrong": true,
+  "fourbin_right": true
+ },
+ "texel_top_leaf_unshadowed": true,
+ "known_limits": {
+  "own_leaf_in_thin_last_bin": {
+   "T": 0.0995,
+   "true": 0.2231,
+   "note": "a receiver 1 cm above its own leaf, in a texel whose last bin is 3 cm wide, counts half that leaf: the uniform-density assumption inside a bin; measured cost on real specimens is the 'self' error in each judge.json"
+  }
+ },
+ "all_pass": true
+}

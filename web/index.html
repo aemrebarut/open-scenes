@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Open Scenes — One image. Alive forever.</title>
+<meta name="description" content="One image. Alive forever. Turn a single image into a calibrated, physically simulated, relightable 60 fps WebGPU world.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2306070a'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23d9383a'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Open Scenes">
+<meta property="og:title" content="Open Scenes — One image. Alive forever.">
+<meta property="og:description" content="Three interactive 60 fps WebGPU worlds built from single images — dim real lights, relight in 3D, and pilot physical vehicles in your browser.">
+<meta property="og:url" content="https://open-scenes.ege-017.workers.dev/">
+<meta property="og:image" content="https://open-scenes.ege-017.workers.dev/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Open Scenes — One image. Alive forever.">
+<meta name="twitter:description" content="Three interactive 60 fps WebGPU worlds built from single images — dim lights, relight in 3D, and pilot physical vehicles in your browser.">
+<meta name="twitter:image" content="https://open-scenes.ege-017.workers.dev/og.jpg">
+<style>
+  :root { --bar-h: 28px; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; overscroll-behavior: none; }
+  #pan-viewport { position: fixed; top: 0; left: 0; right: 0; bottom: var(--bar-h); overflow: hidden; background: #000; }
+  #pan-viewport.tp-panning { touch-action: none; cursor: grab; }
+  #pan-viewport.tp-panning:active { cursor: grabbing; }
+  #pan-stage { position: relative; width: 100%; height: 100%; will-change: transform; }
+  #stream { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  body.bare #pan-viewport, body.embedded #pan-viewport, body:not([data-state="live"]) #pan-viewport { bottom: 0; }
+
+  /* Persistent shell viewport (active when NOT ?bare=1 / ?embed=1) */
+  #shell-stage { position: fixed; top: 0; left: 0; right: 0; bottom: var(--bar-h); width: 100vw; height: calc(100vh - var(--bar-h)); height: calc(100dvh - var(--bar-h)); border: 0; display: none; background: #000; }
+  body.shell-mode #shell-stage { display: block; }
+  body.shell-mode #pan-viewport, body.shell-mode #guided-hint,
+  body.shell-mode #guided-toast, body.shell-mode #carrier-honk-btn, body.shell-mode .osd { display: none !important; }
+  body.shell-mode .bar { display: flex !important; }
+
+  #shell-curtain {
+    position: fixed; top: 0; left: 0; right: 0; bottom: var(--bar-h); z-index: 1;
+    display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    background: #050608; pointer-events: none;
+    opacity: 0; transition: opacity .22s ease;
+    font: 500 11px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .12em;
+    color: rgba(232, 236, 244, .68); text-transform: uppercase;
+  }
+  #shell-curtain .cur-row { display: inline-flex; align-items: center; }
+  #shell-curtain .cur-sub {
+    font: 400 10px/1.4 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .06em;
+    color: rgba(232, 236, 244, .36); text-transform: none; text-align: center; padding: 0 24px;
+  }
+  body.shell-mode #shell-curtain { display: flex; }
+  body.shell-mode.shell-loading #shell-curtain { opacity: 1; }
+  #shell-curtain .cur-dot {
+    width: 6px; height: 6px; border-radius: 50%; margin-right: 9px;
+    background: #d9383a; box-shadow: 0 0 8px rgba(217, 56, 58, .7);
+    animation: curPulse 1.1s ease-in-out infinite;
+  }
+  @keyframes curPulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+  /* Layer 1: Native municipal IP-camera bitmap OSD (standalone/bare stream fallback) */
+  .osd { position: fixed; top: 20px; left: 24px; right: 24px; z-index: 1; display: flex; justify-content: space-between; align-items: center;
+         pointer-events: none; user-select: none; transition: opacity .2s ease; }
+  .osd canvas { position: static; width: auto; height: 18px; display: block; image-rendering: pixelated;
+                opacity: .68; filter: blur(.32px); }
+  body.hd-mode .osd { opacity: 0; }
+
+  /* Layer 2: Persistent razor-thin matte-black receiver footer (never disappears or re-renders on switch!) */
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; height: var(--bar-h); z-index: 10;
+         display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 18px; box-sizing: border-box;
+         background: #06070a; border-top: 1px solid rgba(255, 255, 255, .085);
+         font: 400 11px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums;
+         letter-spacing: .06em; color: rgba(232, 236, 244, .64); user-select: none; }
+  .bar .grp { display: flex; align-items: center; gap: 12px; min-width: 0; white-space: nowrap; }
+  .bar span, .bar button { white-space: nowrap; flex: none; }
+  .bar .id { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }
+  .bar .dot { width: 6px; height: 6px; border-radius: 50%; background: #d9383a; box-shadow: 0 0 6px rgba(217, 56, 58, .6);
+              flex: none; transform: translateY(-1px); }
+  .bar .hi { color: rgba(246, 248, 252, .92); font-weight: 500; }
+  .bar .mid { color: rgba(232, 236, 244, .62); }
+  .bar .dim { color: rgba(208, 215, 228, .36); }
+  .bar .sep { width: 1px; height: 10px; background: rgba(255, 255, 255, .10); flex: none; }
+  .bar button, .bar a.bar-link { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+                height: 18px; padding: 0 7px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 2px;
+                font: 500 10px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .08em;
+                color: rgba(236, 240, 248, .78); text-decoration: none; white-space: nowrap; flex: none;
+                transition: border-color .15s, color .15s, background .15s; }
+  .bar button:hover, .bar a.bar-link:hover { color: #fff; border-color: rgba(255, 255, 255, .32); background: rgba(255, 255, 255, .04); }
+  .bar button.on { color: rgba(246, 248, 252, .95); border-color: rgba(217, 56, 58, .55); background: rgba(217, 56, 58, .12); }
+
+  /* Persistent channel switcher pills */
+  .bar .ch-nav { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+  .bar .ch-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    height: 18px; padding: 0 7px; border: 1px solid rgba(255, 255, 255, .10); border-radius: 2px;
+    font: 500 10px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .07em;
+    color: rgba(208, 215, 228, .48); transition: border-color .15s, color .15s, background .15s; white-space: nowrap; }
+  .bar .ch-btn:hover { color: rgba(246, 248, 252, .92); border-color: rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .04); }
+  .bar .ch-btn.active { color: rgba(246, 248, 252, .96); border-color: rgba(217, 56, 58, .55); background: rgba(217, 56, 58, .12); cursor: default; }
+  .bar .ch-btn .ch-dot { width: 5px; height: 5px; border-radius: 50%; background: #d9383a; box-shadow: 0 0 6px rgba(217, 56, 58, .65); flex: none; }
+  .bar .ch-btn .ch-lbl { opacity: .72; font-weight: 400; }
+  .bar .ch-btn.active .ch-lbl { opacity: .90; }
+
+  /* Crisp CAM | HD segmented toggle (uniform 1px border, zero left-accent bars) */
+  .bar .seg-grp { display: inline-flex; align-items: center; border: 1px solid rgba(255, 255, 255, .14); border-radius: 2px; overflow: hidden; }
+  .bar .seg-grp button { border: 0; border-radius: 0; height: 16px; padding: 0 6px; color: rgba(208, 215, 228, .52); }
+  .bar .seg-grp button + button { border-left: 1px solid rgba(255, 255, 255, .10); }
+  .bar .seg-grp button.on { color: rgba(246, 248, 252, .96); background: rgba(217, 56, 58, .16); }
+
+  @media (max-width: 1380px) { .bar .w-lg { display: none; } }
+  @media (max-width: 1080px) { .bar .w-md { display: none; } }
+  @media (max-width: 960px) and (min-width: 761px) { .bar .ch-btn .ch-lbl { display: none; } }
+  @media (max-width: 760px) {
+    :root { --bar-h: calc(70px + env(safe-area-inset-bottom, 0px)); }
+    .bar {
+      height: var(--bar-h);
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 6px;
+      padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px));
+    }
+    .bar .grp { width: 100%; justify-content: space-between; gap: 6px; }
+    .bar .w-sm, .bar .sep { display: none; }
+    .bar .ch-nav { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+    .bar .ch-btn { justify-content: center; height: 24px; padding: 0 4px; font-size: 9.5px; letter-spacing: .04em; }
+    .bar .ch-btn .ch-lbl { display: inline; font-size: 9px; opacity: .78; }
+    .bar button, .bar a.bar-link { height: 24px; padding: 0 7px; font-size: 9.5px; letter-spacing: .06em; }
+    .bar .seg-grp button { height: 22px; padding: 0 7px; }
+    .bar #bar-fps { font-size: 9.5px; margin-right: auto; opacity: .68; }
+    #guided-hint { left: 10px; right: 10px; max-width: calc(100vw - 20px); bottom: calc(var(--bar-h) + 12px); white-space: normal; line-height: 1.35; }
+  }
+  @media (max-width: 440px) {
+    .bar #bar-fps { display: none; }
+    .bar .grp:last-child { justify-content: space-between; }
+  }
+  @media (max-width: 350px) {
+    .bar .ch-btn .ch-lbl { display: none; }
+  }
+  body:not(.shell-mode):not([data-state="live"]) .bar,
+  body:not(.shell-mode):not([data-state="live"]) .osd,
+  body.bare .bar, body.bare .osd { display: none; }
+  .note { position: fixed; inset: 0; display: none; place-items: center; color: #aaa; font: 14px/1.5 system-ui; }
+  body[data-state="unsupported"] .note { display: grid; }
+
+  /* Minimal tactical point-and-click guided overlay (direct bare/embed fallback) */
+  body.guided-mode #stream { cursor: crosshair; }
+  #guided-hud { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; display: none; }
+  body.guided-mode #guided-hud { display: block; }
+  #guided-hint { position: fixed; left: 16px; bottom: calc(var(--bar-h) + 14px); z-index: 3; pointer-events: none; display: none;
+                 align-items: center; gap: 7px; padding: 5px 10px; border-radius: 3px;
+                 background: rgba(8, 10, 14, .74); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(8px);
+                 font: 500 10px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .07em;
+                 color: rgba(242, 246, 252, .88); text-transform: uppercase; }
+  #guided-hint i { width: 5px; height: 5px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 6px rgba(229, 72, 77, .65); flex: none; }
+  body.guided-mode #guided-hint, body.rt-light-hint #guided-hint { display: inline-flex; }
+  body.bare #guided-hint { display: none; }
+  #guided-toast { position: fixed; left: 0; top: 0; z-index: 4; pointer-events: none; opacity: 0;
+                  transform: translate(-50%, -135%); transition: opacity .18s ease;
+                  padding: 4px 8px; border-radius: 3px; background: rgba(28, 10, 12, .86);
+                  border: 1px solid rgba(229, 72, 77, .55); color: #ffb4b8;
+                  font: 500 10px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .06em; white-space: nowrap; }
+  #guided-toast.show { opacity: 1; }
+  #carrier-honk-btn {
+    position: fixed; left: 0; top: 0; z-index: 5; display: none;
+    transform: translate(-50%, -125%); cursor: pointer;
+    padding: 5px 11px; border-radius: 2px;
+    background: rgba(19, 17, 14, 0.86); border: 1px solid rgba(243, 239, 230, 0.28);
+    color: #F3EFE6; backdrop-filter: blur(8px);
+    font: 500 11px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .06em;
+    text-transform: uppercase; white-space: nowrap; transition: border-color .16s, background .16s, color .16s;
+  }
+  #carrier-honk-btn:hover { background: rgba(34, 30, 24, 0.94); border-color: rgba(243, 239, 230, 0.65); }
+  #carrier-honk-btn.at-garage { border-color: rgba(78, 211, 138, 0.80); color: #4ED38A; }
+  #carrier-honk-btn.at-garage:hover { background: rgba(20, 42, 30, 0.92); }
+  body.bare #carrier-honk-btn { display: none !important; }
+</style>
+
+<!-- Persistent shell iframe + loading curtain (used in normal interactive mode) -->
+<iframe id="shell-stage" allow="autoplay"></iframe>
+<div id="shell-curtain">
+  <div class="cur-row"><i class="cur-dot"></i><span id="shell-curtain-txt">OPEN SCENES · 01C DUSK</span></div>
+  <div class="cur-sub">Hover glowing anchors to control lights &amp; vehicles · [ / ] to switch worlds</div>
+</div>
+
+<!-- Direct stream DOM (used ONLY when ?bare=1 or ?embed=1 for zero-overhead capture/automation) -->
+<div id="pan-viewport">
+  <div id="pan-stage">
+    <canvas id="stream"></canvas>
+    <svg id="guided-hud" preserveAspectRatio="none"></svg>
+  </div>
+</div>
+<div id="guided-hint"><i></i><span id="guided-hint-txt">GUIDED INTERCEPTOR · CLICK STREET TO FLY · ESC TO EXIT</span></div>
+<div id="guided-toast"></div>
+<button id="carrier-honk-btn" type="button">Honk [H]</button>
+<div class="osd" aria-hidden="true"><canvas id="osd-cam"></canvas><canvas id="osd-time"></canvas></div>
+
+<!-- Single persistent matte-black footer bar (compact 2-row dock on mobile) -->
+<div class="bar">
+  <div class="grp">
+    <span class="id" id="ch-slot"><i class="dot"></i><span class="hi" id="name">TAP 01C</span></span>
+    <span class="dim w-md">/</span>
+    <span class="mid w-md" id="rtsp">rtsp://10.41.18.204:554/stream0</span>
+  </div>
+  <div class="grp">
+    <span class="dim w-lg" id="rf">RX -64 dBm</span>
+    <span class="dim w-md" id="rate">4.8 Mb/s H.265</span>
+    <span class="sep w-md"></span>
+    <span class="mid" id="bar-fps">-- FPS</span>
+    <span class="sep w-sm"></span>
+    <span class="hi w-sm" id="clock"></span>
+    <span class="sep w-sm"></span>
+    <span class="seg-grp" role="group" aria-label="View mode">
+      <button id="btn-view-cam" type="button" class="on" title="Live IP camera optical ISP view">CAM</button>
+      <button id="btn-view-hd" type="button" title="Clean 60 fps HD 3D view">HD</button>
+    </span>
+    <button id="sound" type="button">AUDIO OFF</button>
+    <button id="btn-debug" type="button">CONTROLS</button>
+    <a class="bar-link" href="https://github.com/egeozin/open-scenes" target="_blank" rel="noopener" title="Open Scenes source code on GitHub">GITHUB ↗</a>
+  </div>
+</div>
+<div class="note">
+  <div style="text-align:center;max-width:420px;padding:24px;font:400 13px/1.6 system-ui,-apple-system,sans-serif;color:rgba(232,236,244,.72)">
+    <div style="font:500 11px/1 'SF Mono',ui-monospace,monospace;letter-spacing:.14em;color:#f6f8fc;margin-bottom:10px">OPEN SCENES</div>
+    <p style="margin:0 0 14px">This browser does not have WebGPU enabled. Open this demo in <strong>Chrome</strong>, <strong>Edge</strong>, or <strong>Safari 18+</strong> to explore the live worlds.</p>
+    <a href="https://github.com/egeozin/open-scenes" style="color:#f6f8fc;text-decoration:underline;text-underline-offset:3px">View source &amp; captures on GitHub →</a>
+  </div>
+</div>
+
+<script type="module">
+const q = new URLSearchParams(location.search);
+const isDirect = q.has('bare') || q.has('embed') || q.has('at') || q.has('carrier') || q.has('rtlight') || q.has('rtorbit') || q.has('rtpreset');
+
+if (isDirect) {
+  // Direct single-window stream mode (100% backward compatible with capture_all.mjs & headless automation)
+  import('./stream.js?v=20261208b');
+} else {
+  // Persistent Broadcast Receiver Shell — bottom bar stays 100% locked across channel switches!
+  document.body.classList.add('shell-mode', 'shell-loading');
+
+  const CHANNELS = [
+    { id: '03-forest-house',   code: '03H', label: 'HIGHLAND', rtsp: 'rtsp://10.41.18.206:554/stream0', rf: 'RX -67 dBm', rate: '5.2 Mb/s H.265', src: 'scene03_live.html' },
+    { id: '02a-night-laundry', code: '02A', label: 'LAUNDRY',  rtsp: 'rtsp://10.41.18.205:554/stream0', rf: 'RX -62 dBm', rate: '5.1 Mb/s H.265', src: 'stream_view.html?scene=02a-night-laundry' },
+    { id: '01c-dusk-corner',   code: '01C', label: 'DUSK',     rtsp: 'rtsp://10.41.18.204:554/stream0', rf: 'RX -64 dBm', rate: '4.8 Mb/s H.265', src: 'stream_view.html?scene=01c-dusk-corner' },
+  ];
+
+  // Default to Highland on any WebGPU browser (desktop 4x MSAA BC7 or mobile 1x MSAA ASTC/BC7); fall back to Laundry (WebGL2) when WebGPU is absent
+  const hasWebGpu = typeof navigator !== 'undefined' && !!navigator.gpu;
+  const hasExplicitScene = !!q.get('scene');
+  const initScene = q.get('scene') || (hasWebGpu ? '03-forest-house' : '02a-night-laundry');
+  let activeCh = CHANNELS.find((c) => c.id === initScene) || CHANNELS[0];
+  let ipStreamOn = q.get('ip') !== '0';
+  let audioMuted = q.get('mute') === '1';
+  let audioState = audioMuted ? 'off' : 'armed';
+  let debugOpen = q.has('debug') || q.has('controls') || q.has('admin');
+  const isAdmin = q.get('admin') === '1';
+
+  const stage = document.getElementById('shell-stage');
+  const curtainTxt = document.getElementById('shell-curtain-txt');
+  const rtspEl = document.getElementById('rtsp');
+  const rfEl = document.getElementById('rf');
+  const rateEl = document.getElementById('rate');
+  const fpsEl = document.getElementById('bar-fps');
+  const clockEl = document.getElementById('clock');
+  const btnCam = document.getElementById('btn-view-cam');
+  const btnHd = document.getElementById('btn-view-hd');
+  const btnSound = document.getElementById('sound');
+  const btnDebug = document.getElementById('btn-debug');
+
+  // Mount persistent channel switcher once
+  const nav = document.createElement('nav');
+  nav.className = 'ch-nav';
+  nav.setAttribute('aria-label', 'Stream channels');
+  const chBtns = new Map();
+  for (const ch of CHANNELS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ch-btn';
+    b.dataset.ch = ch.id;
+    b.title = `Switch to TAP ${ch.code} — ${ch.label} ( [ / ] )`;
+    b.addEventListener('click', (e) => { e.stopPropagation(); switchChannel(ch.id); });
+    nav.appendChild(b);
+    chBtns.set(ch.id, b);
+  }
+  document.getElementById('ch-slot').replaceWith(nav);
+
+  function syncBar() {
+    for (const ch of CHANNELS) {
+      const b = chBtns.get(ch.id);
+      const on = ch.id === activeCh.id;
+      b.classList.toggle('active', on);
+      b.innerHTML = `${on ? '<i class="ch-dot"></i>' : ''}<span>${ch.code}</span><span class="ch-lbl">${ch.label}</span>`;
+    }
+    btnCam.classList.toggle('on', ipStreamOn);
+    btnHd.classList.toggle('on', !ipStreamOn);
+    const compact = window.innerWidth <= 760;
+    btnSound.textContent = audioState === 'on'
+      ? (compact ? 'AUDIO' : 'AUDIO ON')
+      : (audioState === 'armed' || audioState === 'ready'
+        ? (compact ? 'AUDIO' : 'ENABLE AUDIO')
+        : (compact ? 'MUTED' : 'AUDIO OFF'));
+    btnSound.classList.toggle('on', audioState === 'on');
+    btnDebug.textContent = isAdmin ? 'ADMIN' : 'CONTROLS';
+    btnDebug.classList.toggle('on', debugOpen);
+  }
+
+  function updateBrowserUrl() {
+    const u = new URL(location.href);
+    u.searchParams.set('scene', activeCh.id);
+    if (!ipStreamOn) u.searchParams.set('ip', '0'); else u.searchParams.delete('ip');
+    if (debugOpen) u.searchParams.set('debug', '1'); else u.searchParams.delete('debug');
+    if (audioMuted) u.searchParams.set('mute', '1'); else u.searchParams.delete('mute');
+    history.replaceState(null, '', u.pathname + u.search);
+  }
+
+  function postCmd(cmd, value) {
+    try { stage.contentWindow?.postMessage({ type: 'is:cmd', cmd, value }, '*'); } catch {}
+  }
+
+  let switchTimer = 0;
+  let loadSeq = 0;
+  function buildChildSrc(ch, { autoDefault = false } = {}) {
+    const u = new URL(ch.src, location.href);
+    u.searchParams.set('embed', '1');
+    u.searchParams.set('v', '20261208b');
+    u.searchParams.set('ip', ipStreamOn ? '1' : '0');
+    if (autoDefault) u.searchParams.set('auto', '1');
+    if (debugOpen) u.searchParams.set('debug', '1');
+    if (audioMuted) u.searchParams.set('mute', '1');
+    if (isAdmin) u.searchParams.set('admin', '1');
+    if (q.has('quiet')) u.searchParams.set('quiet', q.get('quiet'));
+    return u.pathname + u.search;
+  }
+
+  function switchChannel(chId, initial = false) {
+    const next = CHANNELS.find((c) => c.id === chId);
+    if (!next || (!initial && next.id === activeCh.id)) return;
+    if (switchTimer) { clearTimeout(switchTimer); switchTimer = 0; }
+    const seq = ++loadSeq;
+    activeCh = next;
+    rtspEl.textContent = activeCh.rtsp;
+    rfEl.textContent = activeCh.rf;
+    rateEl.textContent = activeCh.rate;
+    fpsEl.textContent = '-- FPS';
+    curtainTxt.textContent = `OPEN SCENES · ${activeCh.code} ${activeCh.label}`;
+    document.title = `Open Scenes — ${activeCh.code} ${activeCh.label}`;
+    document.body.classList.add('shell-loading');
+    syncBar();
+    updateBrowserUrl();
+
+    const loadNow = () => {
+      if (seq !== loadSeq) return;
+      stage.src = buildChildSrc(activeCh, { autoDefault: initial && !hasExplicitScene });
+      // Failsafe curtain release in case a scene boots without postMessage
+      switchTimer = setTimeout(() => {
+        if (seq === loadSeq) document.body.classList.remove('shell-loading');
+      }, 20000);
+    };
+
+    if (!initial && stage.src) {
+      // Gracefully release previous WebGPU device & VRAM before loading next scene
+      postCmd('teardown');
+      switchTimer = setTimeout(loadNow, 45);
+    } else {
+      loadNow();
+    }
+  }
+
+  // Persistent bar controls
+  btnCam.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (ipStreamOn) return;
+    ipStreamOn = true;
+    syncBar();
+    updateBrowserUrl();
+    postCmd('setIp', true);
+  });
+  btnHd.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!ipStreamOn) return;
+    ipStreamOn = false;
+    syncBar();
+    updateBrowserUrl();
+    postCmd('setIp', false);
+  });
+  btnSound.addEventListener('click', (e) => {
+    e.stopPropagation();
+    postCmd('toggleAudio');
+  });
+  btnDebug.addEventListener('click', (e) => {
+    e.stopPropagation();
+    postCmd('toggleControls');
+  });
+
+  // Live UTC clock right in the persistent bar
+  function tickClock() {
+    const iso = new Date().toISOString();
+    clockEl.textContent = `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
+  }
+  tickClock();
+  setInterval(tickClock, 500);
+
+  // Bidirectional sync from active scene iframe
+  window.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'is:ready') {
+      if (switchTimer) { clearTimeout(switchTimer); switchTimer = 0; }
+      document.body.classList.remove('shell-loading');
+      if (d.rtsp) rtspEl.textContent = d.rtsp;
+      if (typeof d.ipStream === 'boolean') ipStreamOn = d.ipStream;
+      if (d.audioState) {
+        audioState = d.audioState;
+        audioMuted = audioState === 'off';
+      }
+      if (typeof d.debugOpen === 'boolean') debugOpen = d.debugOpen;
+      syncBar();
+      updateBrowserUrl();
+    } else if (d.type === 'is:telemetry') {
+      if (d.rf) rfEl.textContent = d.rf;
+      if (d.rate) rateEl.textContent = d.rate;
+      if (d.fps) fpsEl.textContent = d.fps;
+      if (typeof d.ipStream === 'boolean' && d.ipStream !== ipStreamOn) { ipStreamOn = d.ipStream; syncBar(); updateBrowserUrl(); }
+      if (d.audioState && d.audioState !== audioState) { audioState = d.audioState; audioMuted = audioState === 'off'; syncBar(); }
+      if (typeof d.debugOpen === 'boolean' && d.debugOpen !== debugOpen) { debugOpen = d.debugOpen; syncBar(); updateBrowserUrl(); }
+    } else if (d.type === 'is:key') {
+      if (d.key === '[' || d.key === ']') cycleChannel(d.key === ']' ? 1 : -1);
+    } else if ((d.type === 'is:switch' || d.type === 'is:fallback') && typeof d.scene === 'string') {
+      switchChannel(d.scene);
+    }
+  });
+
+  function cycleChannel(dir) {
+    const idx = CHANNELS.findIndex((c) => c.id === activeCh.id);
+    if (idx < 0) return;
+    switchChannel(CHANNELS[(idx + dir + CHANNELS.length) % CHANNELS.length].id);
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if (e.key === '[' || e.key === ']') cycleChannel(e.key === ']' ? 1 : -1);
+  });
+
+  window.addEventListener('resize', syncBar);
+  switchChannel(activeCh.id, true);
+}
+</script>

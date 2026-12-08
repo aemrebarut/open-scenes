@@ -1,0 +1,90 @@
+{
+ "model": "Ruicheng/moge-2-vitl-normal",
+ "image": [
+  2752,
+  1536
+ ],
+ "load_s": 3.49,
+ "infer_s": 0.59,
+ "fov_x_deg": 91.86,
+ "fov_y_deg": 59.93,
+ "focal_px": 1332.0,
+ "focal_35mm_equiv_horizontal_mm": 17.4,
+ "focal_35mm_equiv_diagonal_mm": 18.3,
+ "intrinsics_normalised": [
+  [
+   0.4840222895145416,
+   0.0,
+   0.5
+  ],
+  [
+   0.0,
+   0.8672065734863281,
+   0.5
+  ],
+  [
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "valid_fraction": 0.9143,
+ "depth_m": {
+  "min": 3.11,
+  "p1": 3.61,
+  "median": 14.56,
+  "p99": 286.62,
+  "max": 353.47
+ },
+ "landmarks_window_13px": {
+  "figure": {
+   "px": [
+    1376,
+    921
+   ],
+   "valid_frac": 1.0,
+   "depth_m_median": 16.76,
+   "depth_m_min": 16.66,
+   "depth_m_max": 16.86,
+   "center_valid": true,
+   "center_depth_m": 16.76
+  },
+  "streetlamp_head": {
+   "px": [
+    1320,
+    430
+   ],
+   "valid_frac": 1.0,
+   "depth_m_median": 202.67,
+   "depth_m_min": 199.56,
+   "depth_m_max": 205.41,
+   "center_valid": true,
+   "center_depth_m": 202.67
+  },
+  "lit_doorway": {
+   "px": [
+    1706,
+    875
+   ],
+   "valid_frac": 1.0,
+   "depth_m_median": 16.68,
+   "depth_m_min": 16.53,
+   "depth_m_max": 16.83,
+   "center_valid": true,
+   "center_depth_m": 16.68
+  },
+  "far_house": {
+   "px": [
+    1100,
+    614
+   ],
+   "valid_frac": 1.0,
+   "depth_m_median": 44.71,
+   "depth_m_min": 44.6,
+   "depth_m_max": 44.91,
+   "center_valid": true,
+   "center_depth_m": 44.71
+  }
+ },
+ "n_points": 3864666
+}

@@ -1,0 +1,995 @@
+{
+  "ref_split": "test_sealed",
+  "results": [
+    {
+      "image": "scenes/03-forest-house/botany_v2/validation_fixtures/bad_04_mechanical_comb.jpg",
+      "score": 0.14,
+      "raw_score": 0.4087,
+      "catastrophic_flags": [
+        "vlm_hollow_or_pinched_stems",
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.3689,
+        "anti_repetition": 0.8706,
+        "micro_optics": 0.4619,
+        "vlm_rubric": 0.1429
+      },
+      "details": {
+        "dino_top5": 0.4714,
+        "dino_mean": 0.377,
+        "lab_w1": 13.52,
+        "s_color": 0.5672,
+        "s_vein": 0.4735,
+        "s_luma": 0.2961,
+        "patch_nn_p90": 0.9517,
+        "patch_nn_mean": 0.8979,
+        "acorr_peak": 0.258,
+        "n_veg_patches": 1100,
+        "veg_frac": 0.7653,
+        "vein_energy": 0.9805,
+        "vein_p90": 1.9879,
+        "vein_aniso": 2.8837,
+        "luma_iqr": 16.08,
+        "chroma_iqr": 13.87,
+        "chroma_p95": 23.43,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": false,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.1429,
+        "flip_rate": 0.1429,
+        "catastrophic_defects": [
+          "Extreme mechanical stamping and repetition of identical pinnules",
+          "Complete lack of biological venation or surface texture",
+          "Unnatural, uniform, plastic-like material and shading",
+          "Geometric and disconnected attachment of pinnules to rachises",
+          "Absence of any natural variation, imperfection, or age"
+        ],
+        "top_defect": "The extreme mechanical stamping and repetition of identical, untextured, corrugated pinnules."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/validation_fixtures/bad_05_v2_origami_fern.png",
+      "score": 0.14,
+      "raw_score": 0.3726,
+      "catastrophic_flags": [
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.0,
+        "anti_repetition": 0.8962,
+        "micro_optics": 0.467,
+        "vlm_rubric": 0.2857
+      },
+      "details": {
+        "dino_top5": 0.1942,
+        "dino_mean": 0.1117,
+        "lab_w1": 14.45,
+        "s_color": 0.5252,
+        "s_vein": 0.3515,
+        "s_luma": 0.5704,
+        "patch_nn_p90": 0.9291,
+        "patch_nn_mean": 0.8668,
+        "acorr_peak": 0.2428,
+        "n_veg_patches": 1307,
+        "veg_frac": 0.9125,
+        "vein_energy": 0.7278,
+        "vein_p90": 1.8681,
+        "vein_aniso": 2.7771,
+        "luma_iqr": 30.98,
+        "chroma_iqr": 24.72,
+        "chroma_p95": 38.42,
+        "black_border_frac": 0.0014
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.2857,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [
+          "Lack of visible biological venation and fine surface micro-relief",
+          "Repetitive and uniform leaflet geometry",
+          "Overly pristine and synthetic appearance of foliage",
+          "Flat and simplistic 3D lamina forms",
+          "Lack of detailed biological surface texture and venation"
+        ],
+        "top_defect": "Lack of visible biological venation and repetitive leaflet geometry"
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen01_v2_initial/hero_woodland.png",
+      "score": 0.14,
+      "raw_score": 0.4091,
+      "catastrophic_flags": [
+        "vlm_hollow_or_pinched_stems",
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.2446,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.4895,
+        "vlm_rubric": 0.1429
+      },
+      "details": {
+        "dino_top5": 0.3968,
+        "dino_mean": 0.2748,
+        "lab_w1": 12.27,
+        "s_color": 0.6239,
+        "s_vein": 0.2988,
+        "s_luma": 0.6065,
+        "patch_nn_p90": 0.9529,
+        "patch_nn_mean": 0.888,
+        "acorr_peak": 0.1489,
+        "n_veg_patches": 1281,
+        "veg_frac": 0.9036,
+        "vein_energy": 0.6188,
+        "vein_p90": 2.4813,
+        "vein_aniso": 2.3602,
+        "luma_iqr": 32.94,
+        "chroma_iqr": 19.36,
+        "chroma_p95": 32.2,
+        "black_border_frac": 0.0001
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": false,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.1429,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [
+          "Mechanical stamping and repetition of leaflets",
+          "Flat, untextured, and simplistic geometry of the leaves",
+          "Lack of biological detail in venation and surface micro-relief",
+          "Overall synthetic and plastic appearance",
+          "Mechanical stamping of pinnules"
+        ],
+        "top_defect": "Mechanical stamping and repetition of leaflets"
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen01_v2_initial/macro_top.png",
+      "score": 0.14,
+      "raw_score": 0.5473,
+      "catastrophic_flags": [
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.7314,
+        "anti_repetition": 0.6535,
+        "micro_optics": 0.6689,
+        "vlm_rubric": 0.2857
+      },
+      "details": {
+        "dino_top5": 0.6889,
+        "dino_mean": 0.4918,
+        "lab_w1": 7.29,
+        "s_color": 0.8503,
+        "s_vein": 0.5808,
+        "s_luma": 0.556,
+        "patch_nn_p90": 0.9426,
+        "patch_nn_mean": 0.8865,
+        "acorr_peak": 0.3869,
+        "n_veg_patches": 1369,
+        "veg_frac": 0.9997,
+        "vein_energy": 1.2027,
+        "vein_p90": 3.236,
+        "vein_aniso": 2.8911,
+        "luma_iqr": 30.2,
+        "chroma_iqr": 25.99,
+        "chroma_p95": 50.0,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.2857,
+        "flip_rate": 0.5714,
+        "catastrophic_defects": [
+          "mechanical stamping and repetition of leaflets",
+          "lack of convincing 3D lamina form (flat leaves)",
+          "unrealistic venation and surface micro-relief",
+          "plastic-like material quality on stems and leaves",
+          "Repetitive leaflet geometry (mechanical stamping)"
+        ],
+        "top_defect": "The highly repetitive and mechanically stamped appearance of the individual leaflets."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/ref_quixel_lady_fern/hero_woodland.png",
+      "score": 0.14,
+      "raw_score": 0.5408,
+      "catastrophic_flags": [
+        "vlm_hollow_or_pinched_stems",
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.5997,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.7042,
+        "vlm_rubric": 0.1429
+      },
+      "details": {
+        "dino_top5": 0.6099,
+        "dino_mean": 0.3731,
+        "lab_w1": 11.08,
+        "s_color": 0.6781,
+        "s_vein": 0.707,
+        "s_luma": 0.7364,
+        "patch_nn_p90": 0.949,
+        "patch_nn_mean": 0.8787,
+        "acorr_peak": 0.0744,
+        "n_veg_patches": 1365,
+        "veg_frac": 0.9453,
+        "vein_energy": 1.464,
+        "vein_p90": 3.0489,
+        "vein_aniso": 2.3599,
+        "luma_iqr": 40.0,
+        "chroma_iqr": 39.37,
+        "chroma_p95": 54.23,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": false,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.1429,
+        "flip_rate": 0.2857,
+        "catastrophic_defects": [
+          "Repetitive and uniform pinnule geometry",
+          "Plastic-like leaf surface texture and shading",
+          "Lack of natural imperfections and age",
+          "Flat, artificial-looking foliage geometry",
+          "Repetitive leaflet shapes"
+        ],
+        "top_defect": "Plastic-like appearance of leaf surfaces due to insufficient micro-relief, venation, and lack of natural imperfections."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/ref_quixel_lady_fern/macro_top.png",
+      "score": 0.6471,
+      "raw_score": 0.6471,
+      "catastrophic_flags": [],
+      "axes": {
+        "dino_real": 0.3801,
+        "anti_repetition": 0.9038,
+        "micro_optics": 0.3568,
+        "vlm_rubric": 0.8571
+      },
+      "details": {
+        "dino_top5": 0.4781,
+        "dino_mean": 0.4004,
+        "lab_w1": 12.33,
+        "s_color": 0.6214,
+        "s_vein": 0.046,
+        "s_luma": 0.4837,
+        "patch_nn_p90": 0.9605,
+        "patch_nn_mean": 0.9085,
+        "acorr_peak": 0.2349,
+        "n_veg_patches": 1366,
+        "veg_frac": 0.9959,
+        "vein_energy": 0.0952,
+        "vein_p90": 0.27,
+        "vein_aniso": 2.4487,
+        "luma_iqr": 26.27,
+        "chroma_iqr": 36.97,
+        "chroma_p95": 54.78,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": true,
+          "visible_biological_venation": true,
+          "organic_3d_lamina_form": true,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": true
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.8571,
+        "flip_rate": 0.2857,
+        "catastrophic_defects": [
+          "Lack of convincing biological venation and surface micro-relief",
+          "Overly uniform and pristine leaf appearance"
+        ],
+        "top_defect": "The foliage appears too uniformly pristine, lacking any visible natural imperfections, wear, or age."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/ref_quixel_lady_fern/macro_edge_on.png",
+      "score": 0.4284,
+      "raw_score": 0.4284,
+      "catastrophic_flags": [],
+      "axes": {
+        "dino_real": 0.0,
+        "anti_repetition": 0.65,
+        "micro_optics": 0.442,
+        "vlm_rubric": 0.6
+      },
+      "details": {
+        "dino_top5": 0.2235,
+        "dino_mean": 0.1525,
+        "lab_w1": 9.06,
+        "s_color": 0.7698,
+        "s_vein": 0.0389,
+        "s_luma": 0.6282,
+        "patch_nn_p90": 0.9553,
+        "patch_nn_mean": 0.8987,
+        "acorr_peak": 0.5748,
+        "n_veg_patches": 1369,
+        "veg_frac": 1.0,
+        "vein_energy": 0.0806,
+        "vein_p90": 0.1955,
+        "vein_aniso": 2.4112,
+        "luma_iqr": 34.12,
+        "chroma_iqr": 24.23,
+        "chroma_p95": 44.28,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": null,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": null,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": true,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": true
+        },
+        "observed_claims": 5,
+        "vlm_score": 0.6,
+        "flip_rate": 0.2,
+        "catastrophic_defects": [
+          "Lack of any discernible biological venation or fine cellular micro-relief on the in-focus leaf.",
+          "Absence of natural imperfections, age, or organic asymmetry on the visible foliage.",
+          "Lack of discernible biological venation or surface micro-relief on the in-focus plant element.",
+          "Absence of natural imperfections or signs of age on the foliage.",
+          "Lack of visible biological venation or fine cellular micro-relief on the in-focus leaf."
+        ],
+        "top_defect": "The complete lack of visible biological venation or fine surface micro-relief on the in-focus leaf, making it appear generic and lacking true botanical detail."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/ref_quixel_lady_fern/macro_backlight.png",
+      "score": 0.14,
+      "raw_score": 0.4247,
+      "catastrophic_flags": [
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.3311,
+        "anti_repetition": 0.611,
+        "micro_optics": 0.3487,
+        "vlm_rubric": 0.4286
+      },
+      "details": {
+        "dino_top5": 0.4486,
+        "dino_mean": 0.3507,
+        "lab_w1": 11.13,
+        "s_color": 0.6761,
+        "s_vein": 0.0275,
+        "s_luma": 0.4043,
+        "patch_nn_p90": 0.9646,
+        "patch_nn_mean": 0.9092,
+        "acorr_peak": 0.4116,
+        "n_veg_patches": 1175,
+        "veg_frac": 0.8357,
+        "vein_energy": 0.0569,
+        "vein_p90": 0.2042,
+        "vein_aniso": 2.3684,
+        "luma_iqr": 21.96,
+        "chroma_iqr": 31.95,
+        "chroma_p95": 53.76,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": true,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.4286,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [
+          "Lack of detailed biological venation",
+          "Flatness of the leaf lamina",
+          "Unnaturally pristine and uniform color",
+          "Lack of visible biological venation and surface micro-relief.",
+          "Flat, unconvincing 3D lamina form of the leaflets."
+        ],
+        "top_defect": "Lack of visible biological venation and surface micro-relief"
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen19b_pinna3d_proc_champion/hero_woodland.png",
+      "score": 0.14,
+      "raw_score": 0.6428,
+      "catastrophic_flags": [
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.922,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.5614,
+        "vlm_rubric": 0.2857
+      },
+      "details": {
+        "dino_top5": 0.8032,
+        "dino_mean": 0.5789,
+        "lab_w1": 11.75,
+        "s_color": 0.6479,
+        "s_vein": 0.5477,
+        "s_luma": 0.4621,
+        "patch_nn_p90": 0.9317,
+        "patch_nn_mean": 0.8732,
+        "acorr_peak": 0.0865,
+        "n_veg_patches": 1367,
+        "veg_frac": 0.9579,
+        "vein_energy": 1.1341,
+        "vein_p90": 2.1899,
+        "vein_aniso": 2.5008,
+        "luma_iqr": 25.1,
+        "chroma_iqr": 27.23,
+        "chroma_p95": 44.6,
+        "black_border_frac": 0.0002
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.2857,
+        "flip_rate": 0.1429,
+        "catastrophic_defects": [
+          "Mechanical stamping and repetition of leaflets",
+          "Lack of realistic surface detail and micro-relief on leaves",
+          "Absence of natural imperfections and signs of age",
+          "Artificial appearance of the fiddlehead and base stems",
+          "Mechanical repetition of pinnule shapes and angles"
+        ],
+        "top_defect": "The pervasive mechanical stamping and repetition of leaflet shapes, which immediately reveals the synthetic nature of the foliage."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen19b_pinna3d_proc_champion/macro_top.png",
+      "score": 0.14,
+      "raw_score": 0.5684,
+      "catastrophic_flags": [
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.7041,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.4617,
+        "vlm_rubric": 0.2857
+      },
+      "details": {
+        "dino_top5": 0.6725,
+        "dino_mean": 0.5527,
+        "lab_w1": 11.55,
+        "s_color": 0.6568,
+        "s_vein": 0.327,
+        "s_luma": 0.4043,
+        "patch_nn_p90": 0.949,
+        "patch_nn_mean": 0.9011,
+        "acorr_peak": 0.1494,
+        "n_veg_patches": 1369,
+        "veg_frac": 0.9985,
+        "vein_energy": 0.6771,
+        "vein_p90": 1.459,
+        "vein_aniso": 2.5185,
+        "luma_iqr": 21.96,
+        "chroma_iqr": 27.52,
+        "chroma_p95": 54.49,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.2857,
+        "flip_rate": 0.1429,
+        "catastrophic_defects": [
+          "Mechanical stamping and repetition of pinnules",
+          "Flat, painted-on venation",
+          "Lack of organic 3D lamina form",
+          "Unnatural uniformity and lack of imperfections",
+          "Mechanical repetition of leaflets"
+        ],
+        "top_defect": "Mechanical stamping and repetition of pinnules"
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen19b_pinna3d_proc_champion/macro_edge_on.png",
+      "score": 0.14,
+      "raw_score": 0.7042,
+      "catastrophic_flags": [
+        "vlm_mechanical_stamping"
+      ],
+      "axes": {
+        "dino_real": 0.7409,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.5949,
+        "vlm_rubric": 0.5714
+      },
+      "details": {
+        "dino_top5": 0.6946,
+        "dino_mean": 0.5671,
+        "lab_w1": 9.57,
+        "s_color": 0.7467,
+        "s_vein": 0.4007,
+        "s_luma": 0.6932,
+        "patch_nn_p90": 0.9425,
+        "patch_nn_mean": 0.8887,
+        "acorr_peak": 0.1145,
+        "n_veg_patches": 1367,
+        "veg_frac": 0.992,
+        "vein_energy": 0.8297,
+        "vein_p90": 2.3241,
+        "vein_aniso": 2.6477,
+        "luma_iqr": 37.65,
+        "chroma_iqr": 19.79,
+        "chroma_p95": 42.43,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": true,
+          "organic_3d_lamina_form": true,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.5714,
+        "flip_rate": 0.1429,
+        "catastrophic_defects": [
+          "Lack of natural imperfections and age",
+          "Mechanical repetition in leaflet shapes",
+          "mechanical stamping/repetition of leaflets",
+          "lack of natural imperfections and age"
+        ],
+        "top_defect": "Lack of natural imperfections and age"
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen19b_pinna3d_proc_champion/macro_backlight.png",
+      "score": 0.14,
+      "raw_score": 0.5832,
+      "catastrophic_flags": [
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.7042,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.5357,
+        "vlm_rubric": 0.2857
+      },
+      "details": {
+        "dino_top5": 0.6726,
+        "dino_mean": 0.563,
+        "lab_w1": 9.3,
+        "s_color": 0.759,
+        "s_vein": 0.3954,
+        "s_luma": 0.4476,
+        "patch_nn_p90": 0.9508,
+        "patch_nn_mean": 0.9021,
+        "acorr_peak": 0.1438,
+        "n_veg_patches": 1369,
+        "veg_frac": 1.0,
+        "vein_energy": 0.8188,
+        "vein_p90": 1.8449,
+        "vein_aniso": 2.637,
+        "luma_iqr": 24.31,
+        "chroma_iqr": 47.51,
+        "chroma_p95": 71.7,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.2857,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [
+          "Mechanical stamping and synthetic repetition of pinnules",
+          "Lack of organic 3D lamina form and micro-relief",
+          "Unrealistic, flat venation",
+          "Absence of natural imperfections and age",
+          "Mechanical stamping and repetitive leaflet shapes"
+        ],
+        "top_defect": "Mechanical stamping and synthetic repetition of pinnules"
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen18b_pinna3d_truecam_crown/hero_woodland.png",
+      "score": 0.9543,
+      "raw_score": 0.9543,
+      "catastrophic_flags": [],
+      "axes": {
+        "dino_real": 0.998,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.7741,
+        "vlm_rubric": 1.0
+      },
+      "details": {
+        "dino_top5": 0.8489,
+        "dino_mean": 0.6357,
+        "lab_w1": 6.93,
+        "s_color": 0.8666,
+        "s_vein": 0.7346,
+        "s_luma": 0.7075,
+        "patch_nn_p90": 0.9294,
+        "patch_nn_mean": 0.8758,
+        "acorr_peak": 0.1192,
+        "n_veg_patches": 1368,
+        "veg_frac": 0.9802,
+        "vein_energy": 1.5212,
+        "vein_p90": 3.152,
+        "vein_aniso": 2.4213,
+        "luma_iqr": 38.43,
+        "chroma_iqr": 46.53,
+        "chroma_p95": 66.85,
+        "black_border_frac": 0.0003
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": true,
+          "visible_biological_venation": true,
+          "organic_3d_lamina_form": true,
+          "natural_imperfection_and_age": true,
+          "plausible_real_photograph": true
+        },
+        "observed_claims": 7,
+        "vlm_score": 1.0,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [],
+        "top_defect": "none"
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen18b_pinna3d_truecam_crown/macro_top.png",
+      "score": 0.14,
+      "raw_score": 0.616,
+      "catastrophic_flags": [
+        "vlm_hollow_or_pinched_stems",
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.9134,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.6883,
+        "vlm_rubric": 0.1429
+      },
+      "details": {
+        "dino_top5": 0.7981,
+        "dino_mean": 0.6584,
+        "lab_w1": 12.75,
+        "s_color": 0.6025,
+        "s_vein": 0.8189,
+        "s_luma": 0.5993,
+        "patch_nn_p90": 0.9391,
+        "patch_nn_mean": 0.885,
+        "acorr_peak": 0.0852,
+        "n_veg_patches": 1369,
+        "veg_frac": 1.0,
+        "vein_energy": 1.6958,
+        "vein_p90": 3.3735,
+        "vein_aniso": 2.484,
+        "luma_iqr": 32.55,
+        "chroma_iqr": 25.94,
+        "chroma_p95": 72.62,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": false,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.1429,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [
+          "Lack of genuine 3D form in leaves and stems",
+          "Highly repetitive and stylized venation pattern",
+          "Overall flat, painted, or illustrated aesthetic",
+          "Absence of natural imperfections",
+          "Pervasive flatness and lack of convincing 3D form for all botanical elements."
+        ],
+        "top_defect": "The overall lack of genuine 3D form and realistic surface detail, making the leaves appear flat and painted rather than organic."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen18b_pinna3d_truecam_crown/macro_edge_on.png",
+      "score": 0.14,
+      "raw_score": 0.7478,
+      "catastrophic_flags": [
+        "vlm_mechanical_stamping"
+      ],
+      "axes": {
+        "dino_real": 0.8959,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.619,
+        "vlm_rubric": 0.5714
+      },
+      "details": {
+        "dino_top5": 0.7876,
+        "dino_mean": 0.6457,
+        "lab_w1": 10.12,
+        "s_color": 0.7216,
+        "s_vein": 0.4875,
+        "s_luma": 0.6858,
+        "patch_nn_p90": 0.9382,
+        "patch_nn_mean": 0.8827,
+        "acorr_peak": 0.0739,
+        "n_veg_patches": 1369,
+        "veg_frac": 0.9977,
+        "vein_energy": 1.0095,
+        "vein_p90": 2.5668,
+        "vein_aniso": 2.5643,
+        "luma_iqr": 37.25,
+        "chroma_iqr": 21.9,
+        "chroma_p95": 60.96,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": true,
+          "organic_3d_lamina_form": true,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.5714,
+        "flip_rate": 0.1429,
+        "catastrophic_defects": [
+          "Lack of natural imperfections and signs of age",
+          "Subtle mechanical repetition in pinnule shapes",
+          "Mechanical stamping and repetition of pinnule shapes and textures",
+          "Lack of natural imperfections, wear, or age on the foliage",
+          "lack of natural imperfections and age"
+        ],
+        "top_defect": "The foliage appears too pristine and lacks any believable natural imperfections or signs of age."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/runs/gen18b_pinna3d_truecam_crown/macro_backlight.png",
+      "score": 0.14,
+      "raw_score": 0.6644,
+      "catastrophic_flags": [
+        "vlm_mechanical_stamping",
+        "vlm_flat_untextured_plastic_strips"
+      ],
+      "axes": {
+        "dino_real": 0.9256,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.6651,
+        "vlm_rubric": 0.2857
+      },
+      "details": {
+        "dino_top5": 0.8054,
+        "dino_mean": 0.6656,
+        "lab_w1": 14.32,
+        "s_color": 0.5309,
+        "s_vein": 0.7831,
+        "s_luma": 0.6643,
+        "patch_nn_p90": 0.9443,
+        "patch_nn_mean": 0.8889,
+        "acorr_peak": 0.0578,
+        "n_veg_patches": 1369,
+        "veg_frac": 1.0,
+        "vein_energy": 1.6217,
+        "vein_p90": 3.4876,
+        "vein_aniso": 2.5769,
+        "luma_iqr": 36.08,
+        "chroma_iqr": 37.52,
+        "chroma_p95": 69.43,
+        "black_border_frac": 0.0
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": false,
+          "visible_biological_venation": false,
+          "organic_3d_lamina_form": false,
+          "natural_imperfection_and_age": false,
+          "plausible_real_photograph": false
+        },
+        "observed_claims": 7,
+        "vlm_score": 0.2857,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [
+          "Unnatural repetition and mechanical stamping of leaflet shapes and venation patterns",
+          "Flat, unconvincing 3D form of the leaf lamina",
+          "Venation appears as a flat, painted texture rather than integrated 3D structures",
+          "Complete lack of natural imperfections, age, or organic variation",
+          "Mechanical stamping and repetition of leaflets"
+        ],
+        "top_defect": "The strong, unnatural repetition and mechanical stamping of leaflet shapes and internal venation patterns."
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/donor_hires/hires_395798923_p1.jpg",
+      "score": 0.9885,
+      "raw_score": 0.9885,
+      "catastrophic_flags": [],
+      "axes": {
+        "dino_real": 0.9933,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.9509,
+        "vlm_rubric": 1.0
+      },
+      "details": {
+        "dino_top5": 0.846,
+        "dino_mean": 0.6609,
+        "lab_w1": 7.08,
+        "s_color": 0.8598,
+        "s_vein": 1.0,
+        "s_luma": 1.0,
+        "patch_nn_p90": 0.9292,
+        "patch_nn_mean": 0.8625,
+        "acorr_peak": 0.104,
+        "n_veg_patches": 1340,
+        "veg_frac": 0.8911,
+        "vein_energy": 2.7728,
+        "vein_p90": 5.8203,
+        "vein_aniso": 2.383,
+        "luma_iqr": 71.37,
+        "chroma_iqr": 35.25,
+        "chroma_p95": 54.13,
+        "black_border_frac": 0.0004
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": true,
+          "visible_biological_venation": true,
+          "organic_3d_lamina_form": true,
+          "natural_imperfection_and_age": true,
+          "plausible_real_photograph": true
+        },
+        "observed_claims": 7,
+        "vlm_score": 1.0,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [],
+        "top_defect": "none"
+      }
+    },
+    {
+      "image": "scenes/03-forest-house/botany_v2/donor_hires/hires_378314728_p0.jpg",
+      "score": 0.9811,
+      "raw_score": 0.9811,
+      "catastrophic_flags": [],
+      "axes": {
+        "dino_real": 1.0,
+        "anti_repetition": 1.0,
+        "micro_optics": 0.9056,
+        "vlm_rubric": 1.0
+      },
+      "details": {
+        "dino_top5": 0.8546,
+        "dino_mean": 0.634,
+        "lab_w1": 3.99,
+        "s_color": 1.0,
+        "s_vein": 0.8521,
+        "s_luma": 0.8592,
+        "patch_nn_p90": 0.9244,
+        "patch_nn_mean": 0.8697,
+        "acorr_peak": 0.0625,
+        "n_veg_patches": 789,
+        "veg_frac": 0.5153,
+        "vein_energy": 1.7644,
+        "vein_p90": 3.5661,
+        "vein_aniso": 2.3303,
+        "luma_iqr": 46.67,
+        "chroma_iqr": 31.39,
+        "chroma_p95": 44.82,
+        "black_border_frac": 0.0043
+      },
+      "vlm": {
+        "claims": {
+          "no_hollow_or_pinched_stems": true,
+          "no_black_alpha_backing": true,
+          "no_mechanical_stamping": true,
+          "visible_biological_venation": true,
+          "organic_3d_lamina_form": true,
+          "natural_imperfection_and_age": true,
+          "plausible_real_photograph": true
+        },
+        "observed_claims": 7,
+        "vlm_score": 1.0,
+        "flip_rate": 0.0,
+        "catastrophic_defects": [],
+        "top_defect": "none"
+      }
+    }
+  ]
+}

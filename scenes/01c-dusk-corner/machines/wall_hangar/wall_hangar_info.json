@@ -1,0 +1,128 @@
+{
+  "name": "wall_hangar",
+  "pass": 3,
+  "dimensions_m": {
+    "width": 0.36,
+    "height": 0.46,
+    "depth": 0.19,
+    "hood_peak_z": 0.516
+  },
+  "hinge_axis": {
+    "x": 0.1825,
+    "y": 0.20350000000000001,
+    "open_deg": 105.0
+  },
+  "stay_arm_stats": {
+    "min_slot_x": 0.022488703324717293,
+    "max_slot_x": 0.1005396353489561
+  },
+  "imperfections": {
+    "enabled": true,
+    "seed": 42,
+    "strength": 1.25,
+    "dings_count": 9,
+    "mount_skew_deg": {
+      "roll_deg": 0.62,
+      "pitch_deg": 0.352,
+      "yaw_deg": 0.276
+    },
+    "objects": [
+      {
+        "object": "carcass_shell",
+        "verts_total": 5290,
+        "verts_locked": 1060,
+        "max_disp_mm": 2.47,
+        "p95_disp_mm": 1.694
+      },
+      {
+        "object": "hood_cap",
+        "verts_total": 1544,
+        "verts_locked": 98,
+        "max_disp_mm": 2.588,
+        "p95_disp_mm": 1.88
+      },
+      {
+        "object": "door_panel",
+        "verts_total": 4178,
+        "verts_locked": 646,
+        "max_disp_mm": 2.886,
+        "p95_disp_mm": 2.095
+      },
+      {
+        "object": "conduits_glands",
+        "verts_total": 3678,
+        "verts_locked": 2156,
+        "max_disp_mm": 3.594,
+        "p95_disp_mm": 3.495
+      },
+      {
+        "object": "conduits_glands",
+        "verts_total": 5022,
+        "verts_locked": 0,
+        "max_disp_mm": 0.214,
+        "p95_disp_mm": 0.122
+      },
+      {
+        "object": "conduit_grommets",
+        "verts_total": 780,
+        "verts_locked": 0,
+        "max_disp_mm": 0.157,
+        "p95_disp_mm": 0.11
+      },
+      {
+        "object": "hinges_fixed",
+        "verts_total": 1080,
+        "verts_locked": 332,
+        "max_disp_mm": 0.161,
+        "p95_disp_mm": 0.097
+      },
+      {
+        "object": "hinges_door",
+        "verts_total": 396,
+        "verts_locked": 44,
+        "max_disp_mm": 0.132,
+        "p95_disp_mm": 0.1
+      },
+      {
+        "object": "rear_bolts",
+        "verts_total": 584,
+        "verts_locked": 0,
+        "max_disp_mm": 0.221,
+        "p95_disp_mm": 0.116
+      }
+    ]
+  },
+  "parts": {
+    "B_Root": [
+      "carcass_shell",
+      "hood_cap",
+      "rear_bolts",
+      "conduits_glands",
+      "conduit_grommets",
+      "hinges_fixed",
+      "bay_frame",
+      "bay_rails_striker",
+      "bay_status_led"
+    ],
+    "B_Door": [
+      "door_panel",
+      "door_gasket",
+      "hinges_door",
+      "door_lock_bezel",
+      "door_stay_track"
+    ],
+    "B_Latch": [
+      "door_lock_core",
+      "door_lock_keyslot"
+    ],
+    "B_StayArm": [
+      "stay_arm"
+    ]
+  },
+  "triangles": 37316,
+  "clash_check": {
+    "frames_checked": 60,
+    "rest_pairs": 1,
+    "clashes": []
+  }
+}

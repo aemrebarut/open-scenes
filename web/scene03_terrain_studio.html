@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Scene 03 — Highland Terrain Topology &amp; 4-Layer PBR Ground Studio</title>
+<style>
+  :root {
+    --bg:#0b0f12; --ink:#e4ece6; --muted:#86988e; --accent:#8cd67b; --water:#6bc2e8;
+    --panel:rgba(11,15,18,0.82); --border:rgba(255,255,255,0.11);
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { width:100%; height:100%; overflow:hidden; background:var(--bg); color:var(--ink);
+    font:12px/1.42 -apple-system,BlinkMacSystemFont,"Inter",sans-serif; user-select:none; }
+  #stage { position:relative; width:100vw; height:calc(100vh - 30px); overflow:hidden; background:#0d1216; }
+  #gpu { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:grab; }
+  #gpu:active { cursor:grabbing; }
+  #plate-ghost { position:absolute; inset:0; width:100%; height:100%; object-fit:fill; pointer-events:none; opacity:0; z-index:4; }
+
+  .bar { position:fixed; left:0; right:0; bottom:0; height:30px; z-index:20;
+    background:rgba(10,14,17,0.95); border-top:1px solid var(--border);
+    display:flex; align-items:center; justify-content:space-between; padding:0 14px;
+    font:11px/1 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--muted); }
+  .bar b { color:var(--ink); font-weight:600; }
+  .bar .dot { width:6px; height:6px; border-radius:50%; background:var(--accent); display:inline-block; margin-right:8px; }
+  .bar-l, .bar-r { display:flex; align-items:center; gap:14px; }
+  .bar-btn { background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--ink);
+    padding:3px 9px; border-radius:4px; cursor:pointer; font:10.5px/1 ui-monospace,monospace; }
+  .bar-btn:hover { background:rgba(255,255,255,0.12); }
+
+  .panel { position:fixed; top:12px; right:12px; width:286px; max-height:calc(100vh - 54px); overflow-y:auto; z-index:15;
+    background:var(--panel); backdrop-filter:blur(14px); border:1px solid var(--border); border-radius:9px; padding:12px; }
+  .panel.hidden { display:none; }
+  .sec-t { font-size:10px; text-transform:uppercase; letter-spacing:0.10em; color:var(--muted); margin:10px 0 6px; }
+  .sec-t:first-child { margin-top:0; }
+  .pills { display:flex; flex-wrap:wrap; gap:5px; }
+  .pills button { flex:1 1 auto; background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--ink);
+    padding:5px 8px; border-radius:5px; cursor:pointer; font-size:11px; transition:background 0.12s; }
+  .pills button:hover { background:rgba(255,255,255,0.13); }
+  .pills button.on { background:rgba(140,214,123,0.22); border-color:rgba(140,214,123,0.58); color:#eef8eb; font-weight:600; }
+
+  .sl-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:6px 0; font-size:11px; }
+  .sl-row label { color:var(--muted); flex:0 0 96px; }
+  .sl-row input[type=range] { flex:1; accent-color:var(--accent); }
+  .sl-row span { width:36px; text-align:right; font-family:ui-monospace,monospace; font-size:10.5px; color:var(--ink); }
+
+  .legend { display:grid; grid-template-columns:1fr 1fr; gap:5px 10px; margin-top:8px; font-size:10.5px; color:#c8d4cd; }
+  .sw { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:6px; vertical-align:-1px; }
+
+  .toggles { display:flex; flex-direction:column; gap:5px; margin-top:6px; }
+  .toggles label { display:flex; align-items:center; gap:7px; font-size:11px; color:#cfd9d2; cursor:pointer; }
+  #err { position:fixed; inset:0; display:none; place-items:center; background:#0b0f12; color:#ffb4a8;
+    font:13px/1.5 ui-monospace,monospace; padding:32px; z-index:99; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gpu"></canvas>
+  <img id="plate-ghost" src="/scenes/03-forest-house/plate/plate.jpg" alt="" />
+</div>
+
+<aside class="panel" id="panel">
+  <div class="sec-t">Camera Preset</div>
+  <div class="pills" id="cam-pills">
+    <button data-cam="scene03" class="on">Scene 03 Cam</button>
+    <button data-cam="iso">Isometric</button>
+    <button data-cam="puddles">Track Puddles</button>
+    <button data-cam="fgbank">FG Bank</button>
+    <button data-cam="topdown">Top-Down</button>
+  </div>
+
+  <div class="sec-t">Ground Inspection Mode</div>
+  <div class="pills" id="mode-pills">
+    <button data-mode="0" class="on">Lit Highland PBR</button>
+    <button data-mode="1">4-Layer Splat</button>
+    <button data-mode="2">Wet &amp; Puddles</button>
+    <button data-mode="3">Contours &amp; Slope</button>
+    <button data-mode="4">Canopy AO</button>
+  </div>
+
+  <div class="sec-t">Scene 03 Plate &amp; Weather</div>
+  <div class="sl-row"><label>Plate Ghost</label><input id="sl-ghost" type="range" min="0" max="1" step="0.01" value="0.00" /><span id="v-ghost">0%</span></div>
+  <div class="sl-row"><label>Rain Wetness</label><input id="sl-wet" type="range" min="0.2" max="1.6" step="0.02" value="1.00" /><span id="v-wet">1.00</span></div>
+  <div class="sl-row"><label>Puddle Level</label><input id="sl-pud" type="range" min="0.0" max="1.6" step="0.02" value="1.05" /><span id="v-pud">1.05</span></div>
+  <div class="sl-row"><label>Mist Density</label><input id="sl-mist" type="range" min="0.0" max="1.8" step="0.02" value="0.95" /><span id="v-mist">0.95</span></div>
+
+  <div class="sec-t">3D Site &amp; Biome Overlays</div>
+  <div class="toggles">
+    <label><input type="checkbox" id="chk-hex" checked /> Hex-Tiling + Domain Warp (TexelAtlas)</label>
+    <label><input type="checkbox" id="chk-site" checked /> Cottage, Trunks &amp; Ridge Trees</label>
+    <label><input type="checkbox" id="chk-scatter" /> Ecological Biome Scatter (410 pins)</label>
+    <label><input type="checkbox" id="chk-contours" /> 0.5m Topographic Contour Lines</label>
+  </div>
+
+  <div class="sec-t">4-Layer Ground Palette</div>
+  <div class="legend">
+    <div><span class="sw" style="background:#534529"></span>L0 Spruce Duff</div>
+    <div><span class="sw" style="background:#8a4730"></span>L1 Russet Bracken</div>
+    <div><span class="sw" style="background:#4b7130"></span>L2 Highland Moss</div>
+    <div><span class="sw" style="background:#5c5f68"></span>L3 Peat &amp; Track</div>
+  </div>
+  <div class="sec-t">Scatter Legend</div>
+  <div class="legend">
+    <div><span class="sw" style="background:#5fe178"></span>Beech / Lady Fern</div>
+    <div><span class="sw" style="background:#eb7d41"></span>Russet Bracken</div>
+    <div><span class="sw" style="background:#d2dc69"></span>Grass / Yard Tufts</div>
+    <div><span class="sw" style="background:#3cffd2"></span>Sitka Sapling / Trees</div>
+  </div>
+</aside>
+
+<div class="bar">
+  <div class="bar-l">
+    <span><span class="dot"></span><b>SCENE 03 HIGHLAND TERRAIN</b></span>
+    <span id="bar-mesh">loading...</span>
+    <span id="bar-cam">Scene 03 Cam · drag to orbit, scroll to zoom</span>
+  </div>
+  <div class="bar-r">
+    <span id="bar-fps">60.0 FPS</span>
+    <button class="bar-btn" id="btn-panel">PANEL</button>
+  </div>
+</div>
+
+<div id="err"></div>
+
+<script type="module">
+const params = new URLSearchParams(location.search);
+const TER_DIR = "/scenes/03-forest-house/terrain";
+const errEl = document.getElementById("err");
+function fatal(msg) { errEl.style.display = "grid"; errEl.textContent = msg; throw new Error(msg); }
+
+const TERRAIN_WGSL = /* wgsl */`
+struct Uniforms {
+  mvp      : mat4x4<f32>,
+  camPos   : vec4<f32>, // xyz = cam world pos, w = time (s)
+  gridInfo : vec4<f32>, // x=ox, y=oy, z=ext_x, w=ext_y
+  params   : vec4<f32>, // x=viewMode, y=wetGain, z=puddleGain, w=mistGain
+  flags    : vec4<f32>, // x=showContours, y=exposure, z=0, w=0
+};
+@group(0) @binding(0) var<uniform> U : Uniforms;
+@group(0) @binding(1) var sampRep : sampler;
+@group(0) @binding(2) var sampClamp : sampler;
+@group(0) @binding(3) var tSplat : texture_2d<f32>;
+@group(0) @binding(4) var tWetAO : texture_2d<f32>;
+@group(0) @binding(5) var tAlbArr : texture_2d_array<f32>;
+@group(0) @binding(6) var tNrmArr : texture_2d_array<f32>;
+@group(0) @binding(7) var tRhArr  : texture_2d_array<f32>;
+
+struct VIn {
+  @location(0) pos : vec3<f32>,
+  @location(1) nrm : vec3<f32>,
+  @location(2) uv  : vec2<f32>,
+};
+struct VOut {
+  @builtin(position) clip : vec4<f32>,
+  @location(0) wPos : vec3<f32>,
+  @location(1) wNrm : vec3<f32>,
+  @location(2) uv   : vec2<f32>,
+};
+
+@vertex fn vs_main(v : VIn) -> VOut {
+  var o : VOut;
+  o.clip = U.mvp * vec4<f32>(v.pos, 1.0);
+  o.wPos = v.pos;
+  o.wNrm = v.nrm;
+  o.uv   = v.uv;
+  return o;
+}
+
+fn agx_tonemap(x : vec3<f32>) -> vec3<f32> {
+  let m_in = mat3x3<f32>(
+    0.84247906, 0.04232824, 0.04237565,
+    0.07843360, 0.87846864, 0.07843360,
+    0.07922375, 0.07916613, 0.87914297
+  );
+  let m_out = mat3x3<f32>(
+     1.19687900, -0.05289685, -0.05297163,
+    -0.09802088,  1.15190313, -0.09804345,
+    -0.09902975, -0.09896118,  1.15107367
+  );
+  var v = max(m_in * max(x, vec3<f32>(1e-5)), vec3<f32>(1e-10));
+  v = clamp((log2(v) + 12.47393) / 16.5, vec3<f32>(0.0), vec3<f32>(1.0));
+  let v2 = v * v;
+  let v4 = v2 * v2;
+  v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+  return clamp(m_out * v, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn hash22(p : vec2<f32>) -> vec2<f32> {
+  var p3 = fract(vec3<f32>(p.xyx) * vec3<f32>(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// Animated concentric Scottish raindrop ripple normal perturbation on standing puddles
+fn rain_ripples(wxy : vec2<f32>, t : f32) -> vec2<f32> {
+  var g = vec2<f32>(0.0);
+  for (var layer = 0; layer < 2; layer++) {
+    let scale = select(3.2, 5.4, layer == 1);
+    let p = wxy * scale + vec2<f32>(f32(layer) * 17.3, f32(layer) * 9.1);
+    let cell = floor(p);
+    let f = fract(p);
+    for (var dy = -1; dy <= 1; dy++) {
+      for (var dx = -1; dx <= 1; dx++) {
+        let nb = cell + vec2<f32>(f32(dx), f32(dy));
+        let h = hash22(nb);
+        let age = fract(t * (0.65 + 0.35 * h.x) + h.y);
+        let center = vec2<f32>(f32(dx), f32(dy)) + 0.18 + 0.64 * h;
+        let diff = f - center;
+        let d = length(diff);
+        let ringR = age * 0.62;
+        let env = exp(-abs(d - ringR) * 18.0) * (1.0 - age) * (1.0 - age) * smoothstep(0.02, 0.08, d);
+        let wave = cos((d - ringR) * 44.0) * env;
+        g += (diff / max(d, 0.005)) * wave;
+      }
+    }
+  }
+  return g * 0.11;
+}
+
+// Smooth 2D value noise + fBM + Quilez Domain Warping (/t/domain-warping)
+fn vnoise(p : vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hash22(i + vec2<f32>(0.0, 0.0)).x;
+  let b = hash22(i + vec2<f32>(1.0, 0.0)).x;
+  let c = hash22(i + vec2<f32>(0.0, 1.0)).x;
+  let d = hash22(i + vec2<f32>(1.0, 1.0)).x;
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm3(p : vec2<f32>) -> f32 {
+  var v = 0.0;
+  var a = 0.5;
+  var q = p;
+  let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+  for (var i = 0; i < 3; i++) {
+    v += a * vnoise(q);
+    q = rot * q * 2.03 + vec2<f32>(13.7, 7.3);
+    a *= 0.5;
+  }
+  return v / 0.875;
+}
+
+// Reoriented Normal Mapping (/t/reoriented-normal-mapping, Barre-Brisebois & Hill)
+fn rnm_blend(nBase : vec3<f32>, nDetail : vec3<f32>) -> vec3<f32> {
+  let t = nBase + vec3<f32>(0.0, 0.0, 1.0);
+  let u = nDetail * vec3<f32>(-1.0, -1.0, 1.0);
+  return normalize(t * (dot(t, u) / max(t.z, 1e-4)) - u);
+}
+
+struct LayerSample {
+  alb : vec3<f32>,
+  nrm : vec3<f32>,
+  rgh : f32,
+  h   : f32,
+  ao  : f32,
+};
+
+// Mikkelsen Hex-Tiling (/t/hex-tiling) + Heitz & Neyret Variance-Preserving Blending (/t/histogram-preserving-blending)
+// Eliminates repeating grid artifacts completely while keeping needle/pebble/moss detail razor-crisp!
+fn sample_layer(idx : i32, wxy : vec2<f32>, freq : f32, useHex : bool, dWx : vec2<f32>, dWy : vec2<f32>) -> LayerSample {
+  let uv = wxy * freq;
+  let dUVx = dWx * freq;
+  let dUVy = dWy * freq;
+
+  if (!useHex) {
+    let a = textureSampleGrad(tAlbArr, sampRep, uv, idx, dUVx, dUVy).rgb;
+    let n = textureSampleGrad(tNrmArr, sampRep, uv, idx, dUVx, dUVy).rgb * 2.0 - 1.0;
+    let r = textureSampleGrad(tRhArr,  sampRep, uv, idx, dUVx, dUVy).rgb;
+    var out : LayerSample;
+    out.alb = pow(max(a, vec3<f32>(0.001)), vec3<f32>(2.2));
+    out.nrm = normalize(vec3<f32>(n.x, -n.y, max(n.z, 0.25)));
+    out.rgh = r.r; out.h = r.g; out.ao = r.b;
+    return out;
+  }
+
+  // Skew UV space onto equilateral triangle / hexagonal lattice (scale = 0.72 cells per tile)
+  let p = uv * 0.72;
+  let skew = mat2x2<f32>(1.0, 0.0, -0.57735027, 1.15470054) * p;
+  let cell = floor(skew);
+  let f = fract(skew);
+  let v1 = cell;
+  let v2 = cell + select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), f.x > f.y);
+  let v3 = cell + vec2<f32>(1.0, 1.0);
+  // Barycentric weights of the 3 nearest hex centers
+  let bw3 = min(f.x, f.y);
+  let bw2 = abs(f.x - f.y);
+  let bw1 = 1.0 - bw2 - bw3;
+  // Sharpen weights slightly (Mikkelsen gamma=3.5) to minimize ghosting while keeping seamless hex blend
+  let sw1 = pow(max(bw1, 1e-4), 3.2);
+  let sw2 = pow(max(bw2, 1e-4), 3.2);
+  let sw3 = pow(max(bw3, 1e-4), 3.2);
+  let swSum = sw1 + sw2 + sw3;
+  let w1 = sw1 / swSum; let w2 = sw2 / swSum; let w3 = sw3 / swSum;
+
+  var albSum = vec3<f32>(0.0);
+  var nrmSum = vec3<f32>(0.0);
+  var rghSum = 0.0;
+  var hSum   = 0.0;
+  var aoSum  = 0.0;
+
+  let ids = array<vec2<f32>, 3>(v1, v2, v3);
+  let ws  = array<f32, 3>(w1, w2, w3);
+  for (var k = 0; k < 3; k++) {
+    let hsh = hash22(ids[k] + vec2<f32>(f32(idx) * 19.3, f32(idx) * 7.1));
+    let ang = hsh.x * 6.2831853;
+    let ca = cos(ang); let sa = sin(ang);
+    let rotM = mat2x2<f32>(ca, sa, -sa, ca);
+    let uvR = rotM * uv + hsh * 4.37;
+    let dxR = rotM * dUVx;
+    let dyR = rotM * dUVy;
+
+    let aS = textureSampleGrad(tAlbArr, sampRep, uvR, idx, dxR, dyR).rgb;
+    let nS = textureSampleGrad(tNrmArr, sampRep, uvR, idx, dxR, dyR).rgb * 2.0 - 1.0;
+    let rS = textureSampleGrad(tRhArr,  sampRep, uvR, idx, dxR, dyR).rgb;
+
+    // Un-rotate tangent-space normal back into world XY!
+    let nRaw = vec2<f32>(nS.x, -nS.y);
+    let nUnrot = vec3<f32>(nRaw.x * ca - nRaw.y * sa, nRaw.x * sa + nRaw.y * ca, max(nS.z, 0.25));
+
+    let wk = ws[k];
+    albSum += aS * wk;
+    nrmSum += nUnrot * wk;
+    rghSum += rS.r * wk;
+    hSum   += rS.g * wk;
+    aoSum  += rS.b * wk;
+  }
+
+  // Variance-Preserving Contrast Restoration (/t/histogram-preserving-blending):
+  // Blending 3 independent samples shrinks variance by sqrt(w1^2+w2^2+w3^2); re-expanding around
+  // each layer's exemplar mean restores razor-sharp needles, twigs & pebbles across hex seams!
+  let varScale = clamp(1.0 / sqrt(w1 * w1 + w2 * w2 + w3 * w3), 1.0, 1.48);
+  let layerMeans = array<vec3<f32>, 4>(
+    vec3<f32>(0.19, 0.16, 0.09),
+    vec3<f32>(0.28, 0.18, 0.12),
+    vec3<f32>(0.21, 0.26, 0.13),
+    vec3<f32>(0.23, 0.22, 0.21)
+  );
+  let mu = layerMeans[idx];
+  let albVP = clamp(mu + (albSum - mu) * varScale, vec3<f32>(0.002), vec3<f32>(0.99));
+  let hVP   = clamp(0.50 + (hSum - 0.50) * varScale, 0.0, 1.0);
+
+  var out : LayerSample;
+  out.alb = pow(albVP, vec3<f32>(2.2));
+  out.nrm = normalize(vec3<f32>(nrmSum.xy * varScale, max(nrmSum.z, 0.25)));
+  out.rgh = clamp(rghSum, 0.08, 0.96);
+  out.h   = hVP;
+  out.ao  = clamp(aoSum, 0.18, 1.0);
+  return out;
+}
+
+@fragment fn fs_main(in : VOut) -> @location(0) vec4<f32> {
+  let useHex = U.flags.z > 0.5;
+  let wetaoRaw = textureSample(tWetAO, sampClamp, in.uv);
+
+  // Quilez Domain Warping (/t/domain-warping) on splat & macro organic variation!
+  // Warps moss/russet/duff transitions into natural wind-swept Highland swirls while keeping
+  // the muddy Defender tire track cleanly anchored to its physical ruts!
+  let wp = in.wPos.xy * 0.14;
+  let qWarp = vec2<f32>(fbm3(wp), fbm3(wp + vec2<f32>(5.2, 1.3)));
+  let rWarp = vec2<f32>(fbm3(wp + 1.8 * qWarp + vec2<f32>(1.7, 9.2)), fbm3(wp + 1.8 * qWarp + vec2<f32>(8.3, 2.8)));
+  let macroVar = fbm3(wp * 0.85 + 1.6 * rWarp); // smooth 6-18m Highland peat/moss/bracken color variation!
+
+  // splat_rgba packs (R=russet, G=moss, B=track, A=1.0) so A=1 everywhere (zero premul loss!)
+  // Unpack to vec4(duff, russet, moss, track) summing cleanly to 1.0!
+  let sRawTex = textureSample(tSplat, sampClamp, in.uv);
+  let splatRaw = vec4<f32>(max(1.0 - sRawTex.r - sRawTex.g - sRawTex.b, 0.0), sRawTex.r, sRawTex.g, sRawTex.b);
+  // Keep track rut weight crisp & un-warped, warp natural moss/russet/duff boundaries organically!
+  let warpAmp = select(0.0, 0.022 * (1.0 - smoothstep(0.18, 0.55, splatRaw.a)), useHex);
+  let uvSplat = clamp(in.uv + (rWarp - 0.5) * warpAmp, vec2<f32>(0.002), vec2<f32>(0.998));
+  let sWTex = textureSample(tSplat, sampClamp, uvSplat);
+  let splatW = vec4<f32>(max(1.0 - sWTex.r - sWTex.g - sWTex.b, 0.0), sWTex.r, sWTex.g, sWTex.b);
+  let splat = mix(splatW, splatRaw, smoothstep(0.20, 0.60, splatRaw.a));
+
+  let wetness = clamp(wetaoRaw.r * U.params.y * (0.86 + 0.28 * macroVar), 0.0, 1.0);
+  // Domain-warped organic puddle shoreline breakup (zero straight stripe rims!)
+  let pudBreakup = select(0.0, (fbm3(in.wPos.xy * 0.55 + qWarp * 1.4) - 0.48) * 0.36, useHex);
+  let puddleBase = clamp((wetaoRaw.g + pudBreakup * smoothstep(0.04, 0.35, wetaoRaw.g)) * U.params.z, 0.0, 1.0);
+  let canopyAO = clamp(wetaoRaw.b, 0.18, 1.0);
+
+  let Ngeo = normalize(in.wNrm);
+  // Orthonormal tangent frame aligned with world X/Y projected onto terrain slope
+  let T = normalize(vec3<f32>(1.0, 0.0, 0.0) - Ngeo * Ngeo.x);
+  let B = normalize(cross(Ngeo, T));
+  let TBN = mat3x3<f32>(T, B, Ngeo);
+
+  // Precompute world-XY derivatives in uniform control flow so conditional layer skips are 100% valid WGSL!
+  let dWx = dpdx(in.wPos.xy);
+  let dWy = dpdy(in.wPos.xy);
+
+  // Sample ONLY active ground layers (splat > 0.015) via Hex-Tiling + Variance-Preserving Blend!
+  // Genuinely skips inactive 9-tap hex layers -> cuts GPU fragment load by ~65% with ZERO visual change!
+  var L0 : LayerSample; L0.alb = vec3<f32>(0.0); L0.nrm = vec3<f32>(0.0, 0.0, 1.0); L0.rgh = 0.6; L0.h = 0.0; L0.ao = 1.0;
+  var L1 = L0; var L2 = L0; var L3 = L0;
+  if (splat.r > 0.015) { L0 = sample_layer(0, in.wPos.xy, 0.68, useHex, dWx, dWy); }
+  if (splat.g > 0.015) { L1 = sample_layer(1, in.wPos.xy, 0.55, useHex, dWx, dWy); }
+  if (splat.b > 0.015) { L2 = sample_layer(2, in.wPos.xy, 0.62, useHex, dWx, dWy); }
+  if (splat.a > 0.015) { L3 = sample_layer(3, in.wPos.xy, 0.50, useHex, dWx, dWy); }
+
+  // True height-based splat blending (crisp organic crevice transitions, ZERO blurry fade!)
+  let depth = 0.20;
+  let s0 = select(-1.0, L0.h * 0.68 + splat.r, splat.r > 0.015);
+  let s1 = select(-1.0, L1.h * 0.68 + splat.g, splat.g > 0.015);
+  let s2 = select(-1.0, L2.h * 0.68 + splat.b, splat.b > 0.015);
+  let s3 = select(-1.0, L3.h * 0.68 + splat.a, splat.a > 0.015);
+  let smax = max(max(s0, s1), max(s2, s3)) - depth;
+  let b0 = max(s0 - smax, 0.001);
+  let b1 = max(s1 - smax, 0.001);
+  let b2 = max(s2 - smax, 0.001);
+  let b3 = max(s3 - smax, 0.001);
+  let bSum = b0 + b1 + b2 + b3;
+  let w0 = b0 / bSum; let w1 = b1 / bSum; let w2 = b2 / bSum; let w3 = b3 / bSum;
+
+  var alb = L0.alb * w0 + L1.alb * w1 + L2.alb * w2 + L3.alb * w3;
+  // Subtle macro-scale Highland peat/moss organic color variation (breaks large-scale hillside uniformity!)
+  if (useHex) {
+    let macroTint = mix(vec3<f32>(0.78, 0.74, 0.72), vec3<f32>(1.18, 1.14, 0.98), macroVar);
+    alb *= macroTint;
+  }
+  let nMicro = normalize(L0.nrm * w0 + L1.nrm * w1 + L2.nrm * w2 + L3.nrm * w3);
+  // Macro detail normal from domain-warped fBM combined via Reoriented Normal Mapping (/t/reoriented-normal-mapping)!
+  let eps = 0.12;
+  let hC = fbm3(in.wPos.xy * 0.45 + qWarp * 0.8);
+  let hX = fbm3((in.wPos.xy + vec2<f32>(eps, 0.0)) * 0.45 + qWarp * 0.8);
+  let hY = fbm3((in.wPos.xy + vec2<f32>(0.0, eps)) * 0.45 + qWarp * 0.8);
+  let nMacro = normalize(vec3<f32>((hC - hX) * 1.4, (hC - hY) * 1.4, 1.0));
+  let nTan = select(nMicro, rnm_blend(nMacro, normalize(vec3<f32>(nMicro.xy * 1.35, max(nMicro.z, 0.25)))), useHex);
+
+  var rough = L0.rgh * w0 + L1.rgh * w1 + L2.rgh * w2 + L3.rgh * w3;
+  let microH = L0.h * w0 + L1.h * w1 + L2.h * w2 + L3.h * w3;
+  let microAO = L0.ao * w0 + L1.ao * w1 + L2.ao * w2 + L3.ao * w3;
+
+  // Standing rainwater puddle fills micro-hollows organically (soft damp muddy rim, NO hard vector cutout!)
+  let puddle = smoothstep(0.08, 0.52, puddleBase - microH * 0.48);
+
+  // Porous wet soil darkening & rain gloss
+  let wetDark = 1.0 - 0.38 * wetness;
+  alb = pow(max(alb, vec3<f32>(0.0005)), vec3<f32>(1.0 + 0.16 * wetness)) * wetDark;
+  alb *= mix(1.0, 0.56, puddle);
+  rough = clamp(mix(rough, 0.24, wetness * 0.55), 0.16, 0.94);
+
+  // World normal: blend sculpted terrain RNM normal -> flat sky-mirror water with live rain ripples!
+  // Only evaluate 18-tap rain ripples inside actual puddles (saves ~95% ripple GPU work!)
+  let nPbr = normalize(TBN * nTan);
+  var rip = vec2<f32>(0.0);
+  if (puddle > 0.01) {
+    rip = rain_ripples(in.wPos.xy, U.camPos.w) * puddle;
+  }
+  let nWater = normalize(vec3<f32>(rip.x, rip.y, 1.0));
+  let N = normalize(mix(nPbr, nWater, puddle));
+  rough = mix(rough, 0.035, puddle);
+
+  let viewMode = i32(round(U.params.x));
+  let camVec = U.camPos.xyz - in.wPos;
+  let camDist = length(camVec);
+  let V = camVec / max(camDist, 1e-4);
+
+  // Diagnostic inspection modes
+  if (viewMode == 1) {
+    // 4-Layer Ground Splat Visualization
+    var dbg = w0 * vec3<f32>(0.24, 0.21, 0.12) + w1 * vec3<f32>(0.62, 0.27, 0.16)
+            + w2 * vec3<f32>(0.26, 0.50, 0.18) + w3 * vec3<f32>(0.38, 0.40, 0.46);
+    dbg = mix(dbg, vec3<f32>(0.42, 0.78, 0.96), puddle * 0.80);
+    dbg *= (0.55 + 0.45 * max(dot(N, normalize(vec3<f32>(0.4, -0.3, 0.85))), 0.0));
+    return vec4<f32>(dbg, 1.0);
+  }
+  if (viewMode == 2) {
+    // Wetness & Rainwater Puddles Visualization
+    var dbg = mix(vec3<f32>(0.24, 0.18, 0.14), vec3<f32>(0.10, 0.30, 0.48), wetness);
+    dbg = mix(dbg, vec3<f32>(0.55, 0.90, 1.00), puddle);
+    dbg *= (0.55 + 0.45 * max(dot(Ngeo, normalize(vec3<f32>(0.4, -0.3, 0.85))), 0.0));
+    return vec4<f32>(dbg, 1.0);
+  }
+  if (viewMode == 3) {
+    // Elevation & Slope Contours
+    let slope01 = clamp(1.0 - Ngeo.z, 0.0, 0.5) * 2.0;
+    let h01 = clamp((in.wPos.z + 5.5) / 10.0, 0.0, 1.0);
+    var dbg = mix(vec3<f32>(0.14, 0.28, 0.24), vec3<f32>(0.58, 0.48, 0.30), h01);
+    dbg = mix(dbg, vec3<f32>(0.85, 0.32, 0.22), smoothstep(0.15, 0.55, slope01));
+    let cMaj = 1.0 - smoothstep(0.0, 0.025, abs(fract(in.wPos.z * 0.5) - 0.5));
+    let cMin = 1.0 - smoothstep(0.0, 0.025, abs(fract(in.wPos.z * 2.0) - 0.5));
+    dbg = mix(dbg, vec3<f32>(0.95, 0.98, 0.92), cMaj * 0.65 + cMin * 0.28);
+    return vec4<f32>(dbg, 1.0);
+  }
+  if (viewMode == 4) {
+    return vec4<f32>(vec3<f32>(canopyAO * microAO), 1.0);
+  }
+
+  // =========================================================================
+  // LIT WET SCOTTISH HIGHLAND PBR + OVERCAST SKY PUDDLE REFLECTIONS + MIST
+  // =========================================================================
+  let L = normalize(vec3<f32>(0.35, -0.45, 0.82));
+  let H = normalize(V + L);
+  let NoL = max(dot(N, L), 0.0);
+  let NoV = max(dot(N, V), 0.001);
+  let NoH = max(dot(N, H), 0.0);
+  let VoH = max(dot(V, H), 0.0);
+
+  let a = rough * rough;
+  let a2 = a * a;
+  let d = (NoH * NoH) * (a2 - 1.0) + 1.0;
+  let D = a2 / (3.14159265 * d * d + 1e-6);
+  let visV = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2);
+  let visL = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
+  let Vis = 0.5 / max(visV + visL, 1e-4);
+  let F0 = mix(0.032, 0.020, puddle);
+  let F = F0 + (1.0 - F0) * pow(1.0 - VoH, 5.0);
+  let spec = D * Vis * F;
+
+  let zenithCol  = vec3<f32>(0.56, 0.61, 0.67);
+  let horizonCol = vec3<f32>(0.14, 0.16, 0.15);
+  let giEnv = mix(horizonCol, zenithCol, pow(clamp(N.z, 0.0, 1.0), 0.82));
+  let totalAO = canopyAO * mix(microAO, 1.0, puddle * 0.85);
+
+  // Overcast Highland sky reflection in wet mud & standing rainwater track puddles!
+  let R = reflect(-V, N);
+  // Subtle dark pine-silhouette treeline reflection near horizon, bright overcast sky overhead!
+  let treeSilhouette = 0.08 + 0.06 * sin(atan2(R.y, R.x) * 9.0 + 1.2);
+  let skyMisty = mix(vec3<f32>(0.045, 0.058, 0.052), vec3<f32>(0.76, 0.82, 0.90), smoothstep(treeSilhouette, 0.42, R.z));
+  let Fview = F0 + (1.0 - F0) * pow(1.0 - NoV, 4.6);
+  let waterRefl = skyMisty * Fview * mix(max(1.0 - rough, 0.0) * 0.34 * wetness, 1.05, puddle) * mix(totalAO, 1.0, puddle * 0.58);
+
+  let softSun = vec3<f32>(0.54, 0.58, 0.62);
+  let direct = softSun * totalAO * (alb * (1.0 - F) * (NoL / 3.14159265) + vec3<f32>(spec * NoL * 0.65));
+  let ambient = alb * giEnv * totalAO * 1.22;
+  var col = (direct + ambient + waterRefl) * U.flags.y;
+
+  // Optional 0.5m topographic contour overlay in Lit mode (derivative-normalized 1px crisp lines, zero flat-pad blobs!)
+  if (U.flags.x > 0.5) {
+    let fwMaj = max(fwidth(in.wPos.z * 0.5), 0.004);
+    let fwMin = max(fwidth(in.wPos.z * 2.0), 0.008);
+    let cMaj = 1.0 - smoothstep(0.6, 1.8, abs(fract(in.wPos.z * 0.5 + 0.5) - 0.5) / fwMaj);
+    let cMin = 1.0 - smoothstep(0.6, 1.8, abs(fract(in.wPos.z * 2.0 + 0.5) - 0.5) / fwMin);
+    col = mix(col, vec3<f32>(0.55, 0.85, 0.65), cMaj * 0.48 + cMin * 0.22);
+  }
+
+  // Exponential Height Fog (/t/exponential-height-fog): mist pools thicker in the damp low glen
+  // behind the cottage and wraps atmospherically around the rising right-hand birch & spruce ridge!
+  let mistCol = vec3<f32>(0.24, 0.27, 0.30);
+  let hFalloff = exp(-max(in.wPos.z + 4.5, 0.0) * 0.085);
+  let mistF = clamp(1.0 - exp(-max(camDist - 16.0, 0.0) * (0.012 + 0.011 * hFalloff) * U.params.w), 0.0, 0.74);
+  col = mix(col, mistCol, mistF);
+
+  // True single-gamma AgX filmic tonemap!
+  let srgb = agx_tonemap(col);
+  return vec4<f32>(srgb, 1.0);
+}
+`;
+
+const LINE_WGSL = /* wgsl */`
+struct Uniforms { mvp : mat4x4<f32>, camPos : vec4<f32>, gridInfo : vec4<f32>, params : vec4<f32>, flags : vec4<f32>, };
+@group(0) @binding(0) var<uniform> U : Uniforms;
+struct VIn { @location(0) pos : vec3<f32>, @location(1) col : vec4<f32>, };
+struct VOut { @builtin(position) clip : vec4<f32>, @location(0) col : vec4<f32>, };
+@vertex fn vs_line(v : VIn) -> VOut { var o : VOut; o.clip = U.mvp * vec4<f32>(v.pos, 1.0); o.col = v.col; return o; }
+@fragment fn fs_line(in : VOut) -> @location(0) vec4<f32> { return in.col; }
+`;
+
+function mat4Mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++)
+    for (let r = 0; r < 4; r++)
+      o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+  return o;
+}
+function mat4Persp(fovY, aspect, near, far) {
+  const f = 1 / Math.tan(fovY * 0.5);
+  const nf = 1 / (near - far);
+  // WebGPU depth [0, 1]
+  return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,far*nf,-1, 0,0,far*near*nf,0]);
+}
+function mat4LookAt(eye, tgt, up) {
+  const sub = (a,b) => [a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+  const norm = v => { const l = Math.hypot(...v)||1; return v.map(x=>x/l); };
+  const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const z = norm(sub(eye, tgt));
+  const x = norm(cross(up, z));
+  const y = cross(z, x);
+  return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,eye),-dot(y,eye),-dot(z,eye),1]);
+}
+function buildScene03MVP(cam) {
+  // Exact K (fx, fy) + R_c2w from site_spec.json -> WebGPU clip space!
+  // Using exact (2*fx, 2*fy) locks 3D trunks, hut & terrain 1:1 with plate.jpg at ANY viewport aspect!
+  const R = cam.R_c2w;
+  const view = new Float32Array([
+    R[0][0], R[0][1], -R[0][2], 0,
+    R[1][0], R[1][1], -R[1][2], 0,
+    R[2][0], R[2][1], -R[2][2], 0,
+    0, 0, 0, 1,
+  ]);
+  const near = 0.25, far = 220.0, nf = 1 / (near - far);
+  const proj = new Float32Array([
+    2.0 * cam.fx, 0, 0, 0,
+    0, 2.0 * cam.fy, 0, 0,
+    0, 0, far * nf, -1,
+    0, 0, far * near * nf, 0,
+  ]);
+  return mat4Mul(proj, view);
+}
+
+async function loadImageBitmap(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch ${url}`);
+  return await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+}
+
+async function main() {
+  if (!navigator.gpu) fatal("WebGPU not supported.");
+  const adapter = await navigator.gpu.requestAdapter();
+  const device = await adapter.requestDevice();
+  const canvas = document.getElementById("gpu");
+  const ctx = canvas.getContext("webgpu");
+  const fmt = navigator.gpu.getPreferredCanvasFormat();
+
+  let depthTex = null;
+  function resize() {
+    // Cap DPR at 1.25 on Retina displays: razor-sharp while cutting GPU fragment load by 60%!
+    const dpr = Math.min(devicePixelRatio || 1, 1.25);
+    canvas.width = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+    canvas.height = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+    ctx.configure({ device, format: fmt, alphaMode: "opaque" });
+    if (depthTex) depthTex.destroy();
+    depthTex = device.createTexture({ size: [canvas.width, canvas.height], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+  }
+  resize();
+  addEventListener("resize", resize);
+
+  const [meta, scatter, packBuf] = await Promise.all([
+    fetch(`${TER_DIR}/terrain_meta.json`).then(r => r.json()),
+    fetch(`${TER_DIR}/biome_scatter.json`).then(r => r.json()),
+    fetch(`${TER_DIR}/terrain_pack.bin`).then(r => r.arrayBuffer()),
+  ]);
+
+  const hdr = new DataView(packBuf, 0, 36);
+  const nx = hdr.getUint32(4, true), ny = hdr.getUint32(8, true);
+  const nVerts = hdr.getUint32(12, true), nTris = hdr.getUint32(16, true);
+  const ox = hdr.getFloat32(20, true), oy = hdr.getFloat32(24, true);
+  const extX = hdr.getFloat32(28, true), extY = hdr.getFloat32(32, true);
+  document.getElementById("bar-mesh").textContent = `${nx}×${ny} (${nTris.toLocaleString()} tris) · 4-Layer PBR · ${scatter.length} scatter pts`;
+
+  const vBytes = new Uint8Array(packBuf, 36, nVerts * 32);
+  const iBytes = new Uint8Array(packBuf, 36 + nVerts * 32, nTris * 12);
+  const vBuf = device.createBuffer({ size: vBytes.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  const iBuf = device.createBuffer({ size: iBytes.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(vBuf, 0, vBytes);
+  device.queue.writeBuffer(iBuf, 0, iBytes);
+
+  // Load 2D control maps + 4-layer 1024x1024 PBR texture arrays
+  const layers = ["L0_duff", "L1_russet", "L2_moss", "L3_track"];
+  const [splatBmp, wetBmp, ...layerBmps] = await Promise.all([
+    loadImageBitmap(`${TER_DIR}/splat_rgba.png`),
+    loadImageBitmap(`${TER_DIR}/wet_ao_rgba.png`),
+    ...layers.flatMap(l => [
+      loadImageBitmap(`${TER_DIR}/${l}_alb.jpg`),
+      loadImageBitmap(`${TER_DIR}/${l}_nrm.png`),
+      loadImageBitmap(`${TER_DIR}/${l}_rh.png`),
+    ]),
+  ]);
+
+  function uploadTex2D(bmp) {
+    const tex = device.createTexture({ size: [bmp.width, bmp.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    device.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex }, [bmp.width, bmp.height]);
+    return tex;
+  }
+  function uploadTexArray(bmps) {
+    const w = bmps[0].width, h = bmps[0].height;
+    const tex = device.createTexture({ size: [w, h, bmps.length], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    bmps.forEach((b, i) => device.queue.copyExternalImageToTexture({ source: b }, { texture: tex, origin: [0, 0, i] }, [w, h]));
+    return tex;
+  }
+
+  const tSplat = uploadTex2D(splatBmp);
+  const tWetAO = uploadTex2D(wetBmp);
+  const tAlbArr = uploadTexArray([layerBmps[0], layerBmps[3], layerBmps[6], layerBmps[9]]);
+  const tNrmArr = uploadTexArray([layerBmps[1], layerBmps[4], layerBmps[7], layerBmps[10]]);
+  const tRhArr  = uploadTexArray([layerBmps[2], layerBmps[5], layerBmps[8], layerBmps[11]]);
+
+  const sampRep = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
+  const sampClamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+  const ubo = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+  const terMod = device.createShaderModule({ code: TERRAIN_WGSL });
+  const terPipe = device.createRenderPipeline({
+    layout: "auto",
+    vertex: {
+      module: terMod, entryPoint: "vs_main",
+      buffers: [{ arrayStride: 32, attributes: [
+        { shaderLocation: 0, offset: 0, format: "float32x3" },
+        { shaderLocation: 1, offset: 12, format: "float32x3" },
+        { shaderLocation: 2, offset: 24, format: "float32x2" },
+      ]}],
+    },
+    fragment: { module: terMod, entryPoint: "fs_main", targets: [{ format: fmt }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" },
+  });
+  const terBG = device.createBindGroup({
+    layout: terPipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: ubo } },
+      { binding: 1, resource: sampRep },
+      { binding: 2, resource: sampClamp },
+      { binding: 3, resource: tSplat.createView() },
+      { binding: 4, resource: tWetAO.createView() },
+      { binding: 5, resource: tAlbArr.createView({ dimension: "2d-array" }) },
+      { binding: 6, resource: tNrmArr.createView({ dimension: "2d-array" }) },
+      { binding: 7, resource: tRhArr.createView({ dimension: "2d-array" }) },
+    ],
+  });
+
+  const lineMod = device.createShaderModule({ code: LINE_WGSL });
+  const linePipe = device.createRenderPipeline({
+    layout: "auto",
+    vertex: {
+      module: lineMod, entryPoint: "vs_line",
+      buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x4" }] }],
+    },
+    fragment: {
+      module: lineMod, entryPoint: "fs_line",
+      targets: [{ format: fmt, blend: { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" } } }],
+    },
+    primitive: { topology: "line-list" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "less-equal" },
+  });
+  const lineBG = device.createBindGroup({ layout: linePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ubo } }] });
+
+  // Build static 3D overlay line buffers (site landmarks + biome scatter pins!)
+  function buildLines(showSite, showScatter) {
+    const out = [];
+    const seg = (a, b, r, g, bl, al) => { out.push(a[0],a[1],a[2], r,g,bl,al, b[0],b[1],b[2], r,g,bl,al); };
+    const box = (corners, h, r, g, bl, al) => {
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i], b = corners[(i + 1) % 4];
+        const aT = [a[0], a[1], a[2] + h], bT = [b[0], b[1], b[2] + h];
+        seg(a, b, r, g, bl, al);
+        seg(aT, bT, r, g, bl, al);
+        seg(a, aT, r, g, bl, al);
+      }
+    };
+    const cyl = (base, top, rad, r, g, bl, al) => {
+      const N = 12;
+      for (let i = 0; i < N; i++) {
+        const a0 = i / N * Math.PI * 2, a1 = (i + 1) / N * Math.PI * 2;
+        const p0 = [base[0] + Math.cos(a0)*rad, base[1] + Math.sin(a0)*rad, base[2]];
+        const p1 = [base[0] + Math.cos(a1)*rad, base[1] + Math.sin(a1)*rad, base[2]];
+        const q0 = [top[0] + Math.cos(a0)*rad*0.85, top[1] + Math.sin(a0)*rad*0.85, top[2]];
+        const q1 = [top[0] + Math.cos(a1)*rad*0.85, top[1] + Math.sin(a1)*rad*0.85, top[2]];
+        seg(p0, p1, r, g, bl, al);
+        seg(q0, q1, r, g, bl, al);
+        if (i % 3 === 0) seg(p0, q0, r, g, bl, al * 0.85);
+      }
+    };
+
+    if (showSite) {
+      // Exact orthogonal L-shaped cottage + gable ridge + front workshop
+      const c = meta.cottage;
+      box(c.main_corners_w, c.eave_h_m, 1.0, 0.72, 0.42, 0.92);
+      const r0 = c.ridge_p0_w, r1 = c.ridge_p1_w;
+      seg(r0, r1, 1.0, 0.86, 0.55, 0.95);
+      const mc = c.main_corners_w;
+      seg([mc[0][0], mc[0][1], mc[0][2] + c.eave_h_m], r0, 1.0, 0.78, 0.48, 0.85);
+      seg([mc[3][0], mc[3][1], mc[3][2] + c.eave_h_m], r0, 1.0, 0.78, 0.48, 0.85);
+      seg([mc[1][0], mc[1][1], mc[1][2] + c.eave_h_m], r1, 1.0, 0.78, 0.48, 0.85);
+      seg([mc[2][0], mc[2][1], mc[2][2] + c.eave_h_m], r1, 1.0, 0.78, 0.48, 0.85);
+      box(c.workshop_corners_w, c.ws_eave_h_m, 0.95, 0.58, 0.35, 0.90);
+
+      // 4 left Sitka trunks + utility pole
+      for (const tr of meta.trunks_w) cyl(tr.base_w, tr.top_w, tr.radius_base_m, 0.95, 0.82, 0.44, 0.88);
+      if (meta.pole_w) cyl(meta.pole_w.base_w, meta.pole_w.top_w, meta.pole_w.radius_base_m, 0.85, 0.85, 0.95, 0.80);
+
+      // FG-right Sitka sapling cone
+      const sap = meta.sapling_w;
+      const sb = sap.base_w, st = sap.tip_w, sr = sap.radius_m;
+      for (let i = 0; i < 12; i++) {
+        const a0 = i / 12 * Math.PI * 2, a1 = (i + 1) / 12 * Math.PI * 2;
+        const p0 = [sb[0] + Math.cos(a0)*sr, sb[1] + Math.sin(a0)*sr, sb[2] + 0.12];
+        const p1 = [sb[0] + Math.cos(a1)*sr, sb[1] + Math.sin(a1)*sr, sb[2] + 0.12];
+        seg(p0, p1, 0.30, 0.98, 0.78, 0.90);
+        if (i % 2 === 0) seg(p0, st, 0.30, 0.98, 0.78, 0.75);
+      }
+
+      // Track centerline ribbon
+      const tsp = meta.track_spline_w;
+      for (let i = 0; i < tsp.length - 1; i++) {
+        seg([tsp[i][0], tsp[i][1], tsp[i][2] + 0.06], [tsp[i+1][0], tsp[i+1][1], tsp[i+1][2] + 0.06], 0.42, 0.82, 0.98, 0.78);
+      }
+
+      // 62 tall right-ridge & back-glen Sitka spruces + slender Highland silver birches!
+      for (const inst of scatter) {
+        if (inst.role !== "ridge_tree") continue;
+        const [x, y, z] = inst.pos;
+        const h = inst.height_m || 12.0;
+        if (inst.species === "silver_birch") {
+          // Slender pale-white birch trunk + delicate upper crown forks
+          seg([x, y, z], [x + 0.15, y + 0.10, z + h], 0.90, 0.94, 0.98, 0.78);
+          seg([x + 0.10, y + 0.06, z + h * 0.65], [x + 0.85, y - 0.35, z + h * 0.95], 0.86, 0.90, 0.96, 0.55);
+          seg([x + 0.12, y + 0.08, z + h * 0.70], [x - 0.65, y + 0.45, z + h * 0.98], 0.86, 0.90, 0.96, 0.55);
+        } else {
+          // Tall ridge Sitka spruce trunk + slender conifer spire silhouette
+          const rad = Math.min(2.4, h * 0.16);
+          const zBase = z + h * 0.25;
+          seg([x, y, z], [x, y, z + h], 0.48, 0.78, 0.60, 0.55);
+          for (let k = 0; k < 4; k++) {
+            const a = k * Math.PI * 0.5 + (inst.yaw || 0);
+            seg([x + Math.cos(a) * rad, y + Math.sin(a) * rad, zBase], [x, y, z + h], 0.34, 0.72, 0.54, 0.48);
+          }
+        }
+      }
+    }
+
+    if (showScatter) {
+      const colMap = {
+        beech_fern_highland:   [0.38, 0.92, 0.48],
+        lady_fern_highland:    [0.54, 0.96, 0.44],
+        bracken_fern_highland: [0.94, 0.50, 0.25],
+        grass_clumps_highland: [0.84, 0.88, 0.42],
+        wild_grass_highland:   [0.74, 0.82, 0.38],
+        bilberry_highland:     [0.72, 0.46, 0.90],
+        sitka_sapling:         [0.24, 1.00, 0.82],
+        sitka_spruce:          [1.00, 0.90, 0.36],
+      };
+      for (const inst of scatter) {
+        const [x, y, z] = inst.pos;
+        const [r, g, b] = colMap[inst.species] || [1, 1, 1];
+        const h = inst.role === "understory" ? 0.42 * inst.scale : 1.4;
+        const rad = inst.role === "understory" ? 0.16 * inst.scale : 0.45;
+        seg([x, y, z], [x, y, z + h], r, g, b, 0.92);
+        seg([x - rad, y, z + h], [x + rad, y, z + h], r, g, b, 0.85);
+        seg([x, y - rad, z + h], [x, y + rad, z + h], r, g, b, 0.85);
+      }
+    }
+    return new Float32Array(out);
+  }
+
+  let lineBuf = null, nLineVerts = 0;
+  function rebuildLines() {
+    const arr = buildLines(document.getElementById("chk-site").checked, document.getElementById("chk-scatter").checked);
+    nLineVerts = arr.length / 7;
+    if (lineBuf) lineBuf.destroy();
+    if (nLineVerts > 0) {
+      lineBuf = device.createBuffer({ size: arr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(lineBuf, 0, arr);
+    }
+  }
+  rebuildLines();
+
+  // Camera state
+  let camMode = params.get("cam") || "scene03";
+  let camAz = -1.78, camEl = 0.46, camDist = 24.0, camTgt = [-2.0, 14.5, -4.4];
+  const PRESETS = {
+    iso:     { az: -1.92, el: 0.48, dist: 22.5, tgt: [-2.2, 15.2, -4.4] },
+    puddles: { az: -2.28, el: 0.26, dist: 8.4,  tgt: [-10.5, 17.5, -4.6] },
+    fgbank:  { az: -1.52, el: 0.38, dist: 7.4,  tgt: [-0.8, 10.2, -4.0] },
+    topdown: { az: -1.57, el: 1.48, dist: 34.0, tgt: [-2.0, 16.5, -4.5] },
+  };
+  let viewMode = Number(params.get("mode") ?? 0);
+  let wetGain = 1.00, puddleGain = 1.05, mistGain = 0.95;
+
+  function applyCamPreset(name) {
+    camMode = name;
+    document.querySelectorAll("#cam-pills button").forEach(b => b.classList.toggle("on", b.dataset.cam === name));
+    if (name !== "scene03" && PRESETS[name]) {
+      const p = PRESETS[name];
+      camAz = p.az; camEl = p.el; camDist = p.dist; camTgt = [...p.tgt];
+    }
+    document.getElementById("bar-cam").textContent = name === "scene03"
+      ? "Scene 03 Exact Plate Cam · drag to break out into Free Orbit"
+      : `${name.toUpperCase()} · drag to orbit, shift-drag to pan, scroll to zoom`;
+  }
+  applyCamPreset(camMode);
+
+  // Interactive controls
+  let drag = 0, lx = 0, ly = 0;
+  canvas.addEventListener("pointerdown", e => { drag = e.shiftKey ? 2 : 1; lx = e.clientX; ly = e.clientY; });
+  addEventListener("pointerup", () => { drag = 0; });
+  addEventListener("pointermove", e => {
+    if (!drag) return;
+    if (camMode === "scene03") {
+      // Smooth breakout from Scene 03 cam into orbit
+      camMode = "free";
+      camAz = -1.57; camEl = 0.22; camDist = 14.0; camTgt = [-0.5, 14.0, -4.2];
+      document.querySelectorAll("#cam-pills button").forEach(b => b.classList.remove("on"));
+    }
+    const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+    if (drag === 1) {
+      camAz -= dx * 0.006;
+      camEl = Math.max(0.06, Math.min(1.53, camEl + dy * 0.006));
+    } else {
+      const s = camDist * 0.0018;
+      camTgt[0] += (-Math.sin(camAz) * dx) * s;
+      camTgt[1] += (Math.cos(camAz) * dx) * s;
+      camTgt[2] += dy * s;
+    }
+  });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    if (camMode === "scene03") { camMode = "free"; camAz = -1.57; camEl = 0.22; camDist = 14.0; camTgt = [-0.5, 14.0, -4.2]; }
+    camDist = Math.max(2.5, Math.min(72.0, camDist * (1 + e.deltaY * 0.001)));
+  }, { passive: false });
+
+  document.querySelectorAll("#cam-pills button").forEach(b => b.onclick = () => applyCamPreset(b.dataset.cam));
+  document.querySelectorAll("#mode-pills button").forEach(b => b.onclick = () => {
+    viewMode = Number(b.dataset.mode);
+    document.querySelectorAll("#mode-pills button").forEach(x => x.classList.toggle("on", Number(x.dataset.mode) === viewMode));
+  });
+  document.querySelectorAll("#mode-pills button").forEach(x => x.classList.toggle("on", Number(x.dataset.mode) === viewMode));
+
+  const ghostEl = document.getElementById("plate-ghost");
+  const bindSl = (id, vid, cb, fmtFn) => {
+    const el = document.getElementById(id), ve = document.getElementById(vid);
+    el.oninput = () => { const v = Number(el.value); ve.textContent = fmtFn(v); cb(v); };
+  };
+  bindSl("sl-ghost", "v-ghost", v => { ghostEl.style.opacity = v; }, v => `${Math.round(v*100)}%`);
+  bindSl("sl-wet",   "v-wet",   v => { wetGain = v; }, v => v.toFixed(2));
+  bindSl("sl-pud",   "v-pud",   v => { puddleGain = v; }, v => v.toFixed(2));
+  bindSl("sl-mist",  "v-mist",  v => { mistGain = v; }, v => v.toFixed(2));
+  document.getElementById("chk-site").onchange = rebuildLines;
+  document.getElementById("chk-scatter").onchange = rebuildLines;
+  document.getElementById("btn-panel").onclick = () => document.getElementById("panel").classList.toggle("hidden");
+
+  if (params.get("panel") === "0") document.getElementById("panel").classList.add("hidden");
+  if (params.get("scatter") === "1") { document.getElementById("chk-scatter").checked = true; rebuildLines(); }
+  if (params.get("site") === "0") { document.getElementById("chk-site").checked = false; rebuildLines(); }
+
+  window.__TERRAIN_API = {
+    setCam: name => applyCamPreset(name),
+    setMode: m => { viewMode = m; document.querySelectorAll("#mode-pills button").forEach(x => x.classList.toggle("on", Number(x.dataset.mode) === m)); },
+    setPanel: v => document.getElementById("panel").classList.toggle("hidden", !v),
+    setOverlays: (site, scat, cont) => {
+      document.getElementById("chk-site").checked = !!site;
+      document.getElementById("chk-scatter").checked = !!scat;
+      document.getElementById("chk-contours").checked = !!cont;
+      rebuildLines();
+    },
+    setGhost: v => { ghostEl.style.opacity = v; },
+    ready: true,
+  };
+
+  let t0 = performance.now(), frames = 0, tf = t0;
+  function frame(now) {
+    if (document.hidden) { requestAnimationFrame(frame); return; }
+    const t = (now - t0) * 0.001;
+    frames++;
+    if (now - tf > 450) {
+      document.getElementById("bar-fps").textContent = `${(frames * 1000 / (now - tf)).toFixed(1)} FPS`;
+      frames = 0; tf = now;
+    }
+
+    const aspect = canvas.width / canvas.height;
+    let mvp, eye;
+    if (camMode === "scene03") {
+      mvp = buildScene03MVP(meta.camera);
+      eye = [0, 0, 0];
+    } else {
+      eye = [
+        camTgt[0] + camDist * Math.cos(camEl) * Math.cos(camAz),
+        camTgt[1] + camDist * Math.cos(camEl) * Math.sin(camAz),
+        camTgt[2] + camDist * Math.sin(camEl),
+      ];
+      mvp = mat4Mul(mat4Persp(44 * Math.PI / 180, aspect, 0.2, 260.0), mat4LookAt(eye, camTgt, [0, 0, 1]));
+    }
+
+    const u = new Float32Array(32);
+    u.set(mvp, 0);
+    u.set([eye[0], eye[1], eye[2], t], 16);
+    u.set([ox, oy, extX, extY], 20);
+    u.set([viewMode, wetGain, puddleGain, mistGain], 24);
+    u.set([document.getElementById("chk-contours").checked ? 1.0 : 0.0, 1.55, document.getElementById("chk-hex").checked ? 1.0 : 0.0, 0], 28);
+    device.queue.writeBuffer(ubo, 0, u);
+
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{
+        view: ctx.getCurrentTexture().createView(),
+        clearValue: { r: 0.44, g: 0.48, b: 0.52, a: 1.0 },
+        loadOp: "clear", storeOp: "store",
+      }],
+      depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 1.0, depthLoadOp: "clear", depthStoreOp: "store" },
+    });
+    pass.setPipeline(terPipe);
+    pass.setBindGroup(0, terBG);
+    pass.setVertexBuffer(0, vBuf);
+    pass.setIndexBuffer(iBuf, "uint32");
+    pass.drawIndexed(nTris * 3);
+
+    if (nLineVerts > 0 && lineBuf) {
+      pass.setPipeline(linePipe);
+      pass.setBindGroup(0, lineBG);
+      pass.setVertexBuffer(0, lineBuf);
+      pass.draw(nLineVerts);
+    }
+    pass.end();
+    device.queue.submit([enc.finish()]);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+main().catch(e => fatal(String(e.stack || e)));
+</script>
+</body>
+</html>

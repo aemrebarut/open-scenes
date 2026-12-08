@@ -1,0 +1,16 @@
+{
+ "mode": "arc",
+ "xc": 3.5,
+ "zc": 4.2,
+ "radius": 6.5,
+ "y": -2.35,
+ "yaw_deg": [
+  -76,
+  84
+ ],
+ "dip_deg": -8.5,
+ "edge_deg": 69,
+ "core_deg": 60,
+ "beam": "dipped",
+ "soft_size": 0.22
+}

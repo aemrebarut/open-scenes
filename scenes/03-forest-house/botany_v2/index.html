@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Botany V2 — Hillclimbing Lab & Real-Photo Showdown</title>
+<style>
+  :root { --bg:#0d100e; --card:#151a16; --border:#273228; --ink:#e8efe7; --muted:#95a894; --accent:#8cd977; --warn:#e8a454; --bad:#e56b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; padding:22px; }
+  header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-end; gap:16px; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:18px; }
+  h1 { margin:0; font-size:20px; letter-spacing:-0.01em; }
+  .sub { color:var(--muted); font-size:13px; margin-top:4px; }
+  .pill { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#1c2a1d; color:var(--accent); border:1px solid #355436; text-decoration:none; }
+  .pill:hover { background:#274028; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; align-items:center; }
+  .btn { background:var(--card); color:var(--ink); border:1px solid var(--border); padding:6px 12px; border-radius:6px; cursor:pointer; font-size:12px; }
+  .btn.active { background:#233724; border-color:var(--accent); color:var(--accent); }
+  .compare { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:22px; }
+  .panel { background:var(--card); border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+  .panel-head { display:flex; justify-content:space-between; align-items:center; padding:8px 12px; border-bottom:1px solid var(--border); font-size:12px; }
+  .zoom-wrap { position:relative; aspect-ratio:1/1; overflow:hidden; cursor:crosshair; background:#090b09; }
+  .zoom-wrap img { width:100%; height:100%; object-fit:cover; transform-origin:0 0; transition:transform 0.04s linear; display:block; }
+  .strip-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:8px; overflow:hidden; cursor:pointer; }
+  .card.selected { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .card img { width:100%; aspect-ratio:1/1; object-fit:cover; display:block; }
+  .card-body { padding:8px 10px; font-size:12px; }
+  .score { font-family:ui-monospace,monospace; font-weight:700; }
+  .score.good { color:var(--accent); }
+  .score.mid { color:var(--warn); }
+  .score.bad { color:var(--bad); }
+  .meta { color:var(--muted); font-size:11px; margin-top:3px; line-height:1.35; }
+  h2 { font-size:15px; margin:20px 0 10px; color:#c8ddc5; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Botany V2 · <i>Dryopteris dilatata</i> (Broad Buckler Fern) Hillclimbing Lab</h1>
+    <div class="sub">Hover either panel for synced 4× macro inspection · Click any generation or real wild UK photo below to compare side-by-side</div>
+  </div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+    <a class="pill" href="/botany_v2_probe.html?gen=gen18b_pinna3d_truecam_crown&atlas=atlas_v9_hires_pinna16&mesh=fern_v9.bot4" target="_blank">Launch Live 60 Hz WebGPU (Gen 18b Champion)</a>
+    <a class="pill" href="/botany_v2_probe.html?gen=gen18b_pinna3d_truecam_crown&atlas=atlas_v9_hires_pinna16&mesh=fern_v9.bot4&drone=1" target="_blank">Live WebGPU + Treezify Drone Downwash</a>
+  </div>
+</header>
+
+<div class="controls">
+  <span style="font-size:12px; color:var(--muted);">View:</span>
+  <button class="btn active" data-view="macro_top.png">Macro Top</button>
+  <button class="btn" data-view="hero_woodland.png">Woodland Hero</button>
+  <button class="btn" data-view="macro_edge_on.png">Edge-On 3D</button>
+  <button class="btn" data-view="macro_backlight.png">Backlight</button>
+  <button class="btn" data-view="macro_stipe_ramenta.png">Stipe & Ramenta</button>
+  <span style="margin-left:12px; font-size:12px; color:var(--muted);">Zoom:</span>
+  <button class="btn active" data-zoom="1">1×</button>
+  <button class="btn" data-zoom="2.5">2.5×</button>
+  <button class="btn" data-zoom="4">4×</button>
+</div>
+
+<div class="compare">
+  <div class="panel">
+    <div class="panel-head"><strong id="left-title">Candidate</strong><span id="left-score" class="score"></span></div>
+    <div class="zoom-wrap" id="wrap-left"><img id="img-left" src="" alt="Candidate" /></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><strong id="right-title">Real Wild UK Reference</strong><span id="right-score" class="score good">REAL PHOTO</span></div>
+    <div class="zoom-wrap" id="wrap-right"><img id="img-right" src="" alt="Real Photo" /></div>
+  </div>
+</div>
+
+<h2>Hillclimbing Generations (Old Failures → Gen 08a → Quixel Megascans → Gen 18b Champion)</h2>
+<div class="strip-grid" id="gen-grid"></div>
+
+<h2>Real Wild UK / Scotland <i>Dryopteris dilatata</i> Reference Photos (Right Panel)</h2>
+<div class="strip-grid" id="ref-grid"></div>
+
+<script>
+const BASE = "/scenes/03-forest-house/botany_v2";
+const GENS = [
+  { id:"bad_old_comb", label:"OLD v1 Comb Failure", fixedImg:`${BASE}/validation_fixtures/bad_04_mechanical_comb.jpg`, note:"Old generator: identical stamped pills, score 0.14 (capped)" },
+  { id:"bad_old_origami", label:"OLD v1 Origami Failure", fixedImg:`${BASE}/validation_fixtures/bad_05_v2_origami_fern.png`, note:"Old studio: 3-vert flat zigzag strips, score 0.14 (capped)" },
+  { id:"gen01_v2_initial", label:"Gen 01 · V2 Initial", note:"4K 16-archetype dichotomous venation + RMF capped stems" },
+  { id:"gen05_atlas_v3_rnm_patina", label:"Gen 05 · RNM + Epidermal Patina", note:"Heitz-Neyret epidermal micro-patina + RNM detail normals (edge-on 0.74)" },
+  { id:"gen08a_runions36_ukhdri_cc0floor", label:"Gen 08a · Runions 36 + UK HDRI (Prev Incumbent)", note:"Promoted 0.4201 train / 0.4071 val — all 3 macros broke out of cap, hero mushy overlap" },
+  { id:"ref_quixel_lady_fern", label:"Quixel Megascans · Lady Fern (CG Bar)", note:"Gold-standard Megascans asset on exact same UK HDRI + CC0 floor: 0.3602 train / 0.3388 val" },
+  { id:"gen11b_whole_frond_real_donor", label:"Gen 11b · Whole-Frond Real Donor", note:"Beat Quixel (0.3729 / raw 0.6536), macro_top 0.8055 (dino 0.997)" },
+  { id:"gen15a_pinna3d_puregreen_woodland", label:"Gen 15a · Pinna-3D Zero-Outline", note:"First hero_woodland breakout (0.7912, flags=[]) + macro_top 0.7638 (flags=[])" },
+  { id:"gen19b_pinna3d_proc_champion", label:"Gen 19b · Pure Procedural Pinna-3D (Mech A)", note:"100% pure procedural (ZERO donor pixels!): smooth tapered lobes + dichotomous veins, edge-on 0.76" },
+  { id:"gen18b_pinna3d_truecam_crown", label:"Gen 18b · Pinna-3D Champion (PROMOTED!)", note:"PROMOTED INCUMBENT: 0.5127 train / 0.5045 val (raw 0.7811 / 0.7531), hero 0.9204 (VLM 7/7!), edge-on 0.8035, 60 Hz WebGPU!" },
+];
+const REFS = [
+  { id:"donor_03", label:"Real UK Wild (Donor 03)", img:`${BASE}/donor_refs/donor_03_378314728.jpg` },
+  { id:"dd_val_07_p0", label:"Real UK Macro (dd_val_07_p0)", img:`${BASE}/dataset/val_promote/dd_val_07_p0.jpg` },
+  { id:"dd_val_08_p0", label:"Real UK Frond (dd_val_08_p0)", img:`${BASE}/dataset/val_promote/dd_val_08_p0.jpg` },
+  { id:"dd_val_03_p0", label:"Real UK Rosette (dd_val_03_p0)", img:`${BASE}/dataset/val_promote/dd_val_03_p0.jpg` },
+  { id:"dd_tra_15_p0", label:"Real UK Pinnae (dd_tra_15_p0)", img:`${BASE}/dataset/train/dd_tra_15_p0.jpg` },
+  { id:"dd_val_13_p0", label:"Real UK Ramenta (dd_val_13_p0)", img:`${BASE}/dataset/anatomical_refs/dd_val_13_p0.jpg` },
+];
+
+let curView = "macro_top.png";
+let curGen = GENS[GENS.length - 1];
+let curRef = REFS[0];
+let zoom = 1;
+let histMap = {};
+
+function renderComparison() {
+  const srcL = curGen.fixedImg || `${BASE}/runs/${curGen.id}/${curView}`;
+  document.getElementById("img-left").src = srcL;
+  document.getElementById("left-title").textContent = `${curGen.label} · ${curGen.fixedImg ? "fixture" : curView.replace(".png","")}`;
+  const h = histMap[curGen.id];
+  const scEl = document.getElementById("left-score");
+  if (h) {
+    scEl.textContent = `train ${h.train.score.toFixed(3)} (raw ${h.train.raw_score.toFixed(3)}) | val ${h.val_promote.score.toFixed(3)}`;
+    scEl.className = "score " + (h.val_promote.score >= 0.55 ? "good" : h.val_promote.score >= 0.25 ? "mid" : "bad");
+  } else {
+    scEl.textContent = curGen.fixedImg ? "0.140 (capped)" : "";
+    scEl.className = "score bad";
+  }
+  document.getElementById("img-right").src = curRef.img;
+  document.getElementById("right-title").textContent = curRef.label;
+}
+
+function buildGrids() {
+  const gEl = document.getElementById("gen-grid");
+  gEl.innerHTML = "";
+  GENS.forEach(g => {
+    const c = document.createElement("div");
+    c.className = "card" + (g.id === curGen.id ? " selected" : "");
+    const h = histMap[g.id];
+    const sc = h ? `val ${h.val_promote.score.toFixed(3)} / raw ${h.val_promote.raw_score.toFixed(3)}` : (g.fixedImg ? "0.140 (capped)" : "pending");
+    c.innerHTML = `<img src="${g.fixedImg || `${BASE}/runs/${g.id}/${curView}`}" loading="lazy"><div class="card-body"><div><strong>${g.label}</strong></div><div class="score ${h && h.val_promote.score>=0.5?'good':h?'mid':'bad'}">${sc}</div><div class="meta">${g.note}</div></div>`;
+    c.onclick = () => { curGen = g; buildGrids(); renderComparison(); };
+    gEl.appendChild(c);
+  });
+
+  const rEl = document.getElementById("ref-grid");
+  rEl.innerHTML = "";
+  REFS.forEach(r => {
+    const c = document.createElement("div");
+    c.className = "card" + (r.id === curRef.id ? " selected" : "");
+    c.innerHTML = `<img src="${r.img}" loading="lazy"><div class="card-body"><strong>${r.label}</strong></div>`;
+    c.onclick = () => { curRef = r; buildGrids(); renderComparison(); };
+    rEl.appendChild(c);
+  });
+}
+
+document.querySelectorAll("button[data-view]").forEach(b => {
+  b.onclick = () => {
+    curView = b.dataset.view;
+    document.querySelectorAll("button[data-view]").forEach(x => x.classList.toggle("active", x === b));
+    buildGrids(); renderComparison();
+  };
+});
+document.querySelectorAll("button[data-zoom]").forEach(b => {
+  b.onclick = () => {
+    zoom = parseFloat(b.dataset.zoom);
+    document.querySelectorAll("button[data-zoom]").forEach(x => x.classList.toggle("active", x === b));
+    if (zoom === 1) {
+      document.getElementById("img-left").style.transform = "";
+      document.getElementById("img-right").style.transform = "";
+    }
+  };
+});
+
+function syncHover(ev, wrap) {
+  if (zoom <= 1) return;
+  const r = wrap.getBoundingClientRect();
+  const fx = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+  const fy = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+  const tx = -(fx * (zoom - 1) * 100);
+  const ty = -(fy * (zoom - 1) * 100);
+  const tr = `translate(${tx}%, ${ty}%) scale(${zoom})`;
+  document.getElementById("img-left").style.transform = tr;
+  document.getElementById("img-right").style.transform = tr;
+}
+["wrap-left", "wrap-right"].forEach(id => {
+  const el = document.getElementById(id);
+  el.onmousemove = ev => syncHover(ev, el);
+  el.onmouseleave = () => { if (zoom <= 1) return; };
+});
+
+fetch(`${BASE}/hillclimb_history.json`).then(r => r.ok ? r.json() : null).then(d => {
+  if (d && d.generations) d.generations.forEach(g => { histMap[g.gen] = g; });
+  buildGrids(); renderComparison();
+}).catch(() => { buildGrids(); renderComparison(); });
+</script>
+</body>
+</html>

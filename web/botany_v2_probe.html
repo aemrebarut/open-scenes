@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Botany V2 — Live 60 Hz WebGPU (Pinna-3D BOT4-UV + Treezify Hierarchical Wind & Drone Downwash)</title>
+<style>
+  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#0d120c; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#e6efe2; }
+  canvas { width:100%; height:100%; display:block; }
+  #hud { position:fixed; top:12px; left:12px; background:rgba(10,15,10,0.84); backdrop-filter:blur(8px); border:1px solid rgba(180,220,160,0.22); border-radius:8px; padding:10px 14px; font-size:12px; line-height:1.5; max-width:380px; }
+  #hud h1 { margin:0 0 6px; font-size:13px; color:#b7e49c; letter-spacing:0.03em; }
+  .btns { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  button { background:#1d2b1c; color:#d8ecd0; border:1px solid #486943; border-radius:4px; padding:4px 8px; font:inherit; font-size:11px; cursor:pointer; }
+  button:hover, button.active { background:#355632; border-color:#8fd17b; }
+  button.drone-on { background:#4b3519; border-color:#e5a94c; color:#ffe6b8; }
+  #err { color:#ff8080; white-space:pre-wrap; margin-top:6px; }
+</style>
+</head>
+<body>
+<canvas id="gpu"></canvas>
+<div id="hud">
+  <h1>BOTANY V2 · WEBGPU 60 Hz + TREEZIFY WIND</h1>
+  <div id="stats">Loading 4K PBR atlas + BOT4 mesh...</div>
+  <div class="btns">
+    <button data-cam="hero" class="active">Hero</button>
+    <button data-cam="macro">Macro Top</button>
+    <button data-cam="edge">Edge-On 3D</button>
+    <button data-cam="back">Backlight</button>
+    <button id="btn-wind" class="active">Wind: Woodland</button>
+    <button id="btn-drone">Drone Downwash: OFF</button>
+  </div>
+  <div id="err"></div>
+</div>
+<script type="module">
+const params = new URLSearchParams(location.search);
+const GEN = params.get("gen") || "gen18b_pinna3d_truecam_crown";
+const ATLAS = params.get("atlas") || "atlas_v9_hires_pinna16";
+const MESH = params.get("mesh") || "fern_v9.bot4";
+const BASE = `/scenes/03-forest-house/botany_v2`;
+
+const statsEl = document.getElementById("stats");
+const errEl = document.getElementById("err");
+const canvas = document.getElementById("gpu");
+
+// =============================================================================
+// WGSL: Reverse-Z + Wyman-McGuire Hashed Alpha + OpenPBR Two-Sided + Charlie Sheen
+//       + Continuous 3D World Patina + AgX + Treezify-Inspired 4-Level Hierarchical Wind
+//       & Moving Point-Effector (Flying Drone Rotor Downwash Vortex)
+// =============================================================================
+const WGSL = /* wgsl */`
+struct Uniforms {
+  mvp      : mat4x4<f32>,
+  camPos   : vec4<f32>,
+  sunDir   : vec4<f32>,
+  sunCol   : vec4<f32>,
+  params   : vec4<f32>, // x=time, y=windStrength, z=translucency, w=exposure
+  dronePos : vec4<f32>, // xyz=drone rotor position (m), w=downwash strength (0=off, 1=active)
+};
+@group(0) @binding(0) var<uniform> U : Uniforms;
+@group(0) @binding(1) var samp : sampler;
+@group(0) @binding(2) var tAlbTop : texture_2d<f32>;
+@group(0) @binding(3) var tAlbBot : texture_2d<f32>;
+@group(0) @binding(4) var tNrmTop : texture_2d<f32>;
+@group(0) @binding(5) var tNrmBot : texture_2d<f32>;
+@group(0) @binding(6) var tRghTop : texture_2d<f32>;
+@group(0) @binding(7) var tThick  : texture_2d<f32>;
+@group(0) @binding(8) var tAlpha  : texture_2d<f32>;
+
+struct VSIn {
+  @location(0) pos : vec3<f32>,
+  @location(1) nrm : vec3<f32>,
+  @location(2) uv  : vec2<f32>,
+  @location(3) col : vec4<f32>, // rgb=tint, a=matId (0=leaf, 1=stem)
+};
+struct VSOut {
+  @builtin(position) clip : vec4<f32>,
+  @location(0) wPos : vec3<f32>,
+  @location(1) wNrm : vec3<f32>,
+  @location(2) uv   : vec2<f32>,
+  @location(3) col  : vec4<f32>,
+};
+
+@vertex fn vs_main(v : VSIn) -> VSOut {
+  var o : VSOut;
+  let t = U.params.x;
+  let windAmt = U.params.y;
+  let isLeaf = v.col.a < 0.5;
+
+  // Treezify-inspired 4-Level Hierarchical Wind (anchored strictly at crown rhizome z=0, r=0!)
+  let rad = length(v.pos.xy);
+  let flex = clamp(rad * 1.45 + v.pos.z * 1.20, 0.0, 1.35);
+  let flex2 = flex * flex;
+  let wDir = normalize(vec2<f32>(0.82, 0.57));
+
+  // Level 1: Directional woodland gust (low-freq ambient bending of whole frond arch)
+  let gust = 0.60 + 0.40 * sin(t * 0.72 + dot(v.pos.xy, wDir) * 1.6);
+  let l1 = (sin(t * 1.35 + rad * 1.8) * 0.016 + 0.010 * gust) * flex2 * windAmt;
+  // Level 2: Rachis traveling flexural wave
+  let l2 = sin(t * 2.85 - rad * 5.2 + v.pos.y * 3.1) * 0.007 * flex2 * windAmt;
+  // Level 3: Independent 3D pinna flutter
+  let l3 = select(0.0, sin(t * 6.4 + v.pos.x * 16.0 + v.pos.y * 14.0) * 0.0032 * flex * windAmt, isLeaf);
+  // Level 4: High-frequency pinnule tip micro-shiver
+  let l4 = select(0.0, sin(t * 13.5 + v.pos.x * 38.0 - v.pos.z * 28.0) * 0.0012 * flex * windAmt, isLeaf);
+
+  var disp = vec3<f32>(
+    wDir.x * (l1 + l2) + l3,
+    wDir.y * (l1 + l2) + l3 * 0.65,
+    -abs(l1) * 0.38 + l2 * 0.35 + l4
+  );
+
+  // Treezify POINT_EFFECTOR_GROUP analog: Moving Flying-Drone Rotor Downwash Vortex!
+  if (U.dronePos.w > 0.001) {
+    let toV = v.pos - U.dronePos.xyz;
+    let hDist = length(toV.xy);
+    let vDist = max(0.05, U.dronePos.z - v.pos.z);
+    let coneR = 0.34 + 0.35 * vDist;
+    let falloff = exp(-(hDist * hDist) / (coneR * coneR)) * exp(-vDist * 0.85) * U.dronePos.w;
+    let radOut = select(vec2<f32>(1.0, 0.0), normalize(toV.xy), hDist > 1e-4);
+    let swirl = vec2<f32>(-radOut.y, radOut.x);
+    let rotorBuzz = 0.78 + 0.22 * sin(t * 42.0 - hDist * 18.0);
+    let push = falloff * flex * rotorBuzz;
+    disp += vec3<f32>(
+      (radOut.x * 0.14 + swirl.x * 0.055) * push,
+      (radOut.y * 0.14 + swirl.y * 0.055) * push,
+      -0.11 * push
+    );
+  }
+
+  let wp = v.pos + disp;
+  o.clip = U.mvp * vec4<f32>(wp, 1.0);
+  o.wPos = wp;
+  o.wNrm = normalize(v.nrm);
+  o.uv = v.uv;
+  o.col = v.col;
+  return o;
+}
+
+// Wyman & McGuire (2017) Hashed Alpha Testing (TexelAtlas: hashed-alpha-testing)
+fn hash2d(p : vec2<f32>) -> f32 {
+  return fract(1.0e4 * sin(17.0 * p.x + 0.1 * p.y) * (0.1 + abs(sin(13.0 * p.y + p.x))));
+}
+fn hash3d(p : vec3<f32>) -> f32 {
+  return hash2d(vec2<f32>(hash2d(p.xy), p.z));
+}
+fn hashed_alpha_threshold(objPos : vec3<f32>) -> f32 {
+  let maxDeriv = max(length(dpdx(objPos)), length(dpdy(objPos)));
+  let pixScale = 1.0 / max(maxDeriv * 0.85, 1e-6);
+  let scale0 = exp2(floor(log2(pixScale)));
+  let scale1 = scale0 * 2.0;
+  let f = fract(log2(pixScale));
+  let a0 = hash3d(floor(objPos * scale0));
+  let a1 = hash3d(floor(objPos * scale1));
+  return clamp(mix(a0, a1, f), 0.04, 0.96);
+}
+
+// Smooth 3D value noise for continuous world-space chlorophyll patina
+fn vnoise3(p : vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let n000 = hash3d(i + vec3<f32>(0,0,0));
+  let n100 = hash3d(i + vec3<f32>(1,0,0));
+  let n010 = hash3d(i + vec3<f32>(0,1,0));
+  let n110 = hash3d(i + vec3<f32>(1,1,0));
+  let n001 = hash3d(i + vec3<f32>(0,0,1));
+  let n101 = hash3d(i + vec3<f32>(1,0,1));
+  let n011 = hash3d(i + vec3<f32>(0,1,1));
+  let n111 = hash3d(i + vec3<f32>(1,1,1));
+  return mix(
+    mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+    mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+    u.z
+  );
+}
+
+fn perturb_normal(N : vec3<f32>, p : vec3<f32>, uv : vec2<f32>, mapN : vec3<f32>) -> vec3<f32> {
+  let dp1 = dpdx(p);
+  let dp2 = dpdy(p);
+  let duv1 = dpdx(uv);
+  let duv2 = dpdy(uv);
+  let dp2perp = cross(dp2, N);
+  let dp1perp = cross(N, dp1);
+  let T = dp2perp * duv1.x + dp1perp * duv2.x;
+  let B = dp2perp * duv1.y + dp1perp * duv2.y;
+  let invmax = inverseSqrt(max(dot(T, T), dot(B, B)) + 1e-10);
+  let TBN = mat3x3<f32>(T * invmax, B * invmax, N);
+  return normalize(TBN * mapN);
+}
+
+fn charlie_sheen(roughness : f32, NoH : f32) -> f32 {
+  let a = max(roughness * roughness, 0.08);
+  let invA = 1.0 / a;
+  let sin2h = max(1.0 - NoH * NoH, 0.0078125);
+  return (2.0 + invA) * pow(sin2h, invA * 0.5) / 6.2831853;
+}
+
+fn agx_tonemap(x : vec3<f32>) -> vec3<f32> {
+  let m_in = mat3x3<f32>(
+    0.84247906, 0.04232824, 0.04237565,
+    0.07843360, 0.87846864, 0.07843360,
+    0.07922375, 0.07916613, 0.87914297
+  );
+  let m_out = mat3x3<f32>(
+     1.19687900, -0.05289685, -0.05297163,
+    -0.09802088,  1.15190313, -0.09804345,
+    -0.09902975, -0.09896118,  1.15107367
+  );
+  var v = max(m_in * max(x, vec3<f32>(1e-5)), vec3<f32>(1e-10));
+  v = clamp((log2(v) + 12.47393) / 16.5, vec3<f32>(0.0), vec3<f32>(1.0));
+  let v2 = v * v;
+  let v4 = v2 * v2;
+  v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+  return clamp(m_out * v, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment fn fs_main(in : VSOut, @builtin(front_facing) isFront : bool) -> @location(0) vec4<f32> {
+  let isLeaf = in.col.a < 0.5;
+  let uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+
+  // WGSL uniform control flow: sample all textures & derivatives BEFORE any discard!
+  let alphaS  = textureSample(tAlpha, samp, uv).r;
+  let albT    = textureSample(tAlbTop, samp, uv).rgb;
+  let albB    = textureSample(tAlbBot, samp, uv).rgb;
+  let nRawT   = textureSample(tNrmTop, samp, uv).rgb * 2.0 - 1.0;
+  let nRawB   = textureSample(tNrmBot, samp, uv).rgb * 2.0 - 1.0;
+  let rTopS   = textureSample(tRghTop, samp, uv).r;
+  let thickS  = textureSample(tThick, samp, uv).r;
+  let hashThr = hashed_alpha_threshold(in.wPos);
+
+  var N = normalize(in.wNrm);
+  if (!isFront) { N = -N; }
+  let nRaw = select(nRawB, nRawT, isFront);
+  let nScaled = normalize(vec3<f32>(nRaw.xy * select(0.85, 0.72, isFront), nRaw.z));
+  let perturbedN = perturb_normal(N, in.wPos, uv, nScaled);
+
+  if (isLeaf && alphaS < hashThr) { discard; }
+
+  // Continuous 3D world-space biological chlorophyll patina (breaks any UV tiling!)
+  let pat = 0.65 * vnoise3(in.wPos * 4.5) + 0.35 * vnoise3(in.wPos * 15.0);
+  let patTint = mix(vec3<f32>(0.84, 0.92, 0.78), vec3<f32>(1.14, 1.06, 0.76), smoothstep(0.25, 0.80, pat));
+
+  var albedo : vec3<f32>;
+  var rough : f32;
+  var thick : f32 = 0.95;
+  if (isLeaf) {
+    albedo = select(albB, albT, isFront) * in.col.rgb * mix(vec3<f32>(1.0), patTint, 0.35) * 1.18;
+    N = perturbedN;
+    rough = select(0.76, clamp(rTopS + 0.14 + (pat - 0.5) * 0.12, 0.28, 0.92), isFront);
+    thick = thickS;
+  } else {
+    albedo = in.col.rgb;
+    rough = 0.44;
+  }
+
+  let V = normalize(U.camPos.xyz - in.wPos);
+  let L = normalize(U.sunDir.xyz);
+  let H = normalize(V + L);
+  let NoL = max(dot(N, L), 0.0);
+  let NoV = max(dot(N, V), 1e-4);
+  let NoH = max(dot(N, H), 0.0);
+  let VoH = max(dot(V, H), 0.0);
+
+  let a = rough * rough;
+  let a2 = a * a;
+  let d = NoH * NoH * (a2 - 1.0) + 1.0;
+  let D = a2 / (3.14159265 * d * d + 1e-6);
+  let F = 0.032 + 0.968 * pow(1.0 - VoH, 5.0);
+  let k = (rough + 1.0) * (rough + 1.0) / 8.0;
+  let G = (NoV / (NoV * (1.0 - k) + k)) * (NoL / (NoL * (1.0 - k) + k));
+  let spec = (D * F * G) / (4.0 * NoV * NoL + 1e-4);
+
+  let sheenW = select(0.36, 0.12, isFront);
+  let sheen = sheenW * charlie_sheen(0.68, NoH) * 0.14 * albedo;
+
+  let transMask = pow(clamp(1.0 - thick, 0.0, 1.0), 1.35) * U.params.z;
+  let backL = max(dot(-N, L), 0.0) + 0.25 * pow(clamp(dot(V, -L), 0.0, 1.0), 3.0);
+  let transCol = albedo * vec3<f32>(1.35, 1.48, 0.45);
+  let trans = select(vec3<f32>(0.0), transCol * backL * transMask * U.sunCol.rgb, isLeaf);
+
+  // Dappled Scottish woodland canopy + crown self-occlusion AO
+  let dapple = 0.55 + 0.45 * smoothstep(0.35, 0.65, vnoise3(in.wPos * 2.8 + vec3<f32>(U.params.x * 0.08, 0.0, 0.0)));
+  let crownR = length(in.wPos.xy);
+  let crownAO = clamp(0.26 + 0.74 * smoothstep(0.03, 0.34, in.wPos.z) * smoothstep(0.02, 0.22, crownR + in.wPos.z * 0.6), 0.20, 1.0);
+  let canopyShad = clamp(0.24 + 0.76 * smoothstep(0.04, 0.40, in.wPos.z + dot(in.wPos, L) * 0.35), 0.20, 1.0) * dapple;
+  let skyMix = N.z * 0.5 + 0.5;
+  let amb = mix(vec3<f32>(0.026, 0.035, 0.016), vec3<f32>(0.24, 0.28, 0.30), skyMix) * crownAO;
+  let direct = (albedo / 3.14159265 + vec3<f32>(spec * 0.55) + sheen) * NoL * U.sunCol.rgb * canopyShad;
+  let color = (direct + trans * canopyShad + albedo * amb) * U.params.w;
+
+  return vec4<f32>(agx_tonemap(color), 1.0);
+}
+`;
+
+function mat4PerspRevZ(fovy, aspect, near) {
+  const f = 1.0 / Math.tan(fovy / 2);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, 0, -1, 0, 0, near, 0]);
+}
+function mat4LookAt(eye, tgt, up) {
+  const z = norm(sub(eye, tgt));
+  const x = norm(cross(up, z));
+  const y = cross(z, x);
+  return new Float32Array([
+    x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -dot(x, eye), -dot(y, eye), -dot(z, eye), 1,
+  ]);
+}
+function mat4Mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++)
+    for (let r = 0; r < 4; r++)
+      o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+  return o;
+}
+const sub = (a,b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = (a) => { const l = Math.hypot(...a)||1; return [a[0]/l,a[1]/l,a[2]/l]; };
+
+async function loadTexture(device, url, srgb=false) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`);
+  const bmp = await createImageBitmap(await res.blob());
+  const format = srgb ? "rgba8unorm-srgb" : "rgba8unorm";
+  const tex = device.createTexture({
+    size: [bmp.width, bmp.height, 1], format,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+  device.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex }, [bmp.width, bmp.height]);
+  return tex;
+}
+
+const CAMS = {
+  hero:  { eye: [0.46, -0.54, 0.86], tgt: [0.0, 0.02, 0.16], sun: [0.45, -0.55, 0.70], sunE: 2.8 },
+  macro: { eye: [0.22, -0.18, 0.52], tgt: [0.15, -0.05, 0.28], sun: [0.40, -0.50, 0.76], sunE: 2.8 },
+  edge:  { eye: [0.44, -0.10, 0.36], tgt: [0.12, 0.00, 0.28], sun: [-0.65, -0.35, 0.67], sunE: 3.2 },
+  back:  { eye: [0.24, -0.30, 0.22], tgt: [0.10, 0.00, 0.30], sun: [-0.30, 0.65, 0.70], sunE: 4.8 },
+};
+let curCam = "hero", windOn = true, droneOn = params.get("drone") === "1";
+let yaw = 0, pitch = 0, dragging = false, lx = 0, ly = 0;
+
+document.querySelectorAll("button[data-cam]").forEach(btn => {
+  btn.onclick = () => {
+    curCam = btn.dataset.cam; yaw = 0; pitch = 0;
+    document.querySelectorAll("button[data-cam]").forEach(b => b.classList.toggle("active", b === btn));
+  };
+});
+const btnWind = document.getElementById("btn-wind");
+btnWind.onclick = () => { windOn = !windOn; btnWind.classList.toggle("active", windOn); btnWind.textContent = windOn ? "Wind: Woodland" : "Wind: Calm"; };
+const btnDrone = document.getElementById("btn-drone");
+const syncDroneBtn = () => { btnDrone.classList.toggle("drone-on", droneOn); btnDrone.textContent = droneOn ? "Drone Downwash: FLYING" : "Drone Downwash: OFF"; };
+syncDroneBtn();
+btnDrone.onclick = () => { droneOn = !droneOn; syncDroneBtn(); };
+
+canvas.onpointerdown = e => { dragging = true; lx = e.clientX; ly = e.clientY; };
+window.onpointerup = () => dragging = false;
+window.onpointermove = e => {
+  if (!dragging) return;
+  yaw += (e.clientX - lx) * 0.006;
+  pitch = Math.max(-1.0, Math.min(1.0, pitch + (e.clientY - ly) * 0.006));
+  lx = e.clientX; ly = e.clientY;
+};
+
+async function init() {
+  if (!navigator.gpu) throw new Error("WebGPU not supported");
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+  const device = await adapter.requestDevice();
+  device.addEventListener("uncapturederror", e => { errEl.textContent += `\nWebGPU: ${e.error.message}`; });
+  const ctx = canvas.getContext("webgpu");
+  const fmt = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format: fmt, alphaMode: "opaque" });
+
+  const botBuf = await (await fetch(`${BASE}/runs/${GEN}/${MESH}`)).arrayBuffer();
+  const magic = new TextDecoder().decode(botBuf.slice(0, 4));
+  if (magic !== "BOT4") throw new Error(`Bad BOT4 magic: ${magic}`);
+  const [vCount, tCount] = new Uint32Array(botBuf, 4, 2);
+  const vByteLen = vCount * 48;
+  const vData = new Float32Array(botBuf, 12, vCount * 12);
+  const iData = new Uint32Array(botBuf, 12 + vByteLen, tCount * 3);
+
+  const vBuf = device.createBuffer({ size: vData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(vBuf, 0, vData);
+  const iBuf = device.createBuffer({ size: iData.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(iBuf, 0, iData);
+
+  const [tAlbTop, tAlbBot, tNrmTop, tNrmBot, tRghTop, tThick, tAlpha] = await Promise.all([
+    loadTexture(device, `${BASE}/${ATLAS}/albedo_adaxial.png`, true),
+    loadTexture(device, `${BASE}/${ATLAS}/albedo_abaxial.png`, true),
+    loadTexture(device, `${BASE}/${ATLAS}/normal_adaxial.png`, false),
+    loadTexture(device, `${BASE}/${ATLAS}/normal_abaxial.png`, false),
+    loadTexture(device, `${BASE}/${ATLAS}/roughness_adaxial.png`, false),
+    loadTexture(device, `${BASE}/${ATLAS}/thickness.png`, false),
+    loadTexture(device, `${BASE}/${ATLAS}/alpha.png`, false),
+  ]);
+
+  const uBuf = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const samp = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16 });
+  const mod = device.createShaderModule({ code: WGSL });
+
+  const pipe = device.createRenderPipeline({
+    layout: "auto",
+    vertex: {
+      module: mod, entryPoint: "vs_main",
+      buffers: [{
+        arrayStride: 48,
+        attributes: [
+          { shaderLocation: 0, offset: 0,  format: "float32x3" },
+          { shaderLocation: 1, offset: 12, format: "float32x3" },
+          { shaderLocation: 2, offset: 24, format: "float32x2" },
+          { shaderLocation: 3, offset: 32, format: "float32x4" },
+        ],
+      }],
+    },
+    fragment: { module: mod, entryPoint: "fs_main", targets: [{ format: fmt }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater-equal" },
+  });
+
+  const bg = device.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: uBuf } },
+      { binding: 1, resource: samp },
+      { binding: 2, resource: tAlbTop.createView() },
+      { binding: 3, resource: tAlbBot.createView() },
+      { binding: 4, resource: tNrmTop.createView() },
+      { binding: 5, resource: tNrmBot.createView() },
+      { binding: 6, resource: tRghTop.createView() },
+      { binding: 7, resource: tThick.createView() },
+      { binding: 8, resource: tAlpha.createView() },
+    ],
+  });
+
+  let depthTex = null, dw = 0, dh = 0;
+  let frames = 0, lastT = performance.now(), fps = 0, dtAvg = 16.6;
+
+  function frame(now) {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+    const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    if (w !== dw || h !== dh) {
+      canvas.width = dw = w; canvas.height = dh = h;
+      depthTex?.destroy();
+      depthTex = device.createTexture({ size: [w, h, 1], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    }
+
+    const t = now * 0.001;
+    const c = CAMS[curCam];
+    const rel = sub(c.eye, c.tgt);
+    const r = Math.hypot(rel[0], rel[1]);
+    const a0 = Math.atan2(rel[1], rel[0]) + yaw;
+    const eye = [c.tgt[0] + r * Math.cos(a0), c.tgt[1] + r * Math.sin(a0), Math.max(0.05, c.eye[2] + pitch * 0.35)];
+    const mvp = mat4Mul(mat4PerspRevZ(42 * Math.PI / 180, w / h, 0.01), mat4LookAt(eye, c.tgt, [0, 0, 1]));
+
+    // Orbiting drone flyover trajectory right above the fern canopy!
+    const dx = Math.sin(t * 0.9) * 0.55;
+    const dy = Math.cos(t * 0.65) * 0.45;
+    const dz = 0.62 + 0.12 * Math.sin(t * 1.4);
+
+    const u = new Float32Array(36);
+    u.set(mvp, 0);
+    u.set([...eye, 1], 16);
+    u.set([...norm(c.sun), 0], 20);
+    u.set([c.sunE, c.sunE * 0.97, c.sunE * 0.88, 1], 24);
+    u.set([t, windOn ? 1.0 : 0.0, 0.54, 1.15], 28);
+    u.set([dx, dy, dz, droneOn ? 1.0 : 0.0], 32);
+    device.queue.writeBuffer(uBuf, 0, u);
+
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.038, g: 0.052, b: 0.032, a: 1 }, loadOp: "clear", storeOp: "store" }],
+      depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 0.0, depthLoadOp: "clear", depthStoreOp: "store" },
+    });
+    pass.setPipeline(pipe);
+    pass.setBindGroup(0, bg);
+    pass.setVertexBuffer(0, vBuf);
+    pass.setIndexBuffer(iBuf, "uint32");
+    pass.drawIndexed(tCount * 3);
+    pass.end();
+    device.queue.submit([enc.finish()]);
+
+    frames++;
+    if (now - lastT >= 500) {
+      fps = (frames * 1000) / (now - lastT);
+      dtAvg = (now - lastT) / frames;
+      frames = 0; lastT = now;
+      statsEl.textContent = `${GEN} (${ATLAS})\n${tCount.toLocaleString()} tris · ${w}x${h} · ${fps.toFixed(1)} FPS (${dtAvg.toFixed(2)} ms)\nRev-Z · Hashed Alpha · OpenPBR 2-Sided · Treezify 4-Lvl Wind`;
+      window.__BOTANY_V2_BENCH = { gen: GEN, atlas: ATLAS, mesh: MESH, tris: tCount, width: w, height: h, fps: +fps.toFixed(1), ms: +dtAvg.toFixed(2), ok: true };
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+init().catch(e => { errEl.textContent = String(e.stack || e); window.__BOTANY_V2_BENCH = { ok: false, error: String(e) }; });
+</script>
+</body>
+</html>

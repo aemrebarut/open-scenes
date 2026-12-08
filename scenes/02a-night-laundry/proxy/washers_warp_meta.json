@@ -1,0 +1,212 @@
+{
+ "frames": 360,
+ "fps": 30.0,
+ "w2_garments": [
+  {
+   "idx": 0,
+   "name": "denim_jeans",
+   "rgb": [
+    0.095,
+    0.16,
+    0.31
+   ],
+   "wet": 0.56,
+   "terry": false,
+   "thick": 0.007,
+   "v0": 0,
+   "nv": 316
+  },
+  {
+   "idx": 1,
+   "name": "charcoal_hd",
+   "rgb": [
+    0.17,
+    0.17,
+    0.18
+   ],
+   "wet": 0.55,
+   "terry": true,
+   "thick": 0.008,
+   "v0": 316,
+   "nv": 356
+  },
+  {
+   "idx": 2,
+   "name": "burgundy_fl",
+   "rgb": [
+    0.4,
+    0.11,
+    0.12
+   ],
+   "wet": 0.52,
+   "terry": false,
+   "thick": 0.005,
+   "v0": 672,
+   "nv": 356
+  },
+  {
+   "idx": 3,
+   "name": "heather_sw",
+   "rgb": [
+    0.46,
+    0.45,
+    0.43
+   ],
+   "wet": 0.5,
+   "terry": true,
+   "thick": 0.006,
+   "v0": 1028,
+   "nv": 356
+  },
+  {
+   "idx": 4,
+   "name": "olive_pants",
+   "rgb": [
+    0.24,
+    0.27,
+    0.16
+   ],
+   "wet": 0.54,
+   "terry": false,
+   "thick": 0.006,
+   "v0": 1384,
+   "nv": 316
+  },
+  {
+   "idx": 5,
+   "name": "rust_towel",
+   "rgb": [
+    0.44,
+    0.22,
+    0.13
+   ],
+   "wet": 0.52,
+   "terry": true,
+   "thick": 0.008,
+   "v0": 1700,
+   "nv": 360
+  },
+  {
+   "idx": 6,
+   "name": "chambray_sh",
+   "rgb": [
+    0.22,
+    0.3,
+    0.42
+   ],
+   "wet": 0.52,
+   "terry": false,
+   "thick": 0.005,
+   "v0": 2060,
+   "nv": 356
+  },
+  {
+   "idx": 7,
+   "name": "dark_towel",
+   "rgb": [
+    0.2,
+    0.21,
+    0.23
+   ],
+   "wet": 0.55,
+   "terry": true,
+   "thick": 0.008,
+   "v0": 2416,
+   "nv": 308
+  }
+ ],
+ "w3_garments": [
+  {
+   "idx": 0,
+   "name": "cream_towel1",
+   "rgb": [
+    0.82,
+    0.78,
+    0.7
+   ],
+   "wet": 0.48,
+   "terry": true,
+   "thick": 0.008,
+   "v0": 0,
+   "nv": 416
+  },
+  {
+   "idx": 1,
+   "name": "sky_shirt",
+   "rgb": [
+    0.36,
+    0.56,
+    0.76
+   ],
+   "wet": 0.5,
+   "terry": false,
+   "thick": 0.005,
+   "v0": 416,
+   "nv": 356
+  },
+  {
+   "idx": 2,
+   "name": "white_sheet",
+   "rgb": [
+    0.88,
+    0.86,
+    0.82
+   ],
+   "wet": 0.46,
+   "terry": false,
+   "thick": 0.005,
+   "v0": 772,
+   "nv": 504
+  },
+  {
+   "idx": 3,
+   "name": "oatmeal_twl",
+   "rgb": [
+    0.66,
+    0.58,
+    0.46
+   ],
+   "wet": 0.5,
+   "terry": true,
+   "thick": 0.008,
+   "v0": 1276,
+   "nv": 360
+  },
+  {
+   "idx": 4,
+   "name": "white_towel2",
+   "rgb": [
+    0.8,
+    0.77,
+    0.72
+   ],
+   "wet": 0.48,
+   "terry": true,
+   "thick": 0.008,
+   "v0": 1636,
+   "nv": 360
+  },
+  {
+   "idx": 5,
+   "name": "lt_grey_tee",
+   "rgb": [
+    0.48,
+    0.52,
+    0.58
+   ],
+   "wet": 0.5,
+   "terry": false,
+   "thick": 0.005,
+   "v0": 1996,
+   "nv": 356
+  }
+ ],
+ "peel_start_t": [
+  7.83,
+  8.66,
+  10.16,
+  9.5,
+  10.58,
+  10.92
+ ]
+}

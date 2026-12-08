@@ -1,0 +1,26 @@
+{
+  "baselines": ["aunt_walker", "aunt_walker_cartwheel"],
+  "optical_reference": "dataset-1_walk_old_001.bvh",
+  "guide": "aunt_walker_cartwheel",
+  "rig": "optical.blend",
+  "mesh": "AuntUnified",
+  "fps": 24,
+  "garment": {"wardrobe_groups":["layer_coat","layer_pants","layer_boots","layer_gloves","layer_scarf"],"group":"layer_coat","pin_start_m":0.78,"pin_end_m":0.92,"top_m":0.98,"trousers":"layer_pants","boots":"layer_boots","hands":"layer_gloves","sleeve_bones":["upperarm_l","lowerarm_l","hand_l","upperarm_r","lowerarm_r","hand_r"]},
+  "route": [[3.28,32.60],[3.82,32.02],[4.32,31.38],[5.05,30.48],[6.00,29.40],[7.12,28.25],[7.96,27.42],[9.10,26.85],[10.05,26.55]],
+  "pavements": [
+    {"point":[4.04,30.0],"normal":[-1,0.280],"height_m":0.125,"offset_m":0.08,"transition_m":0.14},
+    {"point":[7.85,27.3],"normal":[1,-0.328],"height_m":0.115,"offset_m":0.06,"transition_m":0.14}
+  ],
+  "character": "char-upload-01M8KA081144PD3J2GC1RNQMF6",
+  "takes": {
+    "brisk": {"file":"swing_01M8N0V4R9M5F29EE0T274809E.glb","motion":"mogen-job-1796001861-8EZM-01M8N0V4R9M5F29EE0T274809E"},
+    "close": {"file":"01_seedance_close.glb","video":"01_seedance_close.mp4","motion":"mogen-job-1796021628-057V-01M8NKPBZMHT76ER03BM2MZJCP"},
+    "kling": {"file":"06_kling_full_curbs.glb","video":"06_kling_full_curbs.mp4","motion":"mogen-job-1796021625-Q94T-01M8NKP9BWM58KRKZ7G0FHGAKH"}
+  },
+  "candidates": {
+    "aunt_optical_wool": {"label":"Aunt · Optical wool","mode":"optical"},
+    "aunt_seedance_hybrid": {"label":"Aunt · Seedance close study","mode":"layered","take":"close"},
+    "aunt_swing_brisk": {"label":"Aunt · Brisk text study","mode":"native","take":"brisk","contacts":"body-relative-walk"},
+    "aunt_kling_native": {"label":"Aunt · Kling native crossing","mode":"native","take":"kling"}
+  }
+}

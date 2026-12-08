@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Open Scenes — One image. Alive forever.</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2306070a'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23d9383a'/%3E%3C/svg%3E">
+<style>
+  :root { --bar-h: 28px; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; overscroll-behavior: none; }
+  #pan-viewport { position: fixed; top: 0; left: 0; right: 0; bottom: var(--bar-h); overflow: hidden; background: #000; }
+  #pan-viewport.tp-panning { touch-action: none; cursor: grab; }
+  #pan-viewport.tp-panning:active { cursor: grabbing; }
+  #pan-stage { position: relative; width: 100%; height: 100%; will-change: transform; }
+  #stream { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  body.bare #pan-viewport, body.embedded #pan-viewport, body:not([data-state="live"]) #pan-viewport { bottom: 0; }
+
+  /* Layer 1: Native municipal IP-camera bitmap OSD (low-res 1-bit firmware glyphs softened by H.265 encoding) */
+  .osd { position: fixed; top: 20px; left: 24px; right: 24px; z-index: 1; display: flex; justify-content: space-between; align-items: center;
+         pointer-events: none; user-select: none; transition: opacity .2s ease; }
+  .osd canvas { position: static; width: auto; height: 18px; display: block; image-rendering: pixelated;
+                opacity: .68; filter: blur(.32px); }
+  body.hd-mode .osd { opacity: 0; }
+
+  /* Layer 2: Razor-thin matte-black intercept receiver footer */
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; height: var(--bar-h); z-index: 2;
+         display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 18px; box-sizing: border-box;
+         background: #06070a; border-top: 1px solid rgba(255, 255, 255, .085);
+         font: 400 11px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums;
+         letter-spacing: .06em; color: rgba(232, 236, 244, .64); user-select: none; }
+  .bar .grp { display: flex; align-items: center; gap: 12px; min-width: 0; white-space: nowrap; }
+  .bar span, .bar button { white-space: nowrap; flex: none; }
+  .bar .id { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }
+  .bar .dot { width: 6px; height: 6px; border-radius: 50%; background: #d9383a; box-shadow: 0 0 6px rgba(217, 56, 58, .6);
+              flex: none; transform: translateY(-1px); }
+  .bar .hi { color: rgba(246, 248, 252, .92); font-weight: 500; }
+  .bar .mid { color: rgba(232, 236, 244, .62); }
+  .bar .dim { color: rgba(208, 215, 228, .36); }
+  .bar .sep { width: 1px; height: 10px; background: rgba(255, 255, 255, .10); flex: none; }
+  .bar button { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+                height: 18px; padding: 0 7px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 2px;
+                font: 500 10px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .08em;
+                color: rgba(236, 240, 248, .78); transition: border-color .15s, color .15s, background .15s; }
+  .bar button:hover { color: #fff; border-color: rgba(255, 255, 255, .32); background: rgba(255, 255, 255, .04); }
+  .bar button.on { color: rgba(246, 248, 252, .95); border-color: rgba(217, 56, 58, .55); background: rgba(217, 56, 58, .12); }
+  .bar .seg-grp { display: inline-flex; align-items: center; border: 1px solid rgba(255, 255, 255, .14); border-radius: 2px; overflow: hidden; }
+  .bar .seg-grp button { border: 0; border-radius: 0; height: 16px; padding: 0 6px; color: rgba(208, 215, 228, .52); }
+  .bar .seg-grp button + button { border-left: 1px solid rgba(255, 255, 255, .10); }
+  .bar .seg-grp button.on { color: rgba(246, 248, 252, .96); background: rgba(217, 56, 58, .16); }
+
+  @media (max-width: 1380px) { .bar .w-lg { display: none; } }
+  @media (max-width: 1080px) { .bar .w-md { display: none; } }
+  body:not([data-state="live"]) .bar, body:not([data-state="live"]) .osd, body.bare .bar, body.bare .osd { display: none; }
+  body.embedded .bar { display: none; }
+  .note { position: fixed; inset: 0; display: none; place-items: center; color: #aaa; font: 14px/1.5 system-ui; }
+  body[data-state="unsupported"] .note { display: grid; }
+
+  /* Minimal tactical point-and-click guided interceptor overlay (matching Scene 03) */
+  body.guided-mode #stream { cursor: crosshair; }
+  #guided-hud { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; display: none; }
+  body.guided-mode #guided-hud { display: block; }
+  #guided-hint { position: fixed; left: 16px; bottom: calc(var(--bar-h) + 14px); z-index: 3; pointer-events: none; display: none;
+                 align-items: center; gap: 7px; padding: 5px 10px; border-radius: 3px;
+                 background: rgba(8, 10, 14, .74); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(8px);
+                 font: 500 10px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .07em;
+                 color: rgba(242, 246, 252, .88); text-transform: uppercase; }
+  @media (max-width: 760px) {
+    #guided-hint { left: 10px; right: 10px; max-width: calc(100vw - 20px); white-space: normal; line-height: 1.35; }
+  }
+  body.embedded #guided-hint { bottom: 14px; }
+  #guided-hint i { width: 5px; height: 5px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 6px rgba(229, 72, 77, .65); flex: none; }
+  body.guided-mode #guided-hint, body.rt-light-hint #guided-hint { display: inline-flex; }
+  body.bare #guided-hint { display: none; }
+  #guided-toast { position: fixed; left: 0; top: 0; z-index: 4; pointer-events: none; opacity: 0;
+                  transform: translate(-50%, -135%); transition: opacity .18s ease;
+                  padding: 4px 8px; border-radius: 3px; background: rgba(28, 10, 12, .86);
+                  border: 1px solid rgba(229, 72, 77, .55); color: #ffb4b8;
+                  font: 500 10px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .06em; white-space: nowrap; }
+  #guided-toast.show { opacity: 1; }
+  /* In-scene clickable autonomous carrier Honk indicator (minimalist, floats cleanly above carrier) */
+  #carrier-honk-btn {
+    position: fixed; left: 0; top: 0; z-index: 5; display: none;
+    transform: translate(-50%, -125%); cursor: pointer;
+    padding: 5px 11px; border-radius: 2px;
+    background: rgba(19, 17, 14, 0.86); border: 1px solid rgba(243, 239, 230, 0.28);
+    color: #F3EFE6; backdrop-filter: blur(8px);
+    font: 500 11px/1 "SF Mono", "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .06em;
+    text-transform: uppercase; white-space: nowrap; transition: border-color .16s, background .16s, color .16s;
+  }
+  #carrier-honk-btn:hover { background: rgba(34, 30, 24, 0.94); border-color: rgba(243, 239, 230, 0.65); }
+  #carrier-honk-btn.at-garage { border-color: rgba(78, 211, 138, 0.80); color: #4ED38A; }
+  #carrier-honk-btn.at-garage:hover { background: rgba(20, 42, 30, 0.92); }
+  body.bare #carrier-honk-btn { display: none !important; }
+</style>
+<div id="pan-viewport">
+  <div id="pan-stage">
+    <canvas id="stream"></canvas>
+    <svg id="guided-hud" preserveAspectRatio="none"></svg>
+  </div>
+</div>
+<div id="guided-hint"><i></i><span id="guided-hint-txt">GUIDED INTERCEPTOR · CLICK STREET TO FLY · ESC TO EXIT</span></div>
+<div id="guided-toast"></div>
+<button id="carrier-honk-btn" type="button">Honk [H]</button>
+<div class="osd" aria-hidden="true"><canvas id="osd-cam"></canvas><canvas id="osd-time"></canvas></div>
+<div class="bar">
+  <div class="grp">
+    <span class="id" id="ch-slot"><i class="dot"></i><span class="hi" id="name">TAP 01C</span></span>
+    <span class="dim w-md">/</span>
+    <span class="mid w-md" id="rtsp">rtsp://10.41.18.204:554/stream0</span>
+  </div>
+  <div class="grp">
+    <span class="dim w-lg" id="rf">RX -64 dBm</span>
+    <span class="dim w-md" id="rate">4.8 Mb/s H.265</span>
+    <span class="sep w-md"></span>
+    <span class="mid" id="bar-fps">-- FPS</span>
+    <span class="sep"></span>
+    <span class="hi" id="clock"></span>
+    <span class="sep"></span>
+    <span class="seg-grp" role="group" aria-label="View mode">
+      <button id="btn-view-cam" type="button" class="on" title="Live IP camera optical ISP view">CAM</button>
+      <button id="btn-view-hd" type="button" title="Clean 60 fps HD 3D view">HD</button>
+    </span>
+    <button id="sound" type="button">AUDIO OFF</button>
+    <button id="btn-debug" type="button" hidden>CONTROLS</button>
+  </div>
+</div>
+<div class="note">
+  <div style="text-align:center;max-width:420px;padding:24px;font:400 13px/1.6 system-ui,-apple-system,sans-serif;color:rgba(232,236,244,.72)">
+    <div style="font:500 11px/1 'SF Mono',ui-monospace,monospace;letter-spacing:.14em;color:#f6f8fc;margin-bottom:10px">OPEN SCENES</div>
+    <p style="margin:0 0 14px">This browser does not have WebGPU enabled. Open this demo in <strong>Chrome</strong>, <strong>Edge</strong>, or <strong>Safari 18+</strong> to explore the live worlds.</p>
+    <a href="https://github.com/egeozin/open-scenes" style="color:#f6f8fc;text-decoration:underline;text-underline-offset:3px">View source &amp; captures on GitHub →</a>
+  </div>
+</div>
+<script type="module" src="stream.js?v=20261208b"></script>

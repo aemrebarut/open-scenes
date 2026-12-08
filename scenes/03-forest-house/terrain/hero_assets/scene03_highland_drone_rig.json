@@ -1,0 +1,110 @@
+{
+  "name": "scene03_highland_drone_w7_d6d2",
+  "units": "meters",
+  "forward": [
+    1,
+    0,
+    0
+  ],
+  "up": [
+    0,
+    0,
+    1
+  ],
+  "parts": [
+    {
+      "id": 0,
+      "name": "chassis",
+      "pivot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "id": 1,
+      "name": "rotor_top",
+      "pivot": [
+        0.165,
+        0.0,
+        0.0052
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "id": 2,
+      "name": "rotor_bot",
+      "pivot": [
+        0.165,
+        0.0,
+        -0.0078
+      ],
+      "axis": [
+        0,
+        0,
+        -1
+      ]
+    },
+    {
+      "id": 3,
+      "name": "black_optic",
+      "pivot": [
+        0.33799999952316284,
+        0.0,
+        0.0005000000237487257
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "id": 4,
+      "name": "orb_gimbal",
+      "pivot": [
+        0.32600000500679016,
+        0.0,
+        -0.07100000232458115
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "orb_center_local": [
+    0.32600000500679016,
+    0.0,
+    -0.07100000232458115
+  ],
+  "orb_radius_m": 0.0345,
+  "duct_center_local": [
+    0.165,
+    0.0,
+    0.0
+  ],
+  "duct_bore_radius_m": 0.044,
+  "materials": [
+    "forged_carbon",
+    "carbon_dark",
+    "titanium",
+    "gunmetal",
+    "braid_cable",
+    "black_optic",
+    "copper_coil",
+    "orb_glow"
+  ],
+  "verts": 36798,
+  "tris": 67460
+}

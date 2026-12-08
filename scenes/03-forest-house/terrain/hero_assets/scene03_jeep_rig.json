@@ -1,0 +1,76 @@
+{
+  "version": 4,
+  "vehicle": "2046 Highland Micro-Jeep (Car A 3a6467c2 \u2014 Pass 4 Religious AnyMachine Match)",
+  "bind_space": "chassis_local_neutral",
+  "part_count": 35,
+  "wiper_pivot": [
+    0.29,
+    -0.22,
+    1.55
+  ],
+  "steering_wheel": {
+    "center": [
+      0.17,
+      -0.32,
+      1.17
+    ],
+    "axis": [
+      -0.882,
+      0.0,
+      0.471
+    ],
+    "radius": 0.16
+  },
+  "driver_seat": {
+    "cushion_top": [
+      -0.12,
+      -0.32,
+      0.775
+    ],
+    "backrest_front_x": -0.245,
+    "side_y": -0.32
+  },
+  "headlamps": [
+    [
+      1.39,
+      0.535,
+      0.797
+    ],
+    [
+      1.39,
+      -0.535,
+      0.797
+    ]
+  ],
+  "taillamps": [
+    [
+      -1.36,
+      0.57,
+      0.7
+    ],
+    [
+      -1.36,
+      -0.57,
+      0.7
+    ]
+  ],
+  "dimensions_m": {
+    "length": 2.74,
+    "width": 1.56,
+    "height": 1.64,
+    "wheelbase": 1.86,
+    "track": 1.42
+  },
+  "com_local_m": [
+    0.04,
+    0.0,
+    0.72
+  ],
+  "mass_sprung_kg": 960.0,
+  "mass_unsprung_corner_kg": 36.0,
+  "inertia_diag": [
+    290.0,
+    880.0,
+    940.0
+  ]
+}

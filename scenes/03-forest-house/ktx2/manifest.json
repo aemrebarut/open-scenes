@@ -1,0 +1,412 @@
+{
+ "version": 1,
+ "count": 101,
+ "deskBytes": 228783712,
+ "mobBytes": 27126178,
+ "files": {
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_beech_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_beech_highland_amber_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_beech_highland_amber_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_beech_highland_amber_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bilberry_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bog_bilberry_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bracken_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_bramble_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_clover_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_common_fern_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_dwarf_birch_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_english_ivy_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_grass_clumps_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_lady_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_lingonberry_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_tundra_grass_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/highland_textures/T_wild_grass_highland_2K_ORT.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_B.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/tree_textures/sitka_spruce_B.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/tree_textures/sitka_spruce_B.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_N.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/tree_textures/sitka_spruce_N.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/tree_textures/sitka_spruce_N.ktx2"
+  },
+  "scenes/03-forest-house/botany_v2/quixel_rigged/tree_textures/sitka_spruce_ORT.png": {
+   "d": "scenes/03-forest-house/ktx2/botany_v2/quixel_rigged/tree_textures/sitka_spruce_ORT.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/botany_v2/quixel_rigged/tree_textures/sitka_spruce_ORT.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L0_duff_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L0_duff_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L0_duff_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L0_duff_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L0_duff_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L0_duff_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L0_duff_rh.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L0_duff_rh.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L0_duff_rh.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L1_russet_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L1_russet_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L1_russet_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L1_russet_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L1_russet_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L1_russet_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L1_russet_rh.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L1_russet_rh.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L1_russet_rh.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L2_moss_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L2_moss_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L2_moss_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L2_moss_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L2_moss_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L2_moss_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L2_moss_rh.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L2_moss_rh.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L2_moss_rh.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L3_track_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L3_track_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L3_track_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L3_track_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L3_track_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L3_track_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/L3_track_rh.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/L3_track_rh.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/L3_track_rh.ktx2"
+  },
+  "scenes/03-forest-house/terrain/forest_assets/birch_bark_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/forest_assets/birch_bark_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/forest_assets/birch_bark_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/forest_assets/birch_bark_nrm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/forest_assets/birch_bark_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/forest_assets/birch_bark_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/forest_assets/birch_bark_orm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/forest_assets/birch_bark_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/forest_assets/birch_bark_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/forest_assets/plate_occluder_mask.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/forest_assets/plate_occluder_mask.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/forest_assets/plate_occluder_mask.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/cottage_arch_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/cottage_arch_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/cottage_arch_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/cottage_arch_nrm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/cottage_arch_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/cottage_arch_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/cottage_arch_orm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/cottage_arch_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/cottage_arch_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/cottage_gbuf_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/cottage_gbuf_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/cottage_gbuf_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/cottage_props_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/cottage_props_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/cottage_props_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/cottage_props_nrm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/cottage_props_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/cottage_props_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/cottage_props_orm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/cottage_props_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/cottage_props_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/driver_pbr_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/driver_pbr_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/driver_pbr_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/driver_pbr_nrm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/driver_pbr_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/driver_pbr_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/driver_pbr_orm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/driver_pbr_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/driver_pbr_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/firewood_pbr_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/firewood_pbr_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/firewood_pbr_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/firewood_pbr_nrm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/firewood_pbr_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/firewood_pbr_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/firewood_pbr_orm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/firewood_pbr_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/firewood_pbr_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/jeep_pbr_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/jeep_pbr_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/jeep_pbr_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/jeep_pbr_nrm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/jeep_pbr_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/jeep_pbr_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/jeep_pbr_orm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/jeep_pbr_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/jeep_pbr_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/pole_timber_hl_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/pole_timber_hl_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/pole_timber_hl_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/pole_timber_hl_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/pole_timber_hl_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/pole_timber_hl_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/pole_timber_hl_orm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/pole_timber_hl_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/pole_timber_hl_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/rain_drum_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/rain_drum_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/rain_drum_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/rain_drum_nrm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/rain_drum_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/rain_drum_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/rain_drum_orm.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/rain_drum_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/rain_drum_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/sitka_bark_hl_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/sitka_bark_hl_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/sitka_bark_hl_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/sitka_bark_hl_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/sitka_bark_hl_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/sitka_bark_hl_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/sitka_bark_hl_orm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/sitka_bark_hl_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/sitka_bark_hl_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/sitka_bough_hl_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/sitka_bough_hl_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/sitka_bough_hl_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/hero_assets/sitka_bough_hl_rgba.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/hero_assets/sitka_bough_hl_rgba.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/hero_assets/sitka_bough_hl_rgba.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/highland_rock_hl_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/highland_rock_hl_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/highland_rock_hl_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/highland_rock_hl_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/highland_rock_hl_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/highland_rock_hl_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/highland_rock_hl_orm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/highland_rock_hl_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/highland_rock_hl_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/icelandic_moss_hl_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/icelandic_moss_hl_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/icelandic_moss_hl_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/icelandic_moss_hl_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/icelandic_moss_hl_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/icelandic_moss_hl_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/icelandic_moss_hl_orm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/icelandic_moss_hl_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/icelandic_moss_hl_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/nordic_moss_hl_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/nordic_moss_hl_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/nordic_moss_hl_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/nordic_moss_hl_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/nordic_moss_hl_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/nordic_moss_hl_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/nordic_moss_hl_orm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/nordic_moss_hl_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/nordic_moss_hl_orm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/spruce_branch_hl_alb.jpg": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/spruce_branch_hl_alb.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/spruce_branch_hl_alb.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/spruce_branch_hl_nrm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/spruce_branch_hl_nrm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/spruce_branch_hl_nrm.ktx2"
+  },
+  "scenes/03-forest-house/terrain/surface_props/spruce_branch_hl_orm.png": {
+   "d": "scenes/03-forest-house/ktx2/terrain/surface_props/spruce_branch_hl_orm.ktx2",
+   "m": "scenes/03-forest-house/ktx2_mob/terrain/surface_props/spruce_branch_hl_orm.ktx2"
+  }
+ }
+}

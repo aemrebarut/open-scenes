@@ -1,0 +1,26 @@
+{
+ "device": "OPTIX",
+ "samples": 256,
+ "render_s": {
+  "wall": 5.1,
+  "far": 3.1,
+  "sky": 3.3
+ },
+ "verts": 207065,
+ "faces": 202496,
+ "fov_x_deg": 59.83,
+ "fog_sigma_per_m": 0.012,
+ "fog_g": 0.75,
+ "wall_lamp_m": [
+  1.31,
+  0.79,
+  -20.96
+ ],
+ "far_lamp_m": [
+  7.51,
+  -2.05,
+  -53.23
+ ],
+ "wall_lamp_measured": true,
+ "far_lamp_measured": true
+}

@@ -1,0 +1,197 @@
+{
+ "name": "01c-dusk-corner",
+ "stream": {
+  "tap_code": "01C",
+  "osd_cam": "CAM-04  PLAZA SUR",
+  "rtsp": "rtsp://10.41.18.204:554/stream0",
+  "tz_offset_h": 1
+ },
+ "proxy": {
+  "tag": "m1",
+  "samples": 256,
+  "sigma": 0.03,
+  "g": 0.75,
+  "model": 1
+ },
+ "extend_lights": {
+  "proxy_tag": "m1"
+ },
+ "cables": {
+  "enabled": true
+ },
+ "objects": [
+  {
+   "kind": "post",
+   "box": [0.73, 0.06, 0.8, 0.88]
+  }
+ ],
+ "events": [
+  {
+   "id": "headlights",
+   "name": "headlights",
+   "kind": "light_atlas",
+   "label": "Car headlights",
+   "hotkey": "1",
+   "url_param": "car",
+   "proxy_tag": "v1_0.03",
+   "gain": 4.5,
+   "keys": 12,
+   "samples": 160,
+   "lead_s": 1.5,
+   "duration_s": 8.5,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 540,
+    "offset_s": 60,
+    "jitter_s": 400,
+    "salt": 70
+   },
+   "audio": "car_engine",
+   "audio_file": "sfx_car_pass.mp3",
+   "tags": ["traffic", "light_sweep"]
+  },
+  {
+   "id": "lantern_stutter",
+   "kind": "channel",
+   "label": "Lantern stutter",
+   "hotkey": "2",
+   "channel": "wall",
+   "effect": "stutter",
+   "lead_s": 0,
+   "duration_s": 1.6,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 14,
+    "prob": 0.3,
+    "offset_s": 1,
+    "jitter_s": 9,
+    "duration_range_s": [0.3, 2.1],
+    "salt": 30
+   },
+   "audio": "ballast_crackle",
+   "tags": ["electrical"]
+  },
+  {
+   "id": "lantern_dropout",
+   "kind": "channel",
+   "label": "Lantern dropout",
+   "hotkey": "3",
+   "channel": "wall",
+   "effect": "dropout",
+   "dark_s": 3.5,
+   "lead_s": 0,
+   "duration_s": 9.0,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 400,
+    "offset_s": 30,
+    "jitter_s": 330,
+    "dark_range_s": [2.5, 5.5],
+    "salt": 40
+   },
+   "audio": "ballast_crackle",
+   "tags": ["electrical", "darkness"]
+  },
+  {
+   "id": "wind_gust",
+   "kind": "channel",
+   "label": "Gust of wind",
+   "hotkey": "4",
+   "channel": "wind",
+   "effect": "gust",
+   "lead_s": 0,
+   "duration_s": 14.0,
+   "schedule": {
+    "mode": "cued"
+   },
+   "tags": ["weather"]
+  },
+  {
+   "id": "aunt_walker",
+   "kind": "actor",
+   "stage": "prebuilt",
+   "label": "Aunt walking",
+   "hotkey": "5",
+   "url_param": "walker",
+   "lead_s": 0,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 720,
+    "offset_s": 140,
+    "jitter_s": 420,
+    "salt": 90
+   },
+   "audio": "footsteps_snow",
+   "tags": ["human", "target", "glance_only", "mpfb2_pbr_act2"]
+  },
+  {
+   "id": "wall_hangar",
+   "kind": "actor",
+   "stage": "prebuilt",
+   "machine": true,
+   "label": "Wall hangar",
+   "hotkey": "7",
+   "url_param": "hangar",
+   "lead_s": 0,
+   "duration_s": 13.0,
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 960,
+    "offset_s": 310,
+    "jitter_s": 480,
+    "salt": 117
+   },
+   "audio": "hangar_servo",
+   "tags": ["machine", "anymachine", "clue"]
+  },
+  {
+   "id": "louver_interceptor",
+   "kind": "actor",
+   "stage": "prebuilt",
+   "machine": true,
+   "flying": true,
+   "label": "Louver interceptor",
+   "hotkey": "8",
+   "url_param": "interceptor",
+   "lead_s": 0,
+   "duration_s": 13.0,
+   "paired_with": "wall_hangar",
+   "schedule": {
+    "mode": "ambient",
+    "period_s": 960,
+    "offset_s": 310,
+    "jitter_s": 480,
+    "salt": 117
+   },
+   "audio": "interceptor_coanda",
+   "tags": ["machine", "flying", "anymachine", "clue"]
+  }
+ ],
+ "air": {
+  "proxy_tag": null
+ },
+ "wind": {
+  "dir": [0.94, -0.34]
+ },
+ "gbuffer": {
+  "width": 4128,
+  "variants": [
+   {
+    "mode": "plate",
+    "out": "bundle/gbuffer.png",
+    "vis_out": "proxy/gbuffer_optA_vis.png",
+    "copy_to": "bundle/gbuffer_optA.png"
+   },
+   {
+    "mode": "regen",
+    "regen": 1,
+    "out": "bundle/gbuffer_optB.png",
+    "base_out": "bundle/base_optB.jpg",
+    "vis_out": "proxy/gbuffer_optB_vis.png"
+   }
+  ]
+ },
+ "verify_judges": [
+  ["reach", "m1"]
+ ]
+}

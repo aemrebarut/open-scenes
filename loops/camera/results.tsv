@@ -1,0 +1,7 @@
+n	score	status	description
+0	1.3160	baseline	baseline: first camera skin (scene frozen for the noise frames)
+1	1.3150	discard	grain from an integer PCG hash instead of fract hashes
+2	1.1120	keep	colour share of the grain 0.55 -> 0.08
+3	1.0540	keep	colour share of the grain 0.08 -> 0.035
+4	1.0000	keep	grain shares a little with its four neighbours (lag-1 correlation)
+5	0.6770	keep	lamp cores brighter than the plate holds, so they clip like on a real sensor
