@@ -416,7 +416,7 @@
 import { createJeepController } from "./scene03_jeep_sim.js?v=20261205d";
 import { createDriverController } from "./scene03_driver_sim.js?v=20261204g";
 import { createHighlandDroneSim } from "./scene03_drone_sim.js?v=20261205b";
-import { createScene03AudioEngine } from "./scene03_audio.js?v=20261205d";
+import { createScene03AudioEngine } from "./scene03_audio.js?v=20261208c";
 import { mountChannelBar } from "./channels.js?v=20261205a";
 import { createHotspotSystem } from "./hotspots.js?v=20261207s";
 import { createTouchPan } from "./touch_pan.js?v=20261207r";
@@ -13563,6 +13563,7 @@ struct PilotHIn {
     if (bCam) bCam.onclick = (e) => { e.stopPropagation(); setIpStreamMode(true); };
     if (bHd) bHd.onclick = (e) => { e.stopPropagation(); setIpStreamMode(false); };
   }
+  window.__IS_TOGGLE_AUDIO = () => s03Audio.toggle();
   if (isEmbedded) {
     window.addEventListener("message", (ev) => {
       const d = ev.data;

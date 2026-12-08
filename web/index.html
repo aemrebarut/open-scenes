@@ -230,7 +230,7 @@ const isDirect = q.has('bare') || q.has('embed') || q.has('at') || q.has('carrie
 
 if (isDirect) {
   // Direct single-window stream mode (100% backward compatible with capture_all.mjs & headless automation)
-  import('./stream.js?v=20261208b');
+  import('./stream.js?v=20261208c');
 } else {
   // Persistent Broadcast Receiver Shell — bottom bar stays 100% locked across channel switches!
   document.body.classList.add('shell-mode', 'shell-loading');
@@ -319,7 +319,7 @@ if (isDirect) {
   function buildChildSrc(ch, { autoDefault = false } = {}) {
     const u = new URL(ch.src, location.href);
     u.searchParams.set('embed', '1');
-    u.searchParams.set('v', '20261208b');
+    u.searchParams.set('v', '20261208c');
     u.searchParams.set('ip', ipStreamOn ? '1' : '0');
     if (autoDefault) u.searchParams.set('auto', '1');
     if (debugOpen) u.searchParams.set('debug', '1');
@@ -382,6 +382,18 @@ if (isDirect) {
   });
   btnSound.addEventListener('click', (e) => {
     e.stopPropagation();
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch {}
+    // Call synchronously into same-origin iframe so iOS WebKit preserves user-gesture activation!
+    try {
+      if (typeof stage.contentWindow?.__IS_TOGGLE_AUDIO === 'function') {
+        stage.contentWindow.__IS_TOGGLE_AUDIO();
+        return;
+      }
+    } catch {}
     postCmd('toggleAudio');
   });
   btnDebug.addEventListener('click', (e) => {

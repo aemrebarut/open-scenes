@@ -3,7 +3,7 @@
 // Everything that changes is a function of (seed, UTC time) plus any cued events, so every viewer sees the same moment.
 // Event scheduling, overlapping evaluation, and clue hooks live in web/events.js.
 import { createEventDirector } from './events.js?v=20261205d';
-import { createAudioEngine } from './audio.js?v=20261206a';
+import { createAudioEngine } from './audio.js?v=20261208c';
 import { mountChannelBar } from './channels.js?v=20261205a';
 import { createInterceptorGuidedSim } from './scene01c_interceptor_sim.js?v=20261205g';
 import { createLaundryCarrierSim, CARRIER_GROUND_FRAME } from './scene02a_carrier_sim.js?v=20261207a';
@@ -2651,6 +2651,7 @@ async function debugPanel() {
 }
 if (debugEnabled && (params.has('debug') || params.has('controls') || params.has('admin'))) debugPanel();
 
+window.__IS_TOGGLE_AUDIO = () => audio.toggle();
 if (isEmbedded) {
   window.addEventListener('message', (ev) => {
     const d = ev.data;

@@ -126,8 +126,28 @@ export function createAudioEngine({ bundleDir = '', profile = 'default', serverM
     return src;
   }
 
+  function enablePlaybackSession() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.audioSession && navigator.audioSession.type !== 'playback') {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch {}
+  }
+
+  function kickSilentBuffer(ctx) {
+    try {
+      const sb = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = sb;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {}
+  }
+
   function buildGraph() {
-    const ctx = new AudioContext();
+    enablePlaybackSession();
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
     const whiteBuf = makeNoiseBuffer(ctx, 8, 'white');
     const pinkBuf = makeNoiseBuffer(ctx, 11, 'pink');
     const brownBuf = makeNoiseBuffer(ctx, 11, 'brown');
@@ -689,28 +709,33 @@ export function createAudioEngine({ bundleDir = '', profile = 'default', serverM
   }
 
   function attachGestureUnlock() {
+    const evs = ['touchend', 'touchstart', 'click', 'pointerdown', 'keydown'];
     const unlock = () => {
       if (userMuted) return;
+      enablePlaybackSession();
       ensureGraph();
-      if (ac.state === 'suspended') {
+      kickSilentBuffer(ac);
+      if (ac.state === 'suspended' || ac.state === 'interrupted') {
         ac.resume().then(() => {
-          if (!userMuted && ac.state === 'running') fadeIn();
+          if (!userMuted && ac.state === 'running') {
+            fadeIn();
+            for (const ev of evs) window.removeEventListener(ev, unlock, true);
+          }
           notify();
         }).catch(() => {});
       }
       if (ac.state === 'running') {
-        window.removeEventListener('pointerdown', unlock, true);
-        window.removeEventListener('keydown', unlock, true);
+        for (const ev of evs) window.removeEventListener(ev, unlock, true);
       }
     };
-    window.addEventListener('pointerdown', unlock, true);
-    window.addEventListener('keydown', unlock, true);
+    for (const ev of evs) window.addEventListener(ev, unlock, true);
   }
 
   function arm() {
     userMuted = false;
     armed = true;
     try {
+      enablePlaybackSession();
       ensureGraph();
       ac.resume().then(() => {
         if (!userMuted && ac.state === 'running') fadeIn();
@@ -726,7 +751,9 @@ export function createAudioEngine({ bundleDir = '', profile = 'default', serverM
   function ensureOn() {
     userMuted = false;
     armed = true;
+    enablePlaybackSession();
     ensureGraph();
+    kickSilentBuffer(ac);
     ac.resume().then(() => {
       if (!userMuted) fadeIn();
       notify();

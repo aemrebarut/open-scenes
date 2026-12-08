@@ -374,12 +374,37 @@ export function createScene03AudioEngine({
     }
   }
 
+  function enablePlaybackSession() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.audioSession && navigator.audioSession.type !== 'playback') {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch {}
+  }
+
+  function kickSilentBuffer(ctx) {
+    try {
+      const sb = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = sb;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {}
+  }
+
   function ensureContext() {
     if (destroyed) return null;
+    enablePlaybackSession();
     if (!ac) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
       ac = new Ctx();
+      ac.addEventListener('statechange', () => {
+        if (destroyed || !ac) return;
+        running = ac.state === 'running' && !userMuted;
+        if (running && bus) bus.setMuted(false, ac.currentTime);
+        notify();
+      });
       bus = createIpCameraBus(ac, {
         hpHz: 82,
         presenceHz: 2150,
@@ -393,17 +418,26 @@ export function createScene03AudioEngine({
     return ac;
   }
 
-  async function tryResume() {
-    if (destroyed || userMuted) return false;
+  function tryResume() {
+    if (destroyed || userMuted) return Promise.resolve(false);
     const ctx = ensureContext();
-    if (!ctx) return false;
-    if (ctx.state === 'suspended') {
-      try { await ctx.resume(); } catch {}
+    if (!ctx) return Promise.resolve(false);
+    kickSilentBuffer(ctx);
+    const finish = () => {
+      if (destroyed || !ac) return false;
+      running = ac.state === 'running' && !userMuted;
+      if (running && bus) bus.setMuted(false, ac.currentTime);
+      notify();
+      return running;
+    };
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+      try {
+        return ctx.resume().then(finish).catch(() => finish());
+      } catch {
+        return Promise.resolve(finish());
+      }
     }
-    running = ctx.state === 'running';
-    if (running && bus) bus.setMuted(false, ctx.currentTime);
-    notify();
-    return running;
+    return Promise.resolve(finish());
   }
 
   function arm() {
@@ -411,17 +445,16 @@ export function createScene03AudioEngine({
     armed = true;
     userMuted = false;
     tryResume();
+    const evs = ['touchend', 'touchstart', 'click', 'pointerdown', 'keydown'];
     const unlock = () => {
       if (destroyed || userMuted) return;
       tryResume().then((ok) => {
         if (ok) {
-          removeEventListener('pointerdown', unlock, true);
-          removeEventListener('keydown', unlock, true);
+          for (const ev of evs) removeEventListener(ev, unlock, true);
         }
       });
     };
-    addEventListener('pointerdown', unlock, true);
-    addEventListener('keydown', unlock, true);
+    for (const ev of evs) addEventListener(ev, unlock, true);
     notify();
   }
 

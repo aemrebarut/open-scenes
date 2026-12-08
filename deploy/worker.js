@@ -96,7 +96,7 @@ export default {
     const cache = caches.default;
     // Normalize cache key by resolved R2 object key + query version (ignore arbitrary scene query params on HTML? No, keep key clean!)
     const ver = key.startsWith('web/') ? (url.searchParams.get('v') || '') : '';
-    const cacheUrl = new URL(`https://cache-v4.open-scenes.internal/${encodeURI(key)}${ver ? `?v=${encodeURIComponent(ver)}` : ''}`);
+    const cacheUrl = new URL(`https://cache-v5.open-scenes.internal/${encodeURI(key)}${ver ? `?v=${encodeURIComponent(ver)}` : ''}`);
     const cacheReq = new Request(cacheUrl.toString(), { method: 'GET' });
 
     if (!hasRange && request.method === 'GET') {
