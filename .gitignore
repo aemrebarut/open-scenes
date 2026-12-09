@@ -86,3 +86,5 @@ scenes/03-forest-house/botany_v2/*.mp4
 showcase/out/
 deploy/.r2_uploaded_cache.json
 tools/vgm-builder/vgm-builder
+# Meshy prince source cache (tools/fetch_meshy_prince.py); the rigged bundle is rebuilt from it.
+scenes/04-pop-dungeon/assets/meshy_prince/

@@ -1,0 +1,336 @@
+{
+  "format": "HSKN v1: 20 B header (magic, version, nv, nt, nBones), 40 B vertices (pos f32x3, nrm f32x3, uv f32x2 v-down, joints u8x4, weights unorm8x4 summing to 255), u32 CCW triangles",
+  "files": {
+    "mesh": "prince.hskin",
+    "albedo": "prince_alb.jpg",
+    "normal": "prince_nrm.jpg",
+    "orm": "prince_orm.jpg"
+  },
+  "textures": {
+    "albedo": "sRGB",
+    "normal": "tangent space, +R = +u, +G = +v (uv v points down the image)",
+    "orm": "R occlusion, G roughness, B metallic (linear)",
+    "size": 2048
+  },
+  "source": {
+    "kind": "meshy",
+    "preview_task": "01a25d19-2b0a-752a-b0a6-bf2bb9aab06a",
+    "refine_task": "01a25d1a-134e-7451-bd6f-4d550ae1b0b8",
+    "prompt": "Full-body stylized-realistic young Persian prince, game character, standing in a clean A-pose, arms straight and angled down away from the body, legs straight, feet slightly apart, facing forward. Athletic slim build, tan skin, short dark hair with a thin cloth headband, no hat, no turban. Loose white long-sleeve tunic shirt with a short open white vest, crimson silk waist sash, baggy cream harem trousers tucked into brown leather boots. No weapon, no cape, nothing in the hands.",
+    "texture_prompt": "Clean hand-painted realistic textures: white linen tunic and vest with subtle stitching, deep crimson silk sash, cream cotton trousers, worn brown leather boots, warm tan skin, dark hair. Even neutral lighting."
+  },
+  "stats": {
+    "vertices": 11746,
+    "triangles": 16000,
+    "height_m": 1.7481,
+    "bounds_min": [
+      -0.1792,
+      -0.2475,
+      0.0
+    ],
+    "bounds_max": [
+      0.2775,
+      0.2429,
+      1.7481
+    ],
+    "inverse_distance_weighted_vertices": 0
+  },
+  "frame": "meters, Z up, character faces +X, left = +Y, soles at Z = 0, rest = createHumanoidSkeleton() rest (identity rotations)",
+  "normalization": {
+    "turn_deg_about_z": 90,
+    "height_m": 1.75,
+    "source_pose_fit": {
+      "arm_l": {
+        "angle_from_down_deg": 29.5,
+        "length_scale": 0.978
+      },
+      "leg_l": {
+        "angle_from_down_deg": 18.0,
+        "length_scale": 0.951
+      },
+      "arm_r": {
+        "angle_from_down_deg": 30.3,
+        "length_scale": 0.984
+      },
+      "leg_r": {
+        "angle_from_down_deg": 12.6,
+        "length_scale": 0.976
+      }
+    }
+  },
+  "skeleton": {
+    "source": "web/engine/anim_graph.js createHumanoidSkeleton()",
+    "bones": [
+      {
+        "name": "hips",
+        "parent": -1,
+        "restPos": [
+          0,
+          0,
+          0.95
+        ],
+        "restWorld": [
+          0.0,
+          0.0,
+          0.95
+        ]
+      },
+      {
+        "name": "spine",
+        "parent": 0,
+        "restPos": [
+          0,
+          0,
+          0.12
+        ],
+        "restWorld": [
+          0.0,
+          0.0,
+          1.07
+        ]
+      },
+      {
+        "name": "chest",
+        "parent": 1,
+        "restPos": [
+          0,
+          0,
+          0.22
+        ],
+        "restWorld": [
+          0.0,
+          0.0,
+          1.29
+        ]
+      },
+      {
+        "name": "neck",
+        "parent": 2,
+        "restPos": [
+          0,
+          0,
+          0.2
+        ],
+        "restWorld": [
+          0.0,
+          0.0,
+          1.49
+        ]
+      },
+      {
+        "name": "head",
+        "parent": 3,
+        "restPos": [
+          0,
+          0,
+          0.1
+        ],
+        "restWorld": [
+          0.0,
+          0.0,
+          1.59
+        ]
+      },
+      {
+        "name": "shoulder_l",
+        "parent": 2,
+        "restPos": [
+          0,
+          0.04,
+          0.16
+        ],
+        "restWorld": [
+          0.0,
+          0.04,
+          1.45
+        ]
+      },
+      {
+        "name": "upperarm_l",
+        "parent": 5,
+        "restPos": [
+          0,
+          0.15,
+          0
+        ],
+        "restWorld": [
+          0.0,
+          0.19,
+          1.45
+        ]
+      },
+      {
+        "name": "forearm_l",
+        "parent": 6,
+        "restPos": [
+          0,
+          0,
+          -0.3
+        ],
+        "restWorld": [
+          0.0,
+          0.19,
+          1.15
+        ]
+      },
+      {
+        "name": "hand_l",
+        "parent": 7,
+        "restPos": [
+          0,
+          0,
+          -0.27
+        ],
+        "restWorld": [
+          0.0,
+          0.19,
+          0.88
+        ]
+      },
+      {
+        "name": "thigh_l",
+        "parent": 0,
+        "restPos": [
+          0,
+          0.1,
+          -0.05
+        ],
+        "restWorld": [
+          0.0,
+          0.1,
+          0.9
+        ]
+      },
+      {
+        "name": "shin_l",
+        "parent": 9,
+        "restPos": [
+          0,
+          0,
+          -0.44
+        ],
+        "restWorld": [
+          0.0,
+          0.1,
+          0.46
+        ]
+      },
+      {
+        "name": "foot_l",
+        "parent": 10,
+        "restPos": [
+          0,
+          0,
+          -0.3799999999999999
+        ],
+        "restWorld": [
+          0.0,
+          0.1,
+          0.08
+        ]
+      },
+      {
+        "name": "shoulder_r",
+        "parent": 2,
+        "restPos": [
+          0,
+          -0.04,
+          0.16
+        ],
+        "restWorld": [
+          0.0,
+          -0.04,
+          1.45
+        ]
+      },
+      {
+        "name": "upperarm_r",
+        "parent": 12,
+        "restPos": [
+          0,
+          -0.15,
+          0
+        ],
+        "restWorld": [
+          0.0,
+          -0.19,
+          1.45
+        ]
+      },
+      {
+        "name": "forearm_r",
+        "parent": 13,
+        "restPos": [
+          0,
+          0,
+          -0.3
+        ],
+        "restWorld": [
+          0.0,
+          -0.19,
+          1.15
+        ]
+      },
+      {
+        "name": "hand_r",
+        "parent": 14,
+        "restPos": [
+          0,
+          0,
+          -0.27
+        ],
+        "restWorld": [
+          0.0,
+          -0.19,
+          0.88
+        ]
+      },
+      {
+        "name": "thigh_r",
+        "parent": 0,
+        "restPos": [
+          0,
+          -0.1,
+          -0.05
+        ],
+        "restWorld": [
+          0.0,
+          -0.1,
+          0.9
+        ]
+      },
+      {
+        "name": "shin_r",
+        "parent": 16,
+        "restPos": [
+          0,
+          0,
+          -0.44
+        ],
+        "restWorld": [
+          0.0,
+          -0.1,
+          0.46
+        ]
+      },
+      {
+        "name": "foot_r",
+        "parent": 17,
+        "restPos": [
+          0,
+          0,
+          -0.3799999999999999
+        ],
+        "restWorld": [
+          0.0,
+          -0.1,
+          0.08
+        ]
+      }
+    ]
+  },
+  "generator": {
+    "script": "tools/build_pop_prince_blender.py",
+    "blender": "5.3.1"
+  }
+}
