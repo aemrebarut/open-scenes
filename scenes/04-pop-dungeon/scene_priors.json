@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "id": "04-pop-dungeon",
+  "name": "Prince of Persia — 3-Room Dungeon",
+  "units": "meters",
+  "gameplayPlaneY": 0.0,
+  "spawn": { "x": 2.0, "y": 0.0, "z": 0.0, "facing": 1, "roomId": "room_01_entry" },
+  "rooms": [
+    {
+      "id": "room_01_entry",
+      "name": "Entry & Ledge Climb",
+      "bounds": { "min": [0.0, -2.5, -0.5], "max": [12.0, 2.5, 5.5] },
+      "camera2d": { "pos": [6.0, -12.6, 2.5], "target": [6.0, 0.0, 2.5], "fovDeg": 32, "orthoHeight": 7.2 }
+    },
+    {
+      "id": "room_02_gate",
+      "name": "Pressure Plate & Portcullis",
+      "bounds": { "min": [12.0, -2.5, -0.5], "max": [24.0, 2.5, 5.5] },
+      "camera2d": { "pos": [18.0, -12.6, 2.5], "target": [18.0, 0.0, 2.5], "fovDeg": 32, "orthoHeight": 7.2 }
+    },
+    {
+      "id": "room_03_chasm",
+      "name": "Loose Tiles & Exit Chasm",
+      "bounds": { "min": [24.0, -2.5, -3.5], "max": [36.0, 2.5, 5.5] },
+      "camera2d": { "pos": [30.0, -15.0, 1.25], "target": [30.0, 0.0, 1.25], "fovDeg": 32, "orthoHeight": 8.6 }
+    }
+  ],
+  "solids": [
+    { "id": "r0_floor",           "roomId": "room_01_entry", "min": [0.0, -2.5, -0.5],  "max": [12.0, 2.5, 0.0],  "material": "stone_floor",  "collidable": true,  "cutaway": false },
+    { "id": "r0_ceiling",         "roomId": "room_01_entry", "min": [0.0, -2.5, 5.5],   "max": [12.0, 2.5, 6.0],  "material": "stone_wall",   "collidable": true,  "cutaway": false },
+    { "id": "r0_wall_left",       "roomId": "room_01_entry", "min": [-0.5, -2.5, -0.5], "max": [0.0, 2.5, 5.5],   "material": "stone_wall",   "collidable": true,  "cutaway": false },
+    { "id": "r0_terrace",         "roomId": "room_01_entry", "min": [6.0, -2.5, 0.0],   "max": [9.6, 2.5, 2.0],   "material": "stone_floor",  "collidable": true,  "cutaway": false },
+    { "id": "r0_arch_spandrel",   "roomId": "room_01_entry", "min": [11.7, -2.5, 3.4],  "max": [12.3, 2.5, 5.5],  "material": "stone_wall",   "collidable": true,  "cutaway": false },
+    { "id": "r0_arch_jamb_back",  "roomId": "room_01_entry", "min": [11.7, 1.5, 0.0],   "max": [12.3, 2.5, 3.4],  "material": "stone_pillar", "collidable": false, "cutaway": false },
+    { "id": "r0_arch_jamb_front", "roomId": "room_01_entry", "min": [11.7, -2.5, 0.0],  "max": [12.3, -1.5, 3.4], "material": "stone_pillar", "collidable": false, "cutaway": true },
+    { "id": "r0_back_wall",       "roomId": "room_01_entry", "min": [0.0, 2.5, -0.5],   "max": [12.0, 2.9, 5.5],  "material": "stone_wall",   "collidable": false, "cutaway": false },
+    { "id": "r0_front_wall",      "roomId": "room_01_entry", "min": [0.0, -2.9, -0.5],  "max": [12.0, -2.5, 5.5], "material": "stone_wall",   "collidable": false, "cutaway": true },
+    { "id": "r0_pillar_1",        "roomId": "room_01_entry", "min": [3.6, 1.8, 0.0],    "max": [4.2, 2.5, 5.5],   "material": "stone_pillar", "collidable": false, "cutaway": false },
+    { "id": "r0_pillar_2",        "roomId": "room_01_entry", "min": [10.2, 1.8, 0.0],   "max": [10.8, 2.5, 5.5],  "material": "stone_pillar", "collidable": false, "cutaway": false },
+
+    { "id": "r1_floor",           "roomId": "room_02_gate",  "min": [12.0, -2.5, -0.5], "max": [24.0, 2.5, 0.0],  "material": "stone_floor",    "collidable": true,  "cutaway": false },
+    { "id": "r1_ceiling",         "roomId": "room_02_gate",  "min": [12.0, -2.5, 5.5],  "max": [24.0, 2.5, 6.0],  "material": "stone_wall",     "collidable": true,  "cutaway": false },
+    { "id": "r1_plate_slab",      "roomId": "room_02_gate",  "min": [14.6, -0.8, 0.0],  "max": [15.8, 0.8, 0.05], "material": "pressure_plate", "collidable": false, "cutaway": false },
+    { "id": "r1_crouch_lintel",   "roomId": "room_02_gate",  "min": [17.4, -2.5, 1.25], "max": [19.2, 2.5, 5.5],  "material": "wood_lintel",    "collidable": true,  "cutaway": false },
+    { "id": "r1_gate_door",       "roomId": "room_02_gate",  "min": [21.35, -1.2, 0.0], "max": [21.65, 1.2, 2.5], "material": "iron_gate",      "collidable": true,  "cutaway": false },
+    { "id": "r1_gate_header",     "roomId": "room_02_gate",  "min": [21.2, -2.5, 2.5],  "max": [21.8, 2.5, 5.5],  "material": "stone_wall",     "collidable": true,  "cutaway": false },
+    { "id": "r1_arch_spandrel",   "roomId": "room_02_gate",  "min": [23.7, -2.5, 3.4],  "max": [24.3, 2.5, 5.5],  "material": "stone_wall",     "collidable": true,  "cutaway": false },
+    { "id": "r1_arch_jamb_back",  "roomId": "room_02_gate",  "min": [23.7, 1.5, 0.0],   "max": [24.3, 2.5, 3.4],  "material": "stone_pillar",   "collidable": false, "cutaway": false },
+    { "id": "r1_arch_jamb_front", "roomId": "room_02_gate",  "min": [23.7, -2.5, 0.0],  "max": [24.3, -1.5, 3.4], "material": "stone_pillar",   "collidable": false, "cutaway": true },
+    { "id": "r1_back_wall",       "roomId": "room_02_gate",  "min": [12.0, 2.5, -0.5],  "max": [24.0, 2.9, 5.5],  "material": "stone_wall",     "collidable": false, "cutaway": false },
+    { "id": "r1_front_wall",      "roomId": "room_02_gate",  "min": [12.0, -2.9, -0.5], "max": [24.0, -2.5, 5.5], "material": "stone_wall",     "collidable": false, "cutaway": true },
+    { "id": "r1_pillar_1",        "roomId": "room_02_gate",  "min": [13.2, 1.8, 0.0],   "max": [13.8, 2.5, 5.5],  "material": "stone_pillar",   "collidable": false, "cutaway": false },
+    { "id": "r1_pillar_2",        "roomId": "room_02_gate",  "min": [19.8, 1.8, 0.0],   "max": [20.4, 2.5, 5.5],  "material": "stone_pillar",   "collidable": false, "cutaway": false },
+
+    { "id": "r2_floor_left",      "roomId": "room_03_chasm", "min": [24.0, -2.5, -3.5], "max": [27.0, 2.5, 0.0],   "material": "stone_floor",  "collidable": true,  "cutaway": false },
+    { "id": "r2_pit_floor",       "roomId": "room_03_chasm", "min": [27.0, -2.5, -3.5], "max": [30.8, 2.5, -3.0],  "material": "stone_floor",  "collidable": true,  "cutaway": false },
+    { "id": "r2_pit_spikes",      "roomId": "room_03_chasm", "min": [27.2, -1.2, -3.0], "max": [30.6, 1.2, -2.65], "material": "iron_spikes",  "collidable": false, "cutaway": false },
+    { "id": "r2_loose_tile_1",    "roomId": "room_03_chasm", "min": [27.0, -1.4, -0.35],"max": [28.2, 1.4, 0.0],   "material": "loose_stone",  "collidable": true,  "cutaway": false },
+    { "id": "r2_loose_tile_2",    "roomId": "room_03_chasm", "min": [28.2, -1.4, -0.35],"max": [29.4, 1.4, 0.0],   "material": "loose_stone",  "collidable": true,  "cutaway": false },
+    { "id": "r2_floor_right",     "roomId": "room_03_chasm", "min": [30.8, -2.5, -3.5], "max": [36.0, 2.5, 0.0],   "material": "stone_floor",  "collidable": true,  "cutaway": false },
+    { "id": "r2_ceiling",         "roomId": "room_03_chasm", "min": [24.0, -2.5, 5.5],  "max": [36.0, 2.5, 6.0],   "material": "stone_wall",   "collidable": true,  "cutaway": false },
+    { "id": "r2_wall_right",      "roomId": "room_03_chasm", "min": [36.0, -2.5, -3.5], "max": [36.5, 2.5, 5.5],   "material": "stone_wall",   "collidable": true,  "cutaway": false },
+    { "id": "r2_exit_frame",      "roomId": "room_03_chasm", "min": [33.2, 1.8, 0.0],   "max": [34.8, 2.5, 3.2],   "material": "stone_pillar", "collidable": false, "cutaway": false },
+    { "id": "r2_back_wall",       "roomId": "room_03_chasm", "min": [24.0, 2.5, -3.5],  "max": [36.0, 2.9, 5.5],   "material": "stone_wall",   "collidable": false, "cutaway": false },
+    { "id": "r2_front_wall",      "roomId": "room_03_chasm", "min": [24.0, -2.9, -3.5], "max": [36.0, -2.5, 5.5],  "material": "stone_wall",   "collidable": false, "cutaway": true },
+    { "id": "r2_pillar_1",        "roomId": "room_03_chasm", "min": [25.0, 1.8, 0.0],   "max": [25.6, 2.5, 5.5],   "material": "stone_pillar", "collidable": false, "cutaway": false },
+    { "id": "r2_pillar_2",        "roomId": "room_03_chasm", "min": [31.6, 1.8, 0.0],   "max": [32.2, 2.5, 5.5],   "material": "stone_pillar", "collidable": false, "cutaway": false }
+  ],
+  "ledges": [
+    { "id": "ledge_r0_terrace_left",  "roomId": "room_01_entry", "solidId": "r0_terrace",     "x": 6.0,  "z": 2.0, "normalX": -1 },
+    { "id": "ledge_r0_terrace_right", "roomId": "room_01_entry", "solidId": "r0_terrace",     "x": 9.6,  "z": 2.0, "normalX": 1 },
+    { "id": "ledge_r2_chasm_near",    "roomId": "room_03_chasm", "solidId": "r2_floor_left",  "x": 27.0, "z": 0.0, "normalX": 1 },
+    { "id": "ledge_r2_chasm_far",     "roomId": "room_03_chasm", "solidId": "r2_floor_right", "x": 30.8, "z": 0.0, "normalX": -1 }
+  ],
+  "interactables": [
+    {
+      "id": "plate_01", "kind": "pressure_plate", "roomId": "room_02_gate",
+      "solidId": "r1_plate_slab", "targetId": "gate_01",
+      "triggerBounds": { "min": [14.6, -0.6, 0.0], "max": [15.8, 0.6, 0.25] }
+    },
+    {
+      "id": "gate_01", "kind": "gate", "roomId": "room_02_gate",
+      "solidId": "r1_gate_door",
+      "liftHeight": 2.4, "holdDuration": 6.0, "openSpeed": 2.4, "closeSpeed": 1.6
+    },
+    {
+      "id": "loose_tile_01", "kind": "loose_tile", "roomId": "room_03_chasm",
+      "solidId": "r2_loose_tile_1",
+      "triggerBounds": { "min": [27.0, -0.6, -0.05], "max": [28.2, 0.6, 0.2] },
+      "rattleDuration": 0.45, "fallGravity": 18.0
+    },
+    {
+      "id": "loose_tile_02", "kind": "loose_tile", "roomId": "room_03_chasm",
+      "solidId": "r2_loose_tile_2",
+      "triggerBounds": { "min": [28.2, -0.6, -0.05], "max": [29.4, 0.6, 0.2] },
+      "rattleDuration": 0.45, "fallGravity": 18.0
+    },
+    {
+      "id": "spikes_01", "kind": "spikes", "roomId": "room_03_chasm",
+      "solidId": "r2_pit_spikes",
+      "triggerBounds": { "min": [27.2, -0.6, -3.0], "max": [30.6, 0.6, -2.55] },
+      "fatal": true
+    },
+    {
+      "id": "exit_01", "kind": "exit_door", "roomId": "room_03_chasm",
+      "triggerBounds": { "min": [33.4, -0.6, 0.0], "max": [34.6, 0.6, 2.4] }
+    }
+  ],
+  "torches": [
+    { "id": "torch_r0_1", "roomId": "room_01_entry", "pos": [3.0, 2.2, 2.6],  "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
+    { "id": "torch_r0_2", "roomId": "room_01_entry", "pos": [10.6, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
+    { "id": "torch_r1_1", "roomId": "room_02_gate",  "pos": [14.2, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
+    { "id": "torch_r1_2", "roomId": "room_02_gate",  "pos": [20.2, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
+    { "id": "torch_r2_1", "roomId": "room_03_chasm", "pos": [25.6, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
+    { "id": "torch_r2_2", "roomId": "room_03_chasm", "pos": [32.6, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 }
+  ]
+}
