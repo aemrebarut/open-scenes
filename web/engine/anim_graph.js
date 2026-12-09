@@ -15,7 +15,8 @@
 //    includes the character placement, so the skinned mesh draws with an identity model matrix.
 //  • ikTargets are world points. IK puts the chain's effector (a point in the end bone's frame, default
 //    the end joint) exactly on the target when in reach.
-//  • One graph per character: evaluate() keeps the last shown pose as the next cross-fade source.
+//  • One graph per character: between calls evaluate() keeps the last pre-IK pose (the next cross-fade
+//    source) and each active IK chain's bend direction.
 
 const FLIP_YAW = new Float64Array([0, 0, 1, 0]);   // 180° about +Z
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -197,7 +198,7 @@ function compileChain(key, c, index, parentSlot) {
   writeVec3(axis, 0, c.axis, `ikChain "${key}" axis`);
   if (!(Math.hypot(axis[0], axis[1], axis[2]) > 1e-9)) throw new Error(`anim_graph: ikChain "${key}" axis must be non-zero`);
   if (c.effector) writeVec3(effector, 0, c.effector, `ikChain "${key}" effector`);
-  return { key, root, mid, end, axis, effector };
+  return { key, root, mid, end, axis, effector, prevBend: new Float64Array(3), active: false };
 }
 
 // World transforms in parents-first `order`; slot n of wp / wq holds the character root.
@@ -250,7 +251,8 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
   const clipMap = new Map(Object.entries(clips).map(([key, clip]) => [key, compileClip(key, clip, index)]));
   const chains = Object.entries(ikChains).map(([key, c]) => compileChain(key, c, index, parentSlot));
 
-  const lp = new Float64Array(n * 3), lq = new Float64Array(n * 4);              // local pose (last shown)
+  const lp = new Float64Array(n * 3), lq = new Float64Array(n * 4);              // local pose being built
+  const sp = new Float64Array(n * 3), sq = new Float64Array(n * 4);              // last call's pre-IK pose
   const bp = new Float64Array(n * 3), bq = new Float64Array(n * 4);              // cross-fade source pose
   const wp = new Float64Array(n * 3 + 3), wq = new Float64Array(n * 4 + 4);      // world, slot n = root
   const m4 = new Float64Array(16), u = new Float64Array(3), bend = new Float64Array(3), v = new Float64Array(3);
@@ -258,8 +260,9 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
   const qa = new Float64Array(4), qb = new Float64Array(4), qc = new Float64Array(4), qd = new Float64Array(4);
   const palette = new Float32Array(n * 16), positions = new Float32Array(n * 3);
 
-  // Cross-fade source: on every state change the pose shown by the previous call (post-blend, post-IK)
-  // is snapshotted into bp / bq, so interrupted fades and facing flips continue from what was on screen.
+  // Cross-fade source: on every state change the previous call's blended pose (before IK, which is
+  // re-applied on top) is snapshotted into bp / bq, so interrupted fades and facing flips continue from
+  // what was on screen.
   let curState = null, curTime = 0, curFlip = false, evaluated = false, hasSnapshot = false;
 
   function sampleClip(clip, time, pos, quat) {
@@ -294,7 +297,8 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
   // Analytical 2-bone IK (generalized from scene03_driver_sim.js solveTwoBoneIK): solve the joint
   // positions in world space, swing the FK bones onto them, then slerp their local rotations by weight.
   // The effector is rigid in the mid bone's frame, so it is the lower link's tip.
-  function solveChain({ root: r, mid: m, end: e, axis, effector }, target, w) {
+  function solveChain(chain, target, w) {
+    const { root: r, mid: m, end: e, axis, effector, prevBend: pb } = chain;
     const r3 = r * 3, m3 = m * 3;
     const ax = wp[r3], ay = wp[r3 + 1], az = wp[r3 + 2];
     quatRotate(eff, 0, wq, e * 4, effector, 0);
@@ -312,12 +316,18 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
     d = clamp(d, Math.min(Math.abs(L1 - L2), maxR), maxR);
     const cosA = clamp((L1 * L1 + d * d - L2 * L2) / Math.max(2 * L1 * d, 1e-12), -1, 1);
     const sinA = Math.sqrt(1 - cosA * cosA);
-    // Bend direction axis × u is continuous for every goal off the hinge axis (the whole gameplay plane
-    // for a lateral axis); a goal along the axis itself falls back to any perpendicular.
-    quatRotate(v, 0, wq, ROOT * 4, axis, 0);
-    if (!setUnit(bend, v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0])) {
-      if (Math.abs(u[0]) < 0.8) setUnit(bend, 0, u[2], -u[1]); else setUnit(bend, -u[2], 0, u[0]);
+    // Bend direction: while the chain stays active, the previous one re-projected ⊥ u, which is continuous
+    // along any goal path, across the hinge axis included. Activation seeds it from the hinge field
+    // axis × u (any perpendicular for a goal on the axis itself).
+    const pu = pb[0] * u[0] + pb[1] * u[1] + pb[2] * u[2];
+    if (!chain.active || !setUnit(bend, pb[0] - pu * u[0], pb[1] - pu * u[1], pb[2] - pu * u[2])) {
+      quatRotate(v, 0, wq, ROOT * 4, axis, 0);
+      if (!setUnit(bend, v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0])) {
+        if (Math.abs(u[0]) < 0.8) setUnit(bend, 0, u[2], -u[1]); else setUnit(bend, -u[2], 0, u[0]);
+      }
     }
+    pb.set(bend);
+    chain.active = true;
     // Solved joints relative to the root joint: mid = L1·(cosA·u + sinA·bend), effector = d·u.
     const mx = L1 * (cosA * u[0] + sinA * bend[0]), my = L1 * (cosA * u[1] + sinA * bend[1]);
     const mz = L1 * (cosA * u[2] + sinA * bend[2]);
@@ -344,7 +354,7 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
     if (outMatrices.length < n * 16) throw new Error(`anim_graph: outMatrices needs ${n * 16} floats`);
     const flip = pose.facing < 0;
     if (pose.state !== curState || pose.stateTime < curTime) {
-      bp.set(lp); bq.set(lq);                           // lp / lq still hold the pose shown last call
+      bp.set(sp); bq.set(sq);
       if (flip !== curFlip) {                           // re-express it in the flipped character frame
         for (let i = 0; i < n; i++) {
           if (parentSlot[i] !== ROOT) continue;
@@ -354,6 +364,9 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
       }
       hasSnapshot = evaluated;
       curState = pose.state;
+    }
+    if (flip !== curFlip) {                             // carried bend directions turn with the character
+      for (let c = 0; c < chains.length; c++) { const pb = chains[c].prevBend; pb[0] = -pb[0]; pb[1] = -pb[1]; }
     }
     curTime = pose.stateTime;
     curFlip = flip;
@@ -365,19 +378,18 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
       if (prevClip) sampleClip(prevClip, pose.stateTime, bp, bq);
       if (hasSnapshot || prevClip) blendFrom(Math.max(0, pose.blendAlpha));
     }
+    sp.set(lp); sq.set(lq);
 
     wp[ROOT * 3] = pose.x; wp[ROOT * 3 + 1] = pose.y; wp[ROOT * 3 + 2] = pose.z;
     wq[ROOT * 4 + 2] = flip ? 1 : 0; wq[ROOT * 4 + 3] = flip ? 0 : 1;
     forwardKinematics(order, parentSlot, lp, lq, wp, wq);
 
     const targets = pose.ikTargets;
-    if (targets) {
-      for (let c = 0; c < chains.length; c++) {
-        const t = targets[chains[c].key];
-        if (!t || !(t.weight > 0) || !Number.isFinite(t.x + t.y + t.z)) continue;
-        solveChain(chains[c], t, Math.min(1, t.weight));
-        forwardKinematics(order, parentSlot, lp, lq, wp, wq);
-      }
+    for (let c = 0; c < chains.length; c++) {
+      const t = targets ? targets[chains[c].key] : undefined;
+      if (!t || !(t.weight > 0) || !Number.isFinite(t.x + t.y + t.z)) { chains[c].active = false; continue; }
+      solveChain(chains[c], t, Math.min(1, t.weight));
+      forwardKinematics(order, parentSlot, lp, lq, wp, wq);
     }
     evaluated = true;
 

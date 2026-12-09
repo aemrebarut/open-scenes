@@ -239,20 +239,23 @@ describe('3. cross-fade blending', () => {
   });
 
   test('regression: interrupting a fade (RUN_LOOP → RUN_STOP → JUMP_STANDING) starts from the shown blend', () => {
-    const g = newGraph();
-    g.evaluate(pose('RUN_LOOP', 0.23));
-    const shown = snapshot(g, pose('RUN_STOP', 1 / 120, { prevState: 'RUN_LOOP', blendAlpha: 1 / 12 }));
-    let prev = snapshot(g, pose('JUMP_STANDING', 0, { prevState: 'RUN_STOP', blendAlpha: 0 }));
-    closeArr(prev.pos, shown.pos, 1e-6);
-    closeArr(prev.m, shown.m, 1e-6);
-    for (let k = 1; k <= 12; k++) {                     // T6: blendAlpha = stateTime / 0.10 at 120 Hz
-      const s = snapshot(g, pose('JUMP_STANDING', k / 120, { prevState: 'RUN_STOP', blendAlpha: k / 12 }));
-      for (let b = 0; b < skeleton.bones.length; b++) {
-        assert.ok(dist(s.pos.subarray(b * 3), prev.pos.subarray(b * 3)) < 0.15, `tick ${k} bone ${b} jumped`);
+    // Without IK, and with an unchanged partial-weight hand target that must not be applied twice.
+    for (const ikTargets of [{}, { lHand: target([0.30, 0.19, 1.45], 0.5) }]) {
+      const g = newGraph();
+      g.evaluate(pose('RUN_LOOP', 0.23, { ikTargets }));
+      const shown = snapshot(g, pose('RUN_STOP', 1 / 120, { prevState: 'RUN_LOOP', blendAlpha: 1 / 12, ikTargets }));
+      let prev = snapshot(g, pose('JUMP_STANDING', 0, { prevState: 'RUN_STOP', blendAlpha: 0, ikTargets }));
+      closeArr(prev.pos, shown.pos, 1e-6);
+      closeArr(prev.m, shown.m, 1e-6);
+      for (let k = 1; k <= 12; k++) {                   // T6: blendAlpha = stateTime / 0.10 at 120 Hz
+        const s = snapshot(g, pose('JUMP_STANDING', k / 120, { prevState: 'RUN_STOP', blendAlpha: k / 12, ikTargets }));
+        for (let b = 0; b < skeleton.bones.length; b++) {
+          assert.ok(dist(s.pos.subarray(b * 3), prev.pos.subarray(b * 3)) < 0.15, `tick ${k} bone ${b} jumped`);
+        }
+        prev = s;
       }
-      prev = s;
+      closeArr(prev.m, snapshot(newGraph(), pose('JUMP_STANDING', 0.1, { ikTargets })).m, 1e-6);
     }
-    closeArr(prev.m, snapshot(newGraph(), pose('JUMP_STANDING', 0.1)).m, 1e-6);
   });
 
   test('facing flip at a transition (RUN_TURN → RUN_START) keeps the world pose continuous', () => {
@@ -369,7 +372,7 @@ describe('4. 2-bone IK post-pass', () => {
     assert.deepEqual(nan.m, noIk.m);
   });
 
-  test('regression: goals around the old pole line keep the elbow continuous (no bend flip)', () => {
+  test('regression: the elbow stays continuous across the old pole line and the hinge axis (no bend flip)', () => {
     for (const facing of [1, -1]) {
       const g = newGraph({ clips: {} });
       g.evaluate(pose('REST', 0, { facing }));
@@ -380,14 +383,26 @@ describe('4. 2-bone IK post-pass', () => {
         assert.ok(dist(jointOf(g, 'hand_l'), goal) < 1e-4, `wrist on goal ${rel}`);
         return jointOf(g, 'forearm_l');
       };
-      assert.ok(dist(solve([-0.2, -1e-6, -0.2]), solve([-0.2, 1e-6, -0.2])) < 1e-4, 'elbow stays put across the line');
-      // A full circle of goals in the sagittal plane (through the old singular direction at 225°).
-      let prev = solve([0.4, 0, 0]);
-      for (let deg = 1; deg <= 360; deg++) {
-        const a = (deg * Math.PI) / 180, elbow = solve([0.4 * Math.cos(a), 0, 0.4 * Math.sin(a)]);
-        assert.ok(dist(elbow, prev) < 0.02, `facing ${facing}: elbow jumped ${dist(elbow, prev)} at ${deg}°`);
-        prev = elbow;
+      assert.ok(dist(solve([-0.2, -1e-6, -0.2]), solve([-0.2, 1e-6, -0.2])) < 1e-4, 'elbow stays put across the old pole line');
+      // Reviewer case: goal (∓1e-6, 0.49, 1.45) m, i.e. straight out along the lateral hinge axis.
+      assert.ok(dist(solve([-1e-6, 0.3, 0]), solve([1e-6, 0.3, 0])) < 1e-4, 'elbow stays put across the hinge axis');
+      // Full goal circles in the sagittal plane (through the old pole direction at 225°) and the
+      // transverse plane (through +Y and −Y, both along the hinge axis).
+      for (const circle of [(a) => [0.4 * Math.cos(a), 0, 0.4 * Math.sin(a)], (a) => [0.4 * Math.cos(a), 0.4 * Math.sin(a), 0]]) {
+        let prev = solve(circle(0));
+        for (let deg = 1; deg <= 360; deg++) {
+          const elbow = solve(circle((deg * Math.PI) / 180));
+          assert.ok(dist(elbow, prev) < 0.02, `facing ${facing}: elbow jumped ${dist(elbow, prev)} at ${deg}°`);
+          prev = elbow;
+        }
       }
+      // Deactivating the chain reseeds it: the next solve matches a fresh graph.
+      g.evaluate(pose('REST', 0, { facing }));
+      const goal = sh.map((s, k) => s + toWorld([0.3, 0.05, 0.2], facing)[k]);
+      const fresh = newGraph({ clips: {} });
+      fresh.evaluate(pose('REST', 0, { facing, ikTargets: { lHand: target(goal) } }));
+      g.evaluate(pose('REST', 0, { facing, ikTargets: { lHand: target(goal) } }));
+      closeArr(jointOf(g, 'forearm_l'), jointOf(fresh, 'forearm_l'), 1e-6);
     }
   });
 
