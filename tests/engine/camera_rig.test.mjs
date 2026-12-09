@@ -1,0 +1,244 @@
+// tests/engine/camera_rig.test.mjs — node --test tests/engine/camera_rig.test.mjs
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createWorldPriors } from '../../web/engine/priors.js';
+import {
+  ORBIT_LIMITS, createCameraRig, mat4LookAt, mat4Mul, mat4OrthoZO, mat4PerspectiveZO,
+} from '../../web/engine/camera_rig.js';
+
+const PRIORS_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/scene_priors.json', import.meta.url));
+const world = createWorldPriors(JSON.parse(readFileSync(PRIORS_PATH, 'utf8')));
+
+const close = (a, b, eps = 1e-4) => assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b}`);
+const closeVec = (a, b, eps = 1e-4) => { for (let i = 0; i < b.length; i++) close(a[i], b[i], eps); };
+const pose = (x, z = 0) => ({ x, y: 0, z });
+const cam = (id) => world.getRoomById(id).camera2d;
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const pitchOf = ({ eye, target }) => Math.asin((eye[2] - target[2]) / dist(eye, target));
+
+// Column-major M * [x, y, z, 1] → [x, y, z, w].
+function xform(m, [x, y, z]) {
+  return [0, 1, 2, 3].map((r) => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]);
+}
+function toNdc(m, p) {
+  const [x, y, z, w] = xform(m, p);
+  return [x / w, y / w, z / w];
+}
+
+describe('1. matrix math (column-major, WebGPU z ∈ [0, 1])', () => {
+  test('mat4LookAt maps target to (0, 0, -dist), eye to origin, +X to camera right', () => {
+    const v = mat4LookAt([0, -10, 2], [0, 0, 2]);
+    assert.ok(v instanceof Float32Array && v.length === 16);
+    closeVec(xform(v, [0, 0, 2]), [0, 0, -10, 1]);
+    closeVec(xform(v, [0, -10, 2]), [0, 0, 0, 1]);
+    closeVec(xform(v, [1, -10, 3]), [1, 1, 0, 1]);   // +X right, +Z up
+  });
+
+  test('mat4PerspectiveZO maps -near → 0 and -far → 1', () => {
+    const p = mat4PerspectiveZO(Math.PI / 3, 16 / 9, 0.1, 120);
+    close(toNdc(p, [0, 0, -0.1])[2], 0, 1e-6);
+    close(toNdc(p, [0, 0, -120])[2], 1, 1e-6);
+    const halfH = Math.tan(Math.PI / 6) * 5;                 // top edge of frustum at depth 5
+    close(toNdc(p, [0, halfH, -5])[1], 1, 1e-5);
+    close(toNdc(p, [halfH * 16 / 9, 0, -5])[0], 1, 1e-5);
+  });
+
+  test('mat4OrthoZO maps -near → 0, -far → 1, and box edges → ±1', () => {
+    const o = mat4OrthoZO(-4, 6, -1, 3, 0.1, 120);
+    close(toNdc(o, [0, 0, -0.1])[2], 0, 1e-6);
+    close(toNdc(o, [0, 0, -120])[2], 1, 1e-6);
+    closeVec(toNdc(o, [-4, -1, -1]).slice(0, 2), [-1, -1], 1e-6);
+    closeVec(toNdc(o, [6, 3, -1]).slice(0, 2), [1, 1], 1e-6);
+  });
+
+  test('mat4Mul composes as a·b and is safe when out aliases an input', () => {
+    const a = mat4PerspectiveZO(0.8, 1.5, 0.1, 50);
+    const b = mat4LookAt([3, -7, 2], [1, 0, 1]);
+    const ab = mat4Mul(a, b);
+    const p = [0.5, 1.5, 0.7];
+    closeVec(xform(ab, p), xform(a, xform(b, p).slice(0, 3)), 1e-4);  // b is affine (w = 1)
+    const aliased = Float32Array.from(a);
+    mat4Mul(aliased, b, aliased);
+    closeVec(aliased, ab, 1e-6);
+    const b2 = Float32Array.from(b);
+    mat4Mul(a, b2, b2);
+    closeVec(b2, ab, 1e-6);
+  });
+});
+
+describe('2. room_2d framing & instant room cuts', () => {
+  test('starts in room_2d at the spawn room anchor', () => {
+    const s = createCameraRig({ priors: world }).getState();
+    assert.equal(s.mode, 'room_2d');
+    assert.equal(s.roomId, world.spawn.roomId);
+    assert.equal(s.projection2d, 'perspective');
+    assert.deepEqual(s.eye, cam(world.spawn.roomId).pos);
+    assert.deepEqual(s.target, cam(world.spawn.roomId).target);
+  });
+
+  test('player x 2 → 14 → 28 cuts to room 0 → 1 → 2 anchors in a single update each', () => {
+    const rig = createCameraRig({ priors: world });
+    for (const [x, id] of [[2, 'room_01_entry'], [14, 'room_02_gate'], [28, 'room_03_chasm'], [2, 'room_01_entry']]) {
+      const s = rig.update(1 / 60, pose(x));
+      assert.equal(s.roomId, id);
+      assert.deepEqual(s.eye, cam(id).pos);
+      assert.deepEqual(s.target, cam(id).target);
+      closeVec(toNdc(s.viewProj, cam(id).target).slice(0, 2), [0, 0], 1e-5);  // anchor target is screen center
+    }
+  });
+
+  test('perspective 2D uses room fovDeg; ortho 2D frames exactly orthoHeight', () => {
+    const rig = createCameraRig({ priors: world, aspect: 2 });
+    const c = cam('room_01_entry');
+    let s = rig.getState();
+    close(s.proj[5], 1 / Math.tan((c.fovDeg * Math.PI / 180) / 2), 1e-5);
+    close(s.proj[0], s.proj[5] / 2, 1e-5);
+
+    s = rig.setProjection2D('ortho');
+    assert.equal(s.projection2d, 'ortho');
+    const top = [c.target[0], c.target[1], c.target[2] + c.orthoHeight / 2];
+    const right = [c.target[0] + c.orthoHeight, c.target[1], c.target[2]];  // halfW = halfH * aspect(2)
+    close(toNdc(s.viewProj, top)[1], 1, 1e-5);
+    close(toNdc(s.viewProj, right)[0], 1, 1e-5);
+    const ndcZ = toNdc(s.viewProj, c.target)[2];
+    assert.ok(ndcZ > 0 && ndcZ < 1);
+  });
+
+  test('setAspect updates the projection', () => {
+    const rig = createCameraRig({ priors: world });
+    const p5 = rig.getState().proj[5];
+    close(rig.setAspect(1).proj[0], p5, 1e-6);
+  });
+
+  test('invalid mode / projection / room throw', () => {
+    assert.throws(() => createCameraRig({ priors: world, projection2d: 'iso' }), /projection2d/);
+    const rig = createCameraRig({ priors: world });
+    assert.throws(() => rig.setMode('bogus'), /mode/);
+    assert.throws(() => rig.setProjection2D('iso'), /projection2d/);
+    assert.throws(() => rig.resetToRoom('nope'), /room/);
+  });
+});
+
+describe('3. seamless room_2d ↔ free_orbit toggle', () => {
+  for (const x of [2, 14, 28]) {
+    test(`toggle preserves eye/target within 1e-3 m (player x = ${x})`, () => {
+      const rig = createCameraRig({ priors: world });
+      const before = rig.update(1 / 60, pose(x));
+      const eye = [...before.eye], target = [...before.target], view = Float32Array.from(before.view);
+      const s = rig.toggleFreeOrbit();
+      assert.equal(s.mode, 'free_orbit');
+      assert.equal(rig.getMode(), 'free_orbit');
+      assert.ok(dist(s.eye, eye) < 1e-3);
+      assert.ok(dist(s.target, target) < 1e-3);
+      closeVec(s.view, view, 1e-4);
+      assert.equal(rig.toggleFreeOrbit().mode, 'room_2d');
+      assert.deepEqual(rig.getState().eye, eye);
+    });
+  }
+
+  test('setMode to the current mode is a no-op', () => {
+    const rig = createCameraRig({ priors: world });
+    rig.setMode('free_orbit');
+    rig.orbitBy(0.4, 0.2);
+    const eye = [...rig.getState().eye];
+    rig.setMode('free_orbit');
+    closeVec(rig.getState().eye, eye, 1e-9);
+  });
+});
+
+describe('4. orbit, zoom, pan, clamps & reset', () => {
+  test('orbitBy / zoomBy / panBy are no-ops in room_2d', () => {
+    const rig = createCameraRig({ priors: world });
+    const eye = [...rig.getState().eye];
+    rig.orbitBy(1, 1); rig.zoomBy(3); rig.panBy(1, 1);
+    assert.equal(rig.getMode(), 'room_2d');
+    assert.deepEqual(rig.getState().eye, eye);
+  });
+
+  test('pitch clamps away from the poles; orbit keeps distance', () => {
+    const rig = createCameraRig({ priors: world });
+    rig.setMode('free_orbit');
+    const d0 = dist(rig.getState().eye, rig.getState().target);
+    close(pitchOf(rig.orbitBy(0, 10)), ORBIT_LIMITS.maxPitch, 1e-5);
+    close(pitchOf(rig.orbitBy(0.7, -20)), ORBIT_LIMITS.minPitch, 1e-5);
+    close(dist(rig.getState().eye, rig.getState().target), d0, 1e-5);
+    for (const v of rig.getState().view) assert.ok(Number.isFinite(v));
+  });
+
+  test('zoomBy is multiplicative and clamped to [minDistance, maxDistance]', () => {
+    const rig = createCameraRig({ priors: world });
+    rig.setMode('free_orbit');
+    const d0 = dist(rig.getState().eye, rig.getState().target);
+    let s = rig.zoomBy(0.5);
+    close(dist(s.eye, s.target), d0 * 0.5, 1e-5);
+    s = rig.zoomBy(1000);
+    close(dist(s.eye, s.target), ORBIT_LIMITS.maxDistance, 1e-5);
+    s = rig.zoomBy(1e-6);
+    close(dist(s.eye, s.target), ORBIT_LIMITS.minDistance, 1e-5);
+  });
+
+  test('panBy moves target and eye together along camera right/up', () => {
+    const rig = createCameraRig({ priors: world });
+    rig.setMode('free_orbit');
+    const c = cam('room_01_entry');
+    const d = dist(c.pos, c.target);
+    const unit = 2 * d * Math.tan((c.fovDeg * Math.PI / 180) / 2);   // one viewport height
+    let s = rig.panBy(1, 0);                                           // camera right = +X at yaw 0
+    closeVec(s.target, [c.target[0] + unit, c.target[1], c.target[2]], 1e-4);
+    closeVec(s.eye, [c.pos[0] + unit, c.pos[1], c.pos[2]], 1e-4);
+    s = rig.panBy(0, 0.5);                                             // camera up = +Z at pitch 0
+    closeVec(s.target, [c.target[0] + unit, c.target[1], c.target[2] + unit / 2], 1e-4);
+  });
+
+  test('resetToRoom() returns to room_2d at the current room; resetToRoom(id) jumps to that room', () => {
+    const rig = createCameraRig({ priors: world });
+    rig.update(1 / 60, pose(14));
+    rig.setMode('free_orbit');
+    rig.orbitBy(1.2, 0.5); rig.zoomBy(2); rig.panBy(0.3, 0.1);
+    let s = rig.resetToRoom();
+    assert.equal(s.mode, 'room_2d');
+    assert.equal(s.roomId, 'room_02_gate');
+    assert.deepEqual(s.eye, cam('room_02_gate').pos);
+
+    s = rig.resetToRoom('room_03_chasm');
+    assert.equal(s.roomId, 'room_03_chasm');
+    assert.deepEqual(s.target, cam('room_03_chasm').target);
+    assert.equal(rig.update(1 / 60, pose(15)).roomId, 'room_03_chasm');   // sticks until the player crosses
+    assert.equal(rig.update(1 / 60, pose(4)).roomId, 'room_01_entry');
+  });
+
+  test('free_orbit tracks the player room without moving the orbit camera', () => {
+    const rig = createCameraRig({ priors: world });
+    rig.setMode('free_orbit');
+    rig.orbitBy(0.5, 0.3);
+    const eye = [...rig.getState().eye];
+    const s = rig.update(1 / 60, pose(28));
+    assert.equal(s.mode, 'free_orbit');
+    assert.equal(s.roomId, 'room_03_chasm');
+    closeVec(s.eye, eye, 1e-9);
+    assert.deepEqual(rig.resetToRoom().eye, cam('room_03_chasm').pos);
+  });
+});
+
+describe('5. cutawayFrontWall', () => {
+  test('true in room_2d (camera on -Y) for every room and projection', () => {
+    const rig = createCameraRig({ priors: world });
+    for (const x of [2, 14, 28]) {
+      assert.equal(rig.update(1 / 60, pose(x)).cutawayFrontWall, true);
+      assert.equal(rig.setProjection2D('ortho').cutawayFrontWall, true);
+      rig.setProjection2D('perspective');
+    }
+  });
+
+  test('stays true while orbiting on the front side, false once behind the back wall', () => {
+    const rig = createCameraRig({ priors: world });
+    rig.setMode('free_orbit');
+    assert.equal(rig.orbitBy(0.8, 0.6).cutawayFrontWall, true);
+    const s = rig.orbitBy(Math.PI - 0.8, 0);       // yaw = π: eye at +Y looking toward -Y
+    assert.ok(s.eye[1] > 2.9, `eye.y ${s.eye[1]} should be behind the back wall`);
+    assert.equal(s.cutawayFrontWall, false);
+    assert.equal(rig.resetToRoom().cutawayFrontWall, true);
+  });
+});
