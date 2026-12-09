@@ -1,0 +1,151 @@
+{
+  "scene": "04-pop-dungeon",
+  "profile": "stone_dungeon",
+  "master_gain": 0.85,
+  "reverb": { "synth": "stone_hall_ir", "wet": 0.22 },
+  "stems": [
+    {
+      "id": "cavern_air",
+      "file": "sfx_cavern_air.mp3",
+      "synth": "cavern_air",
+      "gain": 0.22,
+      "prompt": "Quiet underground stone dungeon room tone, low cavern air rumble with a faint drafty hiss, seamless loop, no water, no voices, no music",
+      "acoustics": { "kind": "ambient_bed" }
+    },
+    {
+      "id": "torch_crackle",
+      "file": "sfx_torch_crackle.mp3",
+      "synth": "torch_crackle",
+      "gain": 0.55,
+      "prompt": "Close wall-mounted wooden torch burning steadily, warm soft flame breath with crisp small wood crackles and pops, seamless loop, no wind, no voices",
+      "acoustics": { "kind": "torch_emitter", "d_ref_m": 3.0, "rolloff": 1.0 }
+    },
+    {
+      "id": "footstep",
+      "file": "sfx_footstep.mp3",
+      "synth": "stone_step",
+      "gain": 0.55,
+      "pitch_jitter": 0.08,
+      "prompt": "Single soft leather-soled footstep on dry dusty stone floor, short and crisp, no reverb",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "jump",
+      "file": "sfx_jump.mp3",
+      "synth": "jump_whoosh",
+      "gain": 0.5,
+      "pitch_jitter": 0.05,
+      "prompt": "Quick athletic jump take-off, foot scuff on stone and short cloth whoosh, no voice",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "land_soft",
+      "file": "sfx_land_soft.mp3",
+      "synth": "thud_soft",
+      "gain": 0.6,
+      "pitch_jitter": 0.05,
+      "prompt": "Light controlled landing of two feet on a stone floor, soft thud with a little grit",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "land_hard",
+      "file": "sfx_land_hard.mp3",
+      "synth": "thud_hard",
+      "gain": 0.8,
+      "pitch_jitter": 0.04,
+      "prompt": "Heavy hard landing of a person on a stone floor after a long fall, deep body thud with dust and grit",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "ledge_grab",
+      "file": "sfx_ledge_grab.mp3",
+      "synth": "hand_slap",
+      "gain": 0.5,
+      "pitch_jitter": 0.06,
+      "prompt": "Hands slapping and gripping the edge of a stone ledge, short sharp grab",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "ledge_climb",
+      "file": "sfx_ledge_climb.mp3",
+      "synth": "stone_scrape",
+      "gain": 0.5,
+      "pitch_jitter": 0.04,
+      "prompt": "Person pulling themselves up over a stone ledge, cloth and sandal scrape on rough stone ending in one footstep",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "plate_press",
+      "file": "sfx_plate_press.mp3",
+      "synth": "metal_click",
+      "gain": 0.6,
+      "prompt": "Stone pressure plate sinking with a crisp metallic mechanism click and a short clunk",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "gate_open",
+      "file": "sfx_gate_open.mp3",
+      "synth": "gate_rumble",
+      "gain": 0.75,
+      "prompt": "Heavy iron portcullis rising slowly, deep stone grinding rumble with rattling chain ratchet",
+      "acoustics": { "kind": "event", "d_ref_m": 8.0 }
+    },
+    {
+      "id": "gate_close",
+      "file": "sfx_gate_close.mp3",
+      "synth": "gate_rumble",
+      "gain": 0.7,
+      "rate": 0.86,
+      "prompt": "Heavy iron portcullis lowering slowly, low grinding rumble with rattling chain",
+      "acoustics": { "kind": "event", "d_ref_m": 8.0 }
+    },
+    {
+      "id": "gate_slam",
+      "file": "sfx_gate_slam.mp3",
+      "synth": "gate_slam",
+      "gain": 0.9,
+      "prompt": "Iron portcullis slamming shut onto a stone floor, huge metallic impact with ringing iron and falling dust",
+      "acoustics": { "kind": "event", "d_ref_m": 8.0 }
+    },
+    {
+      "id": "tile_rattle",
+      "file": "sfx_tile_rattle.mp3",
+      "synth": "tile_rattle",
+      "gain": 0.6,
+      "prompt": "Loose stone floor tile rattling and knocking in its socket, rapid rocky clatter, short",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "tile_fall",
+      "file": "sfx_tile_fall.mp3",
+      "synth": "tile_fall",
+      "gain": 0.55,
+      "prompt": "Stone floor tile breaking free and dropping, crumbling grit and pebbles falling",
+      "acoustics": { "kind": "event", "d_ref_m": 6.0 }
+    },
+    {
+      "id": "tile_break",
+      "file": "sfx_tile_break.mp3",
+      "synth": "tile_break",
+      "gain": 0.8,
+      "prompt": "Heavy stone tile smashing onto a stone pit floor far below, crunching impact and scattering debris",
+      "acoustics": { "kind": "event", "d_ref_m": 7.0 }
+    },
+    {
+      "id": "player_died",
+      "file": "sfx_player_died.mp3",
+      "synth": "death_sting",
+      "gain": 0.6,
+      "prompt": "Short somber game-over sting, low body impact followed by a falling tone, no voice",
+      "acoustics": { "kind": "stinger" }
+    },
+    {
+      "id": "level_complete",
+      "file": "sfx_level_complete.mp3",
+      "synth": "victory_chime",
+      "gain": 0.5,
+      "prompt": "Short bright level-complete chime, rising four-note arpeggio, warm and clean",
+      "acoustics": { "kind": "stinger" }
+    }
+  ]
+}
