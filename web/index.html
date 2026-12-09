@@ -176,7 +176,7 @@
 <!-- Persistent shell iframe + loading curtain (used in normal interactive mode) -->
 <iframe id="shell-stage" allow="autoplay"></iframe>
 <div id="shell-curtain">
-  <div class="cur-row"><i class="cur-dot"></i><span id="shell-curtain-txt">OPEN SCENES · 01C DUSK</span></div>
+  <div class="cur-row"><i class="cur-dot"></i><span id="shell-curtain-txt">OPEN SCENES · 02A LAUNDRY</span></div>
   <div class="cur-sub">Hover glowing anchors to control lights &amp; vehicles · [ / ] to switch worlds</div>
 </div>
 
@@ -236,15 +236,14 @@ if (isDirect) {
   document.body.classList.add('shell-mode', 'shell-loading');
 
   const CHANNELS = [
-    { id: '03-forest-house',   code: '03H', label: 'HIGHLAND', rtsp: 'rtsp://10.41.18.206:554/stream0', rf: 'RX -67 dBm', rate: '5.2 Mb/s H.265', src: 'scene03_live.html' },
     { id: '02a-night-laundry', code: '02A', label: 'LAUNDRY',  rtsp: 'rtsp://10.41.18.205:554/stream0', rf: 'RX -62 dBm', rate: '5.1 Mb/s H.265', src: 'stream_view.html?scene=02a-night-laundry' },
+    { id: '03-forest-house',   code: '03H', label: 'HIGHLAND', rtsp: 'rtsp://10.41.18.206:554/stream0', rf: 'RX -67 dBm', rate: '5.2 Mb/s H.265', src: 'scene03_live.html' },
     { id: '01c-dusk-corner',   code: '01C', label: 'DUSK',     rtsp: 'rtsp://10.41.18.204:554/stream0', rf: 'RX -64 dBm', rate: '4.8 Mb/s H.265', src: 'stream_view.html?scene=01c-dusk-corner' },
   ];
 
-  // Default to Highland on any WebGPU browser (desktop 4x MSAA BC7 or mobile 1x MSAA ASTC/BC7); fall back to Laundry (WebGL2) when WebGPU is absent
-  const hasWebGpu = typeof navigator !== 'undefined' && !!navigator.gpu;
+  // Default to Laundry (02A) for everyone (fast load + WebGPU & WebGL2 fallback); explicit ?scene= still works
   const hasExplicitScene = !!q.get('scene');
-  const initScene = q.get('scene') || (hasWebGpu ? '03-forest-house' : '02a-night-laundry');
+  const initScene = q.get('scene') || '02a-night-laundry';
   let activeCh = CHANNELS.find((c) => c.id === initScene) || CHANNELS[0];
   const isMobileBrowser = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
     || (window.matchMedia?.('(pointer: coarse)')?.matches && window.innerWidth <= 900);
