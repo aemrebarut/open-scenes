@@ -1,14 +1,16 @@
 // tests/pop/art_export.test.mjs — node --test tests/pop/art_export.test.mjs
 //
 // Validates the Blender art bundle written by tools/build_priors_blender.py against scene_priors.json:
-// the tracked art_manifest.json always, and the gitignored .hmesh/.jpg binaries when they are on disk
-// (regenerate with the command in the builder's header; binary suites skip with a reason otherwise).
+// the tracked art_manifest.json always, and the gitignored .hmesh/.jpg/.png binaries. Binary suites skip
+// only when NO generated file is on disk (fresh checkout); if any exists, every manifest path must exist.
 // Geometry thresholds come from scene_priors.json and the manifest, never re-typed coordinates.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { inflateSync } from 'node:zlib';
 import { parseHMeshBuffer, MATERIAL_PALETTE, HMESH_STRIDE } from '../../web/engine/renderer_3d.js';
+import { PLAYER_CONFIG } from '../../web/games/pop/player_sim.js';
 
 const SCENE = new URL('../../scenes/04-pop-dungeon/', import.meta.url);
 const BUNDLE = new URL('bundle/', SCENE);
@@ -26,10 +28,15 @@ const solidById = new Map(priors.solids.map((s) => [s.id, s]));
 const movingSolidIds = new Set(priors.interactables.filter((it) => MOVING_KINDS.has(it.kind) && it.solidId).map((it) => it.solidId));
 const staticEntries = manifest.meshes.filter((m) => !m.dynamic);
 const propEntries = manifest.meshes.filter((m) => m.dynamic);
-const meshFiles = manifest.meshes.map((m) => new URL(m.file, BUNDLE));
-const texFiles = Object.values(manifest.materials).flatMap((m) => [m.alb, m.nrm, m.orm]).map((f) => new URL(f, BUNDLE));
-const HAVE_BINARIES = [...meshFiles, ...texFiles].every((u) => existsSync(u));
-const SKIP = HAVE_BINARIES ? false : 'bundle binaries absent — run tools/build_priors_blender.py first';
+// Every generated path the manifest references. All absent → skip (binaries are gitignored, R2-hosted);
+// any present → the bundle claims to be built, so each missing path is a failure, not a skip.
+const GENERATED = [
+  ...manifest.meshes.map((m) => m.file),
+  ...Object.values(manifest.materials).flatMap((m) => [m.alb, m.nrm, m.orm]),
+  ...Object.values(manifest.normalProbe ?? {}).flatMap((p) => [p.alb, p.nrm]),
+];
+const PRESENT = GENERATED.filter((f) => existsSync(new URL(f, BUNDLE)));
+const SKIP = PRESENT.length === 0 ? 'no bundle binaries on disk — run tools/build_priors_blender.py first' : false;
 
 const cache = new Map();
 function load(entry) {
@@ -154,7 +161,44 @@ describe('art_manifest.json', () => {
   });
 });
 
+// Minimal PNG decoder (8-bit RGB/RGBA, all five filters). Rows come out top-first — the same order
+// createImageBitmap + copyExternalImageToTexture give renderer_3d.js, so row r is v = (r + 0.5) / h.
+function decodePng(buf) {
+  assert.equal(buf.toString('latin1', 1, 4), 'PNG');
+  let o = 8, w = 0, h = 0, ch = 0;
+  const idat = [];
+  while (o < buf.length) {
+    const len = buf.readUInt32BE(o), type = buf.toString('latin1', o + 4, o + 8), data = buf.subarray(o + 8, o + 8 + len);
+    if (type === 'IHDR') {
+      w = data.readUInt32BE(0); h = data.readUInt32BE(4);
+      assert.equal(data[8], 8, 'bit depth 8');
+      ch = { 2: 3, 6: 4 }[data[9]];
+      assert.ok(ch && data[12] === 0, 'RGB/RGBA, non-interlaced');
+    } else if (type === 'IDAT') idat.push(data);
+    o += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idat)), stride = w * ch, px = new Uint8Array(h * stride);
+  for (let r = 0; r < h; r++) {
+    const f = raw[r * (stride + 1)], src = raw.subarray(r * (stride + 1) + 1, (r + 1) * (stride + 1));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= ch ? px[r * stride + i - ch] : 0, b = r ? px[(r - 1) * stride + i] : 0;
+      const c = i >= ch && r ? px[(r - 1) * stride + i - ch] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      const pred = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f];
+      px[r * stride + i] = (src[i] + pred) & 255;
+    }
+  }
+  return { w, h, ch, at: (r, c, k) => px[r * stride + c * ch + k] / 255 };
+}
+
 // ───────────────────────────── binaries ─────────────────────────────
+
+describe('bundle completeness', { skip: SKIP }, () => {
+  test('every path in art_manifest.json exists once any generated file does', () => {
+    const missing = GENERATED.filter((f) => !existsSync(new URL(f, BUNDLE)));
+    assert.deepEqual(missing, [], `incomplete bundle (${PRESENT.length}/${GENERATED.length} present) — missing: ${missing.join(', ')}`);
+  });
+});
 
 describe('HMSH v1 meshes', { skip: SKIP }, () => {
   test('headers, exact byte sizes and manifest counts', () => {
@@ -256,6 +300,44 @@ describe('alignment with scene_priors.json', { skip: SKIP }, () => {
         assert.ok(fill > 0.85, `${m.id} fills ${(fill * 100).toFixed(1)}% of ${s.id} axis ${k}`);
       }
       assert.ok(Math.abs(max[2] - s.max[2]) < FLUSH, `${m.id} top ${max[2]} flush with ${s.max[2]}`);
+      const it = priors.interactables.find((i) => i.id === m.interactableId);
+      if (it.kind === 'gate') {   // a blocking prop must reach its collider on every axis, incl. the collision axis
+        for (let k = 0; k < 3; k++) {
+          assert.ok(Math.abs(min[k] - s.min[k]) < EPS && Math.abs(max[k] - s.max[k]) < EPS,
+            `${m.id} axis ${k} spans [${min[k].toFixed(3)}, ${max[k].toFixed(3)}] vs collider [${s.min[k]}, ${s.max[k]}]`);
+        }
+      }
+    }
+  });
+
+  test('closed gate: iron lies on BOTH collider contact faces across the player\'s full standing height', () => {
+    const gates = priors.interactables.filter((i) => i.kind === 'gate' && i.solidId);
+    assert.ok(gates.length > 0);
+    for (const it of gates) {
+      const s = solidById.get(it.solidId);
+      const m = propEntries.find((p) => p.interactableId === it.id);
+      const mesh = load(m), V = mesh.vertices;
+      const t = s.max[0] - s.min[0] < s.max[1] - s.min[1] ? 0 : 1;   // thin horizontal axis = collision axis
+      const sp = 1 - t;
+      for (const [face, out] of [[s.min[t], -1], [s.max[t], 1]]) {
+        const zs = [], us = [];
+        for (const [a, b, c] of triangles(mesh)) {
+          if (![a, b, c].every((o) => Math.abs(V[o + t] - face) < EPS)) continue;
+          const { n, area } = triGeom(V, a, b, c);
+          if (area < 1e-7 || n[t] * out < 0.99) continue;
+          zs.push([Math.min(V[a + 2], V[b + 2], V[c + 2]), Math.max(V[a + 2], V[b + 2], V[c + 2])]);
+          us.push([Math.min(V[a + sp], V[b + sp], V[c + sp]), Math.max(V[a + sp], V[b + sp], V[c + sp])]);
+        }
+        const tag = `${m.id} face ${'xy'[t]}=${face}`;
+        assert.ok(zs.length > 0, `${tag}: no geometry on the contact face`);
+        const zTop = Math.min(s.max[2], s.min[2] + PLAYER_CONFIG.standHeight);
+        for (let z = s.min[2] + 0.2; z <= zTop + 1e-9; z += 0.05) {
+          assert.ok(zs.some(([lo, hi]) => z >= lo - 1e-4 && z <= hi + 1e-4), `${tag}: gap at player height z=${z.toFixed(2)}`);
+        }
+        let cov = 0, n = 0;
+        for (let u = s.min[sp] + 0.025; u < s.max[sp]; u += 0.05, n++) if (us.some(([lo, hi]) => u >= lo && u <= hi)) cov++;
+        assert.ok(cov / n > 0.85, `${tag}: covers ${(100 * cov / n).toFixed(1)}% of the gate width`);
+      }
     }
   });
 
@@ -340,6 +422,37 @@ describe('alignment with scene_priors.json', { skip: SKIP }, () => {
 });
 
 describe('PBR textures', { skip: SKIP }, () => {
+  test('renderer_3d.js still uploads top-first and builds B along +v (the contract the export targets)', () => {
+    const src = readFileSync(new URL('../../web/engine/renderer_3d.js', import.meta.url), 'utf8');
+    assert.ok(!/flipY|imageOrientation/.test(src), 'renderer flips images on upload — revisit write_image()');
+    assert.match(src, /let B = \(dp2p \* duv1\.y \+ dp1p \* duv2\.y\)/, 'B = dP/dv');
+    assert.match(src, /B \* inv \* nrmT\.y/, 'green decodes along B');
+  });
+
+  for (const kind of ['scan', 'procedural']) {
+    test(`height-ramp probe (${kind} path): relief lights from the true uphill direction along v`, () => {
+      const probe = manifest.normalProbe?.[kind];
+      assert.ok(probe, `manifest.normalProbe.${kind}`);
+      const alb = decodePng(readFileSync(new URL(probe.alb, BUNDLE)));
+      const nrm = decodePng(readFileSync(new URL(probe.nrm, BUNDLE)));
+      assert.equal(alb.h, nrm.h);
+      const rowMean = (img, k) => Array.from({ length: img.h }, (_, r) => {
+        let acc = 0;
+        for (let c = 0; c < img.w; c++) acc += img.at(r, c, k);
+        return acc / img.w;
+      });
+      const hgt = rowMean(alb, 0), nx = rowMean(nrm, 0).map((g) => 2 * g - 1), ny = rowMean(nrm, 1).map((g) => 2 * g - 1);
+      let ok = 0, n = 0;
+      for (let r = 2; r < alb.h - 2; r++, n++) {   // (the seamless gradient wraps at the two edge rows)
+        const dhdv = hgt[r + 1] - hgt[r - 1];      // +row is +v in the renderer
+        assert.ok(Math.abs(dhdv) > 1e-3, 'probe ramp is one-directional along v');
+        // N = T*n.x + B*n.y + N*n.z with B = +v: a surface rising toward +v must tilt its normal toward -v.
+        if (Math.sign(ny[r]) === -Math.sign(dhdv) && Math.abs(ny[r]) > 0.05 && Math.abs(nx[r]) < 0.02) ok++;
+      }
+      assert.equal(ok, n, `${kind}: ${n - ok}/${n} rows light from the wrong side along v`);
+    });
+  }
+
   test('alb/nrm/orm are JPEGs with matching power-of-two sizes', () => {
     for (const [name, m] of Object.entries(manifest.materials)) {
       const sizes = ['alb', 'nrm', 'orm'].map((k) => jpegSize(readFileSync(new URL(m[k], BUNDLE))));

@@ -9,8 +9,19 @@
     "hmesh": "HMSH v1: 16 B header, 48 B vertices (pos3 nrm3 uv2 extra4=[styleId, ao, wear, 1]), u32 CCW indices",
     "uv": "world metres / material.tileMeters, box-projected, per-stone offset",
     "alb": "sRGB",
-    "nrm": "OpenGL +Y tangent space",
-    "orm": "R=AO G=Roughness B=Metallic"
+    "nrm": "tangent space, +Y (green) along +v; file rows top-first = v 0\u21921 (OpenGL maps with rows flipped at export)",
+    "orm": "R=AO G=Roughness B=Metallic",
+    "orientation": "every map: file row 0 (top) is v = 0, as renderer_3d.js uploads and samples it"
+  },
+  "normalProbe": {
+    "scan": {
+      "alb": "probe_scan_alb.png",
+      "nrm": "probe_scan_nrm.png"
+    },
+    "procedural": {
+      "alb": "probe_procedural_alb.png",
+      "nrm": "probe_procedural_nrm.png"
+    }
   },
   "torchSconces": true,
   "materials": {
@@ -312,16 +323,16 @@
       "dynamic": true,
       "solidId": "r1_gate_door",
       "interactableId": "gate_01",
-      "nv": 7392,
-      "nt": 3592,
+      "nv": 8064,
+      "nt": 4040,
       "bounds": {
         "min": [
-          21.440000534057617,
+          21.350000381469727,
           -1.2000000476837158,
           0.0
         ],
         "max": [
-          21.559999465942383,
+          21.649999618530273,
           1.2000000476837158,
           2.5
         ]

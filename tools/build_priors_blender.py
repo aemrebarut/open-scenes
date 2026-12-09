@@ -17,7 +17,8 @@ torch sconces sit in open air), so visuals cannot drift from colliders (tests/po
   stone_pillar   tall slim solids → fluted column with plinth, torus and stepped capital; solids under a
                  spandrel → ashlar pier with impost; wide solids → pointed portal with a studded door.
   wood_lintel    chamfered timber joists flush with solid.min z, iron straps, masonry above.
-  iron_gate      portcullis: octagonal bars, riveted flat rails, spiked foot.
+  iron_gate      portcullis: two grilles of octagonal bars flush with the collider's contact faces,
+                 full-depth riveted rails + top beam, spiked feet.
   loose_stone    cracked, chipped slab pieces + underside rubble, top flush with solid.max z.
   pressure_plate bronze slab with raised border + 8-point star; flush stone frame sunk into the floor.
   iron_spikes    forged pyramid spikes on a stone bed.
@@ -28,7 +29,8 @@ Outputs in --out (binaries are gitignored; art_manifest.json is tracked):
   dungeon_static_<material>.hmesh, dungeon_cutaway_<material>.hmesh   one draw/material each
   prop_<interactableId>.hmesh   moving solids (gate, loose tiles, plate) at their rest pose in world
                                 metres; the renderer adds room_sim's dx/dz as a translation.
-  mat_<material>_{alb,nrm,orm}.jpg   sRGB albedo · OpenGL +Y tangent normal · R=AO G=Roughness B=Metallic
+  mat_<material>_{alb,nrm,orm}.jpg   sRGB albedo · tangent normal · R=AO G=Roughness B=Metallic
+  probe_{scan,procedural}_{alb,nrm}.png   lossless height-ramp probes of the texture path (see below)
   art_manifest.json
 
 HMSH v1: "HMSH", u32 version=1, u32 nv, u32 nt; nv × 12 f32 (pos3, nrm3, uv2, extra4 = styleId, ao, wear, 1);
@@ -37,6 +39,15 @@ nt × 3 u32, CCW seen from outside. UVs are world metres / tileMeters (box proje
 Textures: real CC0 Poly Haven scans (api.polyhaven.com) cached in <scene>/assets/polyhaven/ (gitignored),
 mean luminance and hue matched to renderer_3d.js MATERIAL_PALETTE so graybox lighting carries over. Any
 download failure (or --offline) falls back to a deterministic, seamless NumPy texture for that material.
+
+Texture orientation (renderer_3d.js contract): images are uploaded top row first (createImageBitmap,
+no flip) and sampled with the mesh UV as-is, so texel row 0 is v = 0; the shader's tangent frame has
+T = dP/du, B = dP/dv and decodes N = T*n.x + B*n.y + N*n.z. In memory every map is held in Blender row
+order (row 0 = image bottom), where an OpenGL normal map's +Y (green) points toward +row. write_image()
+writes rows reversed, so the file's top row is memory row 0: +row becomes +v and OpenGL +Y lands on B.
+Albedo/ORM get the same flip so all three stay registered. probe_* is a one-direction height ramp put
+through both texture paths (an independent pure-Python PNG "scan" read back via read_image, and
+height_to_normal); tests/pop/art_export.test.mjs decodes it as the renderer does and checks relief.
 """
 
 import argparse
@@ -46,7 +57,9 @@ import math
 import re
 import struct
 import sys
+import tempfile
 import urllib.request
+import zlib
 from pathlib import Path
 
 import bmesh
@@ -314,16 +327,70 @@ def read_image(path):
     return px.reshape(h, w, 4)[:, :, :3]
 
 
-def write_jpg(path, rgb, quality=92):
+def write_image(path, rgb, quality=92):
+    """Writes a memory-order map (row 0 = image bottom, OpenGL +Y toward +row) so that the file's TOP row
+    is memory row 0: the renderer uploads top-first and samples v = row/height, so +row → +v → B (module
+    docstring). Format from the suffix: .jpg (shipped maps) or .png (lossless probes)."""
     h, w, _ = rgb.shape
     img = bpy.data.images.new(path.stem, w, h, alpha=False)
     img.colorspace_settings.name = 'Non-Color'
-    rgba = np.concatenate([np.clip(rgb, 0, 1), np.ones((h, w, 1), np.float32)], axis=2).astype(np.float32)
+    rgba = np.concatenate([np.clip(rgb[::-1], 0, 1), np.ones((h, w, 1), np.float32)], axis=2).astype(np.float32)
     img.pixels.foreach_set(rgba.ravel())
     img.filepath_raw = str(path)
-    img.file_format = 'JPEG'
-    img.save(filepath=str(path), quality=quality)
+    if path.suffix.lower() == '.png':
+        img.file_format = 'PNG'
+        img.save(filepath=str(path))
+    else:
+        img.file_format = 'JPEG'
+        img.save(filepath=str(path), quality=quality)
     bpy.data.images.remove(img)
+
+
+def write_png_topfirst(path, rgb):
+    """Minimal pure-Python 8-bit RGB PNG writer (rows top-first by definition of PNG) — used only to fake an
+    external scan for the orientation probe, independent of Blender's image I/O."""
+    h, w, _ = rgb.shape
+    px = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
+    raw = b''.join(b'\x00' + px[r].tobytes() for r in range(h))
+
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+    path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                     + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
+
+
+def height_to_normal(hgt, strength):
+    """Memory-order heightfield → OpenGL tangent normal in [0,1] (+x = +col, +y = +row), seamless."""
+    gx = (np.roll(hgt, -1, axis=1) - np.roll(hgt, 1, axis=1)) * 0.5 * strength
+    gy = (np.roll(hgt, -1, axis=0) - np.roll(hgt, 1, axis=0)) * 0.5 * strength
+    nrm = np.stack([-gx, -gy, np.ones_like(gx)], axis=2)
+    nrm /= np.linalg.norm(nrm, axis=2, keepdims=True)
+    return (nrm * 0.5 + 0.5).astype(np.float32)
+
+
+def write_normal_probes(out):
+    """Height rises toward the image TOP of a fake OpenGL scan (PNG rows top-first, green < 0.5 there, as
+    in Poly Haven nor_gl) and toward +row in the procedural path. Both go through read/write exactly like
+    real maps. Albedo carries the height as grey so a reader can recover the true uphill direction."""
+    n = 64
+    ramp = np.linspace(0.1, 0.9, n, dtype=np.float32)
+    files = {}
+    hgt_file = np.repeat(ramp[::-1, None], n, axis=1)            # file order: row 0 = top = high
+    hgt_mem = hgt_file[::-1]                                      # memory order (row 0 = bottom)
+    nrm_mem = height_to_normal(hgt_mem, 8.0)
+    with tempfile.TemporaryDirectory() as tmp:
+        src = {'alb': Path(tmp) / 'probe_src_alb.png', 'nrm': Path(tmp) / 'probe_src_nrm.png'}
+        write_png_topfirst(src['alb'], np.repeat(hgt_file[:, :, None], 3, axis=2))
+        write_png_topfirst(src['nrm'], nrm_mem[::-1])             # stored top-first like any scan file
+        scan = {k: read_image(v) for k, v in src.items()}
+    for kind, maps in (('scan', scan),
+                       ('procedural', {'alb': np.repeat(hgt_mem[:, :, None], 3, axis=2), 'nrm': nrm_mem})):
+        files[kind] = {}
+        for k, img in maps.items():
+            fn = f'probe_{kind}_{k}.png'
+            write_image(out / fn, img)
+            files[kind][k] = fn
+    return files
 
 
 def match_albedo(srgb, target_lin, tint=0.6):
@@ -379,15 +446,10 @@ def procedural_maps(name, pal, size):
         rough += 0.1 * (n2 - 0.5)
     alb = np.power(np.clip(tone[:, :, None] * np.ones(3, np.float32), 0, 1), 1 / 2.2)
     alb = match_albedo(alb, base)
-    # Blender pixel rows run bottom→top, so +row is image-up = OpenGL +Y.
-    s = 6.0
-    gx = (np.roll(hgt, -1, axis=1) - np.roll(hgt, 1, axis=1)) * 0.5 * s
-    gy = (np.roll(hgt, -1, axis=0) - np.roll(hgt, 1, axis=0)) * 0.5 * s
-    nrm = np.stack([-gx, -gy, np.ones_like(gx)], axis=2)
-    nrm /= np.linalg.norm(nrm, axis=2, keepdims=True)
+    nrm = height_to_normal(hgt, 6.0)
     ao = np.clip(0.55 + 0.45 * (hgt - hgt.min()) / (np.ptp(hgt) + 1e-6), 0, 1)
     orm = np.stack([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1)], axis=2)
-    return alb, (nrm * 0.5 + 0.5).astype(np.float32), orm.astype(np.float32)
+    return alb, nrm, orm.astype(np.float32)
 
 
 def build_material(name, pal, out, cache, res, offline, size):
@@ -405,7 +467,7 @@ def build_material(name, pal, out, cache, res, offline, size):
     if maps is None:
         maps = procedural_maps(name, pal, size)
     for key, img in zip(('alb', 'nrm', 'orm'), maps):
-        write_jpg(out / files[key], img)
+        write_image(out / files[key], img)
     h, w, _ = maps[0].shape
     print(f'[build_priors] material {name}: {source} {w}x{h}', flush=True)
     return dict(files, source=source, license=license_, tileMeters=tile, size=[w, h], styleId=pal['style'])
@@ -940,40 +1002,42 @@ class Builder:
         self.dress_solid(s, 'stone_wall', box=above, extra=(joists,), rng=rng)
 
     def build_gate(self, s):
-        """Portcullis: octagonal vertical bars with spiked feet, riveted flat rails on both sides."""
+        """Portcullis: two grilles of octagonal bars whose outer flats lie ON the solid's two contact
+        faces (the thin horizontal axis), tied by full-depth rails and a top beam, so a player stopped
+        by the collider touches iron at every height on either approach. Spiked feet, riveted rails."""
         box = self.box(s)
         rng = seeded('gate:' + s['id'])
         g = self.group(s['material'], s['cutaway'], s)
-        t = 0 if box[1][0] - box[0][0] < box[1][1] - box[0][1] else 1
-        sp = 1 - t
-        tc = 0.5 * (box[0][t] + box[1][t])
+        t = 0 if box[1][0] - box[0][0] < box[1][1] - box[0][1] else 1   # collision (thickness) axis
+        sp = 1 - t                                                      # span axis
+        f0, f1 = box[0][t], box[1][t]                                   # contact faces from the priors
         u0, u1, z0, z1 = box[0][sp], box[1][sp], box[0][2], box[1][2]
-        rb, spike, rail_w, rail_h = 0.028, 0.16, 0.02, 0.06
-        foot = 1.25 * rb                     # spike collar radius; outermost bars inset by it
+        rb, spike, rail_h, beam_h = 0.028, 0.16, 0.06, 0.1
+        rb = min(rb, 0.25 * (f1 - f0))
+        flat = rb * math.cos(math.pi / 8)        # octagon centre→flat; flats face the axes (ngon default)
         nb = max(2, int(round((u1 - u0) / 0.28)) + 1)
+        bars = [u0 + flat + (u1 - u0 - 2 * flat) * i / (nb - 1) for i in range(nb)]
 
         def pt(tv, uv, z):
             p = [0.0, 0.0, z]
             p[t], p[sp] = tv, uv
             return p
 
-        def oct8(c, r, z):
-            return [tuple(pt(a, b, z)) for a, b in ngon(tc, c, r)]
-        for i in range(nb):
-            c = u0 + foot + (u1 - u0 - 2 * foot) * i / (nb - 1)
-            g.add(bm_loft([oct8(c, rb, z0 + spike), oct8(c, rb, z1 - 0.1)]), rng)
-            g.add(bm_loft([oct8(c, foot, z0 + spike), oct8(c, foot, z0 + spike - 0.03)], apex=pt(tc, c, z0)), rng)
+        def oct8(tcen, c, r, z):
+            return [tuple(pt(a, b, z)) for a, b in ngon(tcen, c, r)]
+        for tcen in (f0 + flat, f1 - flat):     # front and back grille, outer flats on the faces
+            for c in bars:
+                g.add(bm_loft([oct8(tcen, c, rb, z0 + spike), oct8(tcen, c, rb, z1 - beam_h)]), rng)
+                g.add(bm_loft([oct8(tcen, c, rb, z0 + spike), oct8(tcen, c, rb, z0 + spike - 0.03)],
+                              apex=pt(tcen, c, z0)), rng)
         rails = [z0 + spike, z0 + spike + 0.35 * (z1 - z0 - spike), z0 + spike + 0.68 * (z1 - z0 - spike)]
         for zr in rails:
-            for sd in (-1, 1):
-                w0 = tc + sd * rb
-                w1 = w0 + sd * rail_w
-                g.add(bm_box(pt(min(w0, w1), u0, zr), pt(max(w0, w1), u1, zr + rail_h)), rng, bevel=0.004)
-                for i in range(nb):
-                    c = u0 + foot + (u1 - u0 - 2 * foot) * i / (nb - 1)
-                    r0, r1 = sorted((w1, w1 + sd * 0.008))
-                    g.add(bm_box(pt(r0, c - 0.014, zr + rail_h / 2 - 0.014), pt(r1, c + 0.014, zr + rail_h / 2 + 0.014)), rng, bevel=0.003)
-        g.add(bm_box(pt(tc - 0.06, u0, z1 - 0.1), pt(tc + 0.06, u1, z1)), rng, bevel=0.01, segs=2)
+            g.add(bm_box(pt(f0, u0, zr), pt(f1, u1, zr + rail_h)), rng, bevel=0.004)
+            for c in bars:                      # rivet heads on the rail top, over each bar pair
+                for tcen in (f0 + flat, f1 - flat):
+                    g.add(bm_box(pt(tcen - 0.014, c - 0.014, zr + rail_h), pt(tcen + 0.014, c + 0.014, zr + rail_h + 0.008)),
+                          rng, bevel=0.003)
+        g.add(bm_box(pt(f0, u0, z1 - beam_h), pt(f1, u1, z1)), rng, bevel=0.01, segs=2)
 
     def build_loose_tile(self, s):
         """Cracked slab: 3 chipped pieces split by jagged cracks, beveled, with rubble underneath."""
@@ -1161,7 +1225,10 @@ def main(argv):
         priorsSha256=hashlib.sha256(raw).hexdigest(),
         format=dict(hmesh='HMSH v1: 16 B header, 48 B vertices (pos3 nrm3 uv2 extra4=[styleId, ao, wear, 1]), u32 CCW indices',
                     uv='world metres / material.tileMeters, box-projected, per-stone offset',
-                    alb='sRGB', nrm='OpenGL +Y tangent space', orm='R=AO G=Roughness B=Metallic'),
+                    alb='sRGB', nrm='tangent space, +Y (green) along +v; file rows top-first = v 0→1 '
+                    '(OpenGL maps with rows flipped at export)', orm='R=AO G=Roughness B=Metallic',
+                    orientation='every map: file row 0 (top) is v = 0, as renderer_3d.js uploads and samples it'),
+        normalProbe=write_normal_probes(out),
         torchSconces=True,
         materials=materials,
         meshes=meshes,
