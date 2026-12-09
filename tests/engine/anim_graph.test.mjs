@@ -39,6 +39,13 @@ function snapshot(graph, p) {
   const m = Float32Array.from(graph.evaluate(p));
   return { m, pos: Float32Array.from(graph.getWorldBonePositions()) };
 }
+const target = ([x, y, z], weight = 1) => ({ x, y, z, weight });
+const REST_JOINTS = (() => { const g = newGraph({ clips: {} }); g.evaluate(pose('REST')); return Float64Array.from(g.getWorldBonePositions()); })();
+// World position of a humanoid chain's effector from a palette (humanoid bind frames are unrotated).
+function effectorOf(m, key) {
+  const { end, effector } = HUMANOID_IK_CHAINS[key], b = boneIndex.get(end);
+  return xform(m, b * 16, [0, 1, 2].map((k) => REST_JOINTS[b * 3 + k] + effector[k]));
+}
 
 describe('1. skeleton, FK and inverse bind matrices', () => {
   test('humanoid skeleton: 16–20 bones, parents-first, 1.75 m proportions, mirrored sides', () => {
@@ -57,6 +64,30 @@ describe('1. skeleton, FK and inverse bind matrices', () => {
       closeArr([l[0], l[1], l[2]], [r[0], -r[1], r[2]], 1e-6);
       assert.ok(l[1] > 0, `${name}_l on the +Y (left) side`);
     }
+  });
+
+  test('regression: a child-first palette order loads and keeps the supplied palette slots', () => {
+    const bones = [
+      { name: 'hand', parent: 1, restPos: [0, 0, -0.5], restQuat: [0, 0, 0, 1] },
+      { name: 'root', parent: -1, restPos: [0, 0, 1], restQuat: [0, 0, 0, 1] },
+    ];
+    const inv = computeInvBindMatrices(bones);
+    closeArr(Array.from(inv[0].subarray(12, 15)), [0, 0, -0.5]);
+    closeArr(Array.from(inv[1].subarray(12, 15)), [0, 0, -1]);
+    const LIFT = { name: 'LIFT', duration: 1, loop: false, tracks: { root: { times: [0, 1], pos: [[0, 0, 1], [0, 0, 2]] } } };
+    const g = createAnimGraph({ skeleton: { bones }, clips: { LIFT } });
+    const rest = Float32Array.from(g.evaluate(pose('REST')));
+    closeArr(rest, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    closeArr(Array.from(g.getWorldBonePositions()), [0, 0, 0.5, 0, 0, 1]);
+    const lifted = g.evaluate(pose('LIFT', 1));
+    closeArr(Array.from(g.getWorldBonePositions()), [0, 0, 1.5, 0, 0, 2]);
+    closeArr(xform(lifted, 0, [0, 0, 0.5]), [0, 0, 1.5], 1e-6);     // slot 0 still skins the hand
+    // A deeper scramble poses exactly like the same rig listed parents-first.
+    const b = (name, parent, z) => ({ name, parent, restPos: [0.1, 0, z], restQuat: axisAngle([0, 1, 0], 0.3) });
+    const scrambled = [b('c', 2, -0.3), b('a', -1, 1), b('b', 1, -0.4)], ordered = [b('a', -1, 1), b('b', 0, -0.4), b('c', 1, -0.3)];
+    const posOf = (bs) => { const gg = createAnimGraph({ skeleton: { bones: bs } }); gg.evaluate(pose('REST', 0, { x: 2, facing: -1 })); return gg.getWorldBonePositions(); };
+    const ps = posOf(scrambled), po = posOf(ordered);
+    [[0, 2], [1, 0], [2, 1]].forEach(([i, j]) => closeArr(Array.from(ps.subarray(i * 3, i * 3 + 3)), Array.from(po.subarray(j * 3, j * 3 + 3))));
   });
 
   test('rest pose: worldMat · invBindMat is identity for every bone (1e-5)', () => {
@@ -169,10 +200,9 @@ describe('3. cross-fade blending', () => {
     const g = newGraph();
     g.evaluate(pose('IDLE', 0.6));
     const fade = (alpha) => snapshot(g, pose('CROUCH', 0.15, { prevState: 'IDLE', blendAlpha: alpha }));
-    // The outgoing IDLE clip keeps playing from where it was left (0.6 s) for the fade's 0.15 s.
-    const idleLater = snapshot(newGraph(), pose('IDLE', 0.75));
+    // The fade source is the pose shown when the state changed (IDLE at 0.6 s).
     const a0 = fade(0), a5 = fade(0.5), a1 = fade(1);
-    closeArr(a0.m, idleLater.m, 1e-6);
+    closeArr(a0.m, idle.m, 1e-6);
     closeArr(a1.m, crouch.m, 1e-6);
     assert.ok(allFinite(a5.m) && allFinite(a5.pos));
     const hz = (s) => s.pos[boneIndex.get('hips') * 3 + 2];
@@ -200,12 +230,29 @@ describe('3. cross-fade blending', () => {
     }
   });
 
-  test('outgoing looping clip continues from its phase instead of restarting at t = 0', () => {
+  test('fade starts from the displayed pose, not from the outgoing clip at t = 0', () => {
     const g = newGraph();
     g.evaluate(pose('RUN_LOOP', 1.37));
     const s = snapshot(g, pose('RUN_STOP', 0, { prevState: 'RUN_LOOP', blendAlpha: 0 }));
     closeArr(s.m, snapshot(newGraph(), pose('RUN_LOOP', 1.37)).m, 1e-6);
     assert.ok(dist(s.pos.subarray(boneIndex.get('foot_r') * 3), snapshot(newGraph(), pose('RUN_LOOP', 0)).pos.subarray(boneIndex.get('foot_r') * 3)) > 0.05);
+  });
+
+  test('regression: interrupting a fade (RUN_LOOP → RUN_STOP → JUMP_STANDING) starts from the shown blend', () => {
+    const g = newGraph();
+    g.evaluate(pose('RUN_LOOP', 0.23));
+    const shown = snapshot(g, pose('RUN_STOP', 1 / 120, { prevState: 'RUN_LOOP', blendAlpha: 1 / 12 }));
+    let prev = snapshot(g, pose('JUMP_STANDING', 0, { prevState: 'RUN_STOP', blendAlpha: 0 }));
+    closeArr(prev.pos, shown.pos, 1e-6);
+    closeArr(prev.m, shown.m, 1e-6);
+    for (let k = 1; k <= 12; k++) {                     // T6: blendAlpha = stateTime / 0.10 at 120 Hz
+      const s = snapshot(g, pose('JUMP_STANDING', k / 120, { prevState: 'RUN_STOP', blendAlpha: k / 12 }));
+      for (let b = 0; b < skeleton.bones.length; b++) {
+        assert.ok(dist(s.pos.subarray(b * 3), prev.pos.subarray(b * 3)) < 0.15, `tick ${k} bone ${b} jumped`);
+      }
+      prev = s;
+    }
+    closeArr(prev.m, snapshot(newGraph(), pose('JUMP_STANDING', 0.1)).m, 1e-6);
   });
 
   test('facing flip at a transition (RUN_TURN → RUN_START) keeps the world pose continuous', () => {
@@ -233,29 +280,27 @@ describe('3. cross-fade blending', () => {
 describe('4. 2-bone IK post-pass', () => {
   const CHAINS = Object.entries(HUMANOID_IK_CHAINS);
   const DIRS = { lHand: [0.5, 0.2, 0.8], rHand: [0.7, -0.3, -0.1], lFoot: [0.3, 0.1, -1], rFoot: [-0.2, -0.1, -1] };
-  // Root joint, bone lengths and the target that puts the end joint (target + offset) at `goal`.
+  // Root joint and link lengths (root → mid, mid → effector) of a chain in an FK pose.
   function chainSetup(state, facing, key) {
     const c = HUMANOID_IK_CHAINS[key];
     const g = newGraph();
-    g.evaluate(pose(state, 0.3, { x: 3, z: 0.5, facing }));
-    const root = jointOf(g, c.root), mid = jointOf(g, c.mid), end = jointOf(g, c.end);
-    const off = toWorld(c.offset, facing);
-    return { c, root, L1: dist(root, mid), L2: dist(mid, end), targetFor: (goal) => ({ x: goal[0] - off[0], y: goal[1] - off[1], z: goal[2] - off[2] }) };
+    const m = g.evaluate(pose(state, 0.3, { x: 3, z: 0.5, facing }));
+    const root = jointOf(g, c.root), mid = jointOf(g, c.mid);
+    return { c, root, L1: dist(root, mid), L2: dist(mid, effectorOf(m, key)) };
   }
   const goalAt = (root, dir, d, facing) => {
     const w = toWorld(dir, facing), l = Math.hypot(...w);
     return root.map((r, k) => r + (w[k] / l) * d);
   };
 
-  test('in reach: every chain lands its end joint within 1e-3 m of the goal, bone lengths preserved', () => {
+  test('in reach: every chain lands its effector within 1e-3 m of the goal, bone lengths preserved', () => {
     for (const facing of [1, -1]) {
       for (const [key, c] of CHAINS) {
-        const { root, L1, L2, targetFor } = chainSetup('IDLE', facing, key);
+        const { root, L1, L2 } = chainSetup('IDLE', facing, key);
         for (const frac of [0.35, 0.6, 0.85]) {
           const goal = goalAt(root, DIRS[key], frac * (L1 + L2), facing);
           const g = newGraph();
-          g.evaluate(pose('IDLE', 0.3, { x: 3, z: 0.5, facing, ikTargets: { [key]: { ...targetFor(goal), weight: 1 } } }));
-          const end = jointOf(g, c.end);
+          const end = effectorOf(g.evaluate(pose('IDLE', 0.3, { x: 3, z: 0.5, facing, ikTargets: { [key]: target(goal) } })), key);
           assert.ok(dist(end, goal) < 1e-3, `${key} facing ${facing} frac ${frac}: miss ${dist(end, goal)}`);
           closeArr(jointOf(g, c.root), root, 1e-5);
           close(dist(jointOf(g, c.root), jointOf(g, c.mid)), L1, 1e-5);
@@ -266,15 +311,15 @@ describe('4. 2-bone IK post-pass', () => {
   });
 
   test('weight blends smoothly: 0 equals no IK, ramping to 1 moves the hand continuously onto the goal', () => {
-    const { root, L1, L2, targetFor } = chainSetup('IDLE', 1, 'lHand');
+    const { root, L1, L2 } = chainSetup('IDLE', 1, 'lHand');
     const goal = goalAt(root, [0.6, 0.3, 0.6], 0.7 * (L1 + L2), 1);
     const noIk = snapshot(newGraph(), pose('IDLE', 0.3, { x: 3, z: 0.5 }));
-    const zero = snapshot(newGraph(), pose('IDLE', 0.3, { x: 3, z: 0.5, ikTargets: { lHand: { ...targetFor(goal), weight: 0 } } }));
+    const zero = snapshot(newGraph(), pose('IDLE', 0.3, { x: 3, z: 0.5, ikTargets: { lHand: target(goal, 0) } }));
     assert.deepEqual(zero.m, noIk.m);
     let prev = null;
     for (let i = 0; i <= 20; i++) {
       const g = newGraph();
-      g.evaluate(pose('IDLE', 0.3, { x: 3, z: 0.5, ikTargets: { lHand: { ...targetFor(goal), weight: i / 20 } } }));
+      g.evaluate(pose('IDLE', 0.3, { x: 3, z: 0.5, ikTargets: { lHand: target(goal, i / 20) } }));
       const hand = jointOf(g, 'hand_l');
       assert.ok(allFinite(hand));
       if (prev) assert.ok(dist(hand, prev) < 0.12, `weight ${i / 20} jumped ${dist(hand, prev)}`);
@@ -284,14 +329,13 @@ describe('4. 2-bone IK post-pass', () => {
   });
 
   test('out of reach: straightens toward the goal, never overextends, degrades continuously', () => {
-    for (const [key, c] of CHAINS) {
-      const { root, L1, L2, targetFor } = chainSetup('IDLE', -1, key);
+    for (const [key] of CHAINS) {
+      const { root, L1, L2 } = chainSetup('IDLE', -1, key);
       let prevEnd = null, prevGoal = null;
       for (let i = 0; i <= 120; i++) {
         const goal = goalAt(root, DIRS[key], (0.02 + i * 0.025) * (L1 + L2), -1);
         const g = newGraph();
-        g.evaluate(pose('IDLE', 0.3, { x: 3, z: 0.5, facing: -1, ikTargets: { [key]: { ...targetFor(goal), weight: 1 } } }));
-        const end = jointOf(g, c.end);
+        const end = effectorOf(g.evaluate(pose('IDLE', 0.3, { x: 3, z: 0.5, facing: -1, ikTargets: { [key]: target(goal) } })), key);
         assert.ok(allFinite(g.getWorldBonePositions()), `${key} NaN at step ${i}`);
         assert.ok(dist(end, root) <= L1 + L2 + 1e-6, `${key} overextended`);
         if (prevEnd) assert.ok(dist(end, prevEnd) <= dist(goal, prevGoal) + 1e-4, `${key} end jumped at step ${i}`);
@@ -307,22 +351,82 @@ describe('4. 2-bone IK post-pass', () => {
 
   test('goal coincident with the shoulder, zero-length bones and NaN targets stay NaN-free', () => {
     for (const facing of [1, -1]) {
-      const { root, L1, L2, targetFor } = chainSetup('LEDGE_HANG', facing, 'lHand');
+      const { root, L1, L2 } = chainSetup('LEDGE_HANG', facing, 'lHand');
       const g = newGraph();
-      const m = g.evaluate(pose('LEDGE_HANG', 0.3, { x: 3, z: 0.5, facing, ikTargets: { lHand: { ...targetFor(root), weight: 1 } } }));
+      const m = g.evaluate(pose('LEDGE_HANG', 0.3, { x: 3, z: 0.5, facing, ikTargets: { lHand: target(root) } }));
       assert.ok(allFinite(m) && allFinite(g.getWorldBonePositions()));
       const hand = jointOf(g, 'hand_l');
-      assert.ok(dist(hand, root) > 0 && dist(hand, root) < 0.5 * (L1 + L2), 'folds to the minimum reach');
+      close(dist(hand, root), Math.abs(L1 - L2), 1e-5, 'folds to the geometric minimum reach');
       close(dist(jointOf(g, 'forearm_l'), hand), L2, 1e-5);
     }
     const flat = { bones: ['a', 'b', 'c'].map((name, i) => ({ name, parent: i - 1, restPos: [0, 0, i === 0 ? 1 : 0], restQuat: [0, 0, 0, 1] })) };
-    const g = createAnimGraph({ skeleton: flat, ikChains: { lHand: { root: 'a', mid: 'b', end: 'c', pole: [1, 0, 0] } } });
+    const g = createAnimGraph({ skeleton: flat, ikChains: { lHand: { root: 'a', mid: 'b', end: 'c', axis: [0, 1, 0] } } });
     for (const t of [{ x: 0, y: 0, z: 1 }, { x: 1, y: 2, z: 3 }]) {
       assert.ok(allFinite(g.evaluate(pose('REST', 0, { ikTargets: { lHand: { ...t, weight: 1 } } }))));
     }
     const noIk = snapshot(newGraph(), pose('IDLE', 0.3));
     const nan = snapshot(newGraph(), pose('IDLE', 0.3, { ikTargets: { lHand: { x: NaN, y: 0, z: 1, weight: 1 } } }));
     assert.deepEqual(nan.m, noIk.m);
+  });
+
+  test('regression: goals around the old pole line keep the elbow continuous (no bend flip)', () => {
+    for (const facing of [1, -1]) {
+      const g = newGraph({ clips: {} });
+      g.evaluate(pose('REST', 0, { facing }));
+      const sh = jointOf(g, 'upperarm_l');
+      const solve = (rel) => {
+        const goal = sh.map((s, k) => s + toWorld(rel, facing)[k]);
+        g.evaluate(pose('REST', 0, { facing, ikTargets: { lHand: target(goal) } }));
+        assert.ok(dist(jointOf(g, 'hand_l'), goal) < 1e-4, `wrist on goal ${rel}`);
+        return jointOf(g, 'forearm_l');
+      };
+      assert.ok(dist(solve([-0.2, -1e-6, -0.2]), solve([-0.2, 1e-6, -0.2])) < 1e-4, 'elbow stays put across the line');
+      // A full circle of goals in the sagittal plane (through the old singular direction at 225°).
+      let prev = solve([0.4, 0, 0]);
+      for (let deg = 1; deg <= 360; deg++) {
+        const a = (deg * Math.PI) / 180, elbow = solve([0.4 * Math.cos(a), 0, 0.4 * Math.sin(a)]);
+        assert.ok(dist(elbow, prev) < 0.02, `facing ${facing}: elbow jumped ${dist(elbow, prev)} at ${deg}°`);
+        prev = elbow;
+      }
+    }
+  });
+
+  test('regression: targets at or next to the root joint are reached exactly (geometric minimum reach)', () => {
+    const link = (name, parent, z) => ({ name, parent, restPos: [0, 0, z], restQuat: [0, 0, 0, 1] });
+    for (const L2 of [0.3, 0.2]) {
+      const bones = [link('a', -1, 1), link('b', 0, -0.3), link('c', 1, -L2)];
+      const g = createAnimGraph({ skeleton: { bones }, ikChains: { lHand: { root: 'a', mid: 'b', end: 'c', axis: [0, 1, 0] } } });
+      const hand = (x, y = 0, z = 1) => {
+        g.evaluate(pose('REST', 0, { ikTargets: { lHand: target([x, y, z]) } }));
+        return Array.from(g.getWorldBonePositions().subarray(6, 9));
+      };
+      const lo = 0.3 - L2;
+      for (const d of [lo + 0.001, lo + 0.01, lo + 0.1]) closeArr(hand(d), [d, 0, 1], 1e-6);
+      if (lo === 0) {
+        closeArr(hand(0), [0, 0, 1], 1e-6);
+        assert.ok(dist(hand(1e-6), hand(-1e-6)) <= 3e-6, 'crossing the root moves the hand continuously');
+      } else {
+        close(dist(hand(0.2 * lo), [0, 0, 1]), lo, 1e-6, 'unequal links fold to |L1 − L2|');
+      }
+    }
+  });
+
+  test('regression: default chains put the wrist / sole exactly on T6 gameplay targets', () => {
+    const rest = newGraph({ clips: {} });
+    rest.evaluate(pose('REST', 0, { ikTargets: { lHand: target([0.30, 0.19, 1.45]), rHand: target([0.30, -0.19, 1.45]) } }));
+    assert.ok(dist(jointOf(rest, 'hand_l'), [0.30, 0.19, 1.45]) < 1e-3, 'lHand grip');
+    assert.ok(dist(jointOf(rest, 'hand_r'), [0.30, -0.19, 1.45]) < 1e-3, 'rHand grip');
+    for (const f of [1, -1]) {
+      const lip = { lHand: [6, 0.18 * f, 2], rHand: [6, -0.18 * f, 2] };
+      const hang = newGraph();
+      hang.evaluate(pose('LEDGE_HANG', 0.5, { x: 6 - 0.27 * f, z: 0.25, facing: f, ikTargets: { lHand: target(lip.lHand), rHand: target(lip.rHand) } }));
+      assert.ok(dist(jointOf(hang, 'hand_l'), lip.lHand) < 1e-3 && dist(jointOf(hang, 'hand_r'), lip.rHand) < 1e-3, `hang facing ${f}`);
+      const soles = { lFoot: [3 + 0.08 * f, 0.1 * f, 0], rFoot: [3 - 0.08 * f, -0.1 * f, 0] };
+      for (const [s, t] of [['IDLE', 0], ['IDLE', 1.2], ['CROUCH', 0.2], ['LAND_SOFT', 0.05], ['LAND_HARD', 0.2]]) {
+        const m = newGraph().evaluate(pose(s, t, { x: 3, facing: f, ikTargets: { lFoot: target(soles.lFoot), rFoot: target(soles.rFoot) } }));
+        for (const key of ['lFoot', 'rFoot']) assert.ok(dist(effectorOf(m, key), soles[key]) < 1e-3, `${s}@${t} ${key} facing ${f}`);
+      }
+    }
   });
 });
 
@@ -398,7 +502,10 @@ describe('7. validation', () => {
   const sk = { bones: [bone('a', -1), bone('b', 0), bone('c', 1)] };
   test('rejects malformed skeletons, clips and IK chains', () => {
     assert.throws(() => createAnimGraph({ skeleton: { bones: [] } }), /non-empty/);
-    assert.throws(() => createAnimGraph({ skeleton: { bones: [bone('a', 1), bone('b', -1)] } }), /earlier bone/);
+    assert.throws(() => createAnimGraph({ skeleton: { bones: [bone('a', 1), bone('b', 0)] } }), /cycle/);
+    assert.throws(() => createAnimGraph({ skeleton: { bones: [bone('a', 0)] } }), /cycle/);
+    assert.throws(() => computeInvBindMatrices([bone('a', -1), bone('b', 2), bone('c', 1)]), /cycle/);
+    assert.throws(() => createAnimGraph({ skeleton: { bones: [bone('a', -1), bone('b', 2)] } }), /bone index/);
     assert.throws(() => createAnimGraph({ skeleton: { bones: [bone('a', -1), bone('a', 0)] } }), /unique/);
     assert.throws(() => createAnimGraph({ skeleton: { bones: [bone('a', -1, { restQuat: [0, 0, 0, 0] })] } }), /quaternion/);
     const clip = (tracks) => ({ X: { name: 'X', duration: 1, loop: false, tracks } });
@@ -406,7 +513,8 @@ describe('7. validation', () => {
     assert.throws(() => createAnimGraph({ skeleton: sk, clips: clip({ a: { times: [0, 1], quat: [[0, 0, 0, 1]] } }) }), /one pos/);
     assert.throws(() => createAnimGraph({ skeleton: sk, clips: clip({ a: { times: [1, 0], pos: [[0, 0, 0], [1, 0, 0]] } }) }), /ascending/);
     assert.throws(() => createAnimGraph({ skeleton: sk, clips: { X: { duration: -1, tracks: {} } } }), /duration/);
-    assert.throws(() => createAnimGraph({ skeleton: sk, ikChains: { lHand: { root: 'a', mid: 'c', end: 'b', pole: [1, 0, 0] } } }), /parent → child/);
-    assert.throws(() => createAnimGraph({ skeleton: sk, ikChains: { lHand: { root: 'a', mid: 'b', end: 'c' } } }), /pole/);
+    assert.throws(() => createAnimGraph({ skeleton: sk, ikChains: { lHand: { root: 'a', mid: 'c', end: 'b', axis: [0, 1, 0] } } }), /parent → child/);
+    assert.throws(() => createAnimGraph({ skeleton: sk, ikChains: { lHand: { root: 'a', mid: 'b', end: 'c' } } }), /axis/);
+    assert.throws(() => createAnimGraph({ skeleton: sk, ikChains: { lHand: { root: 'a', mid: 'b', end: 'c', axis: [0, 0, 0] } } }), /axis/);
   });
 });

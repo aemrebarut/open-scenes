@@ -6,15 +6,16 @@
 //  • World: right-handed Z-up meters. Character frame: +X forward, +Y left, +Z up, feet at the origin.
 //    It is placed at (pose.x, pose.y, pose.z) and yawed by π when pose.facing < 0.
 //  • Quaternions are [x, y, z, w]. A bone's local transform is T(pos)·R(quat) relative to its parent
-//    (root bones: relative to the character frame). Bones are listed parents-first.
+//    (root bones: relative to the character frame). Bones may be listed in any order; bone index =
+//    palette slot.
 //  • Clip tracks hold absolute local transforms (glTF-style); bones without a track stay at rest. Clips
 //    are in place: root motion is pose.x / pose.z, owned by the game sim. Looping clips should repeat
 //    their first key at t = duration (the procedural generator does).
 //  • Output: per bone a column-major mat4 worldMat · invBindMat (WGSL array<mat4x4<f32>>). It already
 //    includes the character placement, so the skinned mesh draws with an identity model matrix.
-//  • ikTargets are world contact points; chain.offset (character frame) maps a contact point to the
-//    chain's end joint (sole → ankle, ledge lip → wrist).
-//  • One graph per character: evaluate() keeps a little cross-fade bookkeeping between calls.
+//  • ikTargets are world points. IK puts the chain's effector (a point in the end bone's frame, default
+//    the end joint) exactly on the target when in reach.
+//  • One graph per character: evaluate() keeps the last shown pose as the next cross-fade source.
 
 const FLIP_YAW = new Float64Array([0, 0, 1, 0]);   // 180° about +Z
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -133,7 +134,7 @@ function writeUnitQuat(out, o, q, what) {
 }
 
 // Validates bones and returns flat rest arrays. parentSlot[i] is the parent index, or n (the character
-// root slot of the world arrays) for root bones.
+// root slot of the world arrays) for root bones; order lists bone indices parents-first.
 function readSkeleton(skeleton) {
   const bones = skeleton?.bones;
   if (!Array.isArray(bones) || bones.length === 0) throw new Error('anim_graph: skeleton.bones must be a non-empty array');
@@ -141,15 +142,26 @@ function readSkeleton(skeleton) {
   const restPos = new Float64Array(n * 3), restQuat = new Float64Array(n * 4);
   bones.forEach((b, i) => {
     if (typeof b?.name !== 'string' || index.has(b.name)) throw new Error(`anim_graph: bone ${i} needs a unique string name`);
-    if (!Number.isInteger(b.parent) || b.parent < -1 || b.parent >= i) {
-      throw new Error(`anim_graph: bone "${b.name}" parent must be -1 or the index of an earlier bone`);
+    if (!Number.isInteger(b.parent) || b.parent < -1 || b.parent >= n) {
+      throw new Error(`anim_graph: bone "${b.name}" parent must be -1 or a bone index`);
     }
     index.set(b.name, i);
     parentSlot[i] = b.parent < 0 ? n : b.parent;
     writeVec3(restPos, i * 3, b.restPos, `bone "${b.name}" restPos`);
     writeUnitQuat(restQuat, i * 4, b.restQuat, `bone "${b.name}" restQuat`);
   });
-  return { n, index, parentSlot, restPos, restQuat };
+  const order = new Int32Array(n), mark = new Uint8Array(n);      // mark: 1 = on the DFS path, 2 = placed
+  let placed = 0;
+  const visit = (i) => {
+    if (mark[i] === 2) return;
+    if (mark[i] === 1) throw new Error(`anim_graph: bone "${bones[i].name}" is part of a parent cycle`);
+    mark[i] = 1;
+    if (parentSlot[i] !== n) visit(parentSlot[i]);
+    mark[i] = 2;
+    order[placed++] = i;
+  };
+  for (let i = 0; i < n; i++) visit(i);
+  return { n, index, parentSlot, order, restPos, restQuat };
 }
 
 function compileClip(key, clip, index) {
@@ -181,16 +193,17 @@ function compileChain(key, c, index, parentSlot) {
   if (root === undefined || mid === undefined || end === undefined || parentSlot[mid] !== root || parentSlot[end] !== mid) {
     throw new Error(`anim_graph: ikChain "${key}" needs root → mid → end bones linked parent → child`);
   }
-  const pole = new Float64Array(3), offset = new Float64Array(3);
-  writeVec3(pole, 0, c.pole, `ikChain "${key}" pole`);
-  if (c.offset) writeVec3(offset, 0, c.offset, `ikChain "${key}" offset`);
-  return { key, root, mid, end, pole, offset };
+  const axis = new Float64Array(3), effector = new Float64Array(3);
+  writeVec3(axis, 0, c.axis, `ikChain "${key}" axis`);
+  if (!(Math.hypot(axis[0], axis[1], axis[2]) > 1e-9)) throw new Error(`anim_graph: ikChain "${key}" axis must be non-zero`);
+  if (c.effector) writeVec3(effector, 0, c.effector, `ikChain "${key}" effector`);
+  return { key, root, mid, end, axis, effector };
 }
 
-// World transforms of bones listed parents-first; slot n of wp / wq holds the character root.
-function forwardKinematics(n, parentSlot, lp, lq, wp, wq) {
-  for (let i = 0; i < n; i++) {
-    const p = parentSlot[i], i3 = i * 3, p3 = p * 3;
+// World transforms in parents-first `order`; slot n of wp / wq holds the character root.
+function forwardKinematics(order, parentSlot, lp, lq, wp, wq) {
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k], p = parentSlot[i], i3 = i * 3, p3 = p * 3;
     quatRotate(wp, i3, wq, p * 4, lp, i3);
     wp[i3] += wp[p3]; wp[i3 + 1] += wp[p3 + 1]; wp[i3 + 2] += wp[p3 + 2];
     quatMul(wq, i * 4, wq, p * 4, lq, i * 4);
@@ -202,10 +215,10 @@ function forwardKinematics(n, parentSlot, lp, lq, wp, wq) {
  * root at the world origin facing +X, so worldMat · invBindMat is identity at rest.
  */
 export function computeInvBindMatrices(bones) {
-  const { n, parentSlot, restPos, restQuat } = readSkeleton({ bones });
+  const { n, parentSlot, order, restPos, restQuat } = readSkeleton({ bones });
   const wp = new Float64Array(n * 3 + 3), wq = new Float64Array(n * 4 + 4);
   wq[n * 4 + 3] = 1;
-  forwardKinematics(n, parentSlot, restPos, restQuat, wp, wq);
+  forwardKinematics(order, parentSlot, restPos, restQuat, wp, wq);
   const q = new Float64Array(4), t = new Float64Array(3);
   return bones.map((_, i) => {
     quatConj(q, 0, wq, i * 4);                          // inverse of rigid [R | p] is [Rᵀ | −Rᵀp]
@@ -219,11 +232,13 @@ export function computeInvBindMatrices(bones) {
 
 /**
  * @param {{ skeleton: { bones: object[] }, clips?: Object<string, object>, ikChains?: Object<string, object> }} opts
- *   clips are keyed by PlayerPose.state; ikChains by ikTargets key: { root, mid, end, pole, offset? } with
- *   pole / offset in the character frame. Bones without invBindMat get computeInvBindMatrices().
+ *   clips are keyed by PlayerPose.state; ikChains by ikTargets key: { root, mid, end, axis, effector? }.
+ *   axis (character frame) is the mid joint's hinge axis: the mid joint bends toward axis × (goal − root).
+ *   effector (end-bone frame, default [0, 0, 0]) is the point IK places on the target.
+ *   Bones without invBindMat get computeInvBindMatrices().
  */
 export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
-  const { n, index, parentSlot, restPos, restQuat } = readSkeleton(skeleton);
+  const { n, index, parentSlot, order, restPos, restQuat } = readSkeleton(skeleton);
   const ROOT = n;
   const invBind = new Float64Array(n * 16);
   const computed = skeleton.bones.some((b) => !b.invBindMat) ? computeInvBindMatrices(skeleton.bones) : null;
@@ -235,17 +250,17 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
   const clipMap = new Map(Object.entries(clips).map(([key, clip]) => [key, compileClip(key, clip, index)]));
   const chains = Object.entries(ikChains).map(([key, c]) => compileChain(key, c, index, parentSlot));
 
-  const lp = new Float64Array(n * 3), lq = new Float64Array(n * 4);              // local pose
-  const bp = new Float64Array(n * 3), bq = new Float64Array(n * 4);              // outgoing clip
+  const lp = new Float64Array(n * 3), lq = new Float64Array(n * 4);              // local pose (last shown)
+  const bp = new Float64Array(n * 3), bq = new Float64Array(n * 4);              // cross-fade source pose
   const wp = new Float64Array(n * 3 + 3), wq = new Float64Array(n * 4 + 4);      // world, slot n = root
   const m4 = new Float64Array(16), u = new Float64Array(3), bend = new Float64Array(3), v = new Float64Array(3);
+  const eff = new Float64Array(3);
   const qa = new Float64Array(4), qb = new Float64Array(4), qc = new Float64Array(4), qd = new Float64Array(4);
   const palette = new Float32Array(n * 16), positions = new Float32Array(n * 3);
 
-  // Cross-fade bookkeeping: where (clip time, facing) the outgoing state was left, so it keeps playing
-  // from there during the fade instead of restarting, and is re-expressed if facing flipped.
-  let curState = null, curTime = 0, curFlip = false;
-  let fromState = null, fromTime = 0, fromFlip = false;
+  // Cross-fade source: on every state change the pose shown by the previous call (post-blend, post-IK)
+  // is snapshotted into bp / bq, so interrupted fades and facing flips continue from what was on screen.
+  let curState = null, curTime = 0, curFlip = false, evaluated = false, hasSnapshot = false;
 
   function sampleClip(clip, time, pos, quat) {
     pos.set(restPos);
@@ -269,54 +284,45 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
     }
   }
 
-  function crossFade(prevClip, pose, flip) {
-    const known = pose.prevState === fromState;
-    sampleClip(prevClip, (known ? fromTime : 0) + pose.stateTime, bp, bq);
-    if (known && fromFlip !== flip) {
-      for (let i = 0; i < n; i++) {
-        if (parentSlot[i] !== ROOT) continue;
-        bp[i * 3] = -bp[i * 3]; bp[i * 3 + 1] = -bp[i * 3 + 1];
-        quatMul(bq, i * 4, FLIP_YAW, 0, bq, i * 4);
-      }
-    }
-    const a = Math.max(0, pose.blendAlpha);
+  function blendFrom(alpha) {
     for (let i = 0; i < n; i++) {
-      for (let c = i * 3; c < i * 3 + 3; c++) lp[c] = bp[c] + (lp[c] - bp[c]) * a;
-      quatSlerpAt(lq, i * 4, bq, i * 4, lq, i * 4, a);
+      for (let c = i * 3; c < i * 3 + 3; c++) lp[c] = bp[c] + (lp[c] - bp[c]) * alpha;
+      quatSlerpAt(lq, i * 4, bq, i * 4, lq, i * 4, alpha);
     }
   }
 
   // Analytical 2-bone IK (generalized from scene03_driver_sim.js solveTwoBoneIK): solve the joint
   // positions in world space, swing the FK bones onto them, then slerp their local rotations by weight.
-  function solveChain({ root: r, mid: m, end: e, pole, offset }, target, w) {
-    const r3 = r * 3, m3 = m * 3, e3 = e * 3;
+  // The effector is rigid in the mid bone's frame, so it is the lower link's tip.
+  function solveChain({ root: r, mid: m, end: e, axis, effector }, target, w) {
+    const r3 = r * 3, m3 = m * 3;
     const ax = wp[r3], ay = wp[r3 + 1], az = wp[r3 + 2];
+    quatRotate(eff, 0, wq, e * 4, effector, 0);
+    eff[0] += wp[e * 3]; eff[1] += wp[e * 3 + 1]; eff[2] += wp[e * 3 + 2];
     const L1 = Math.hypot(wp[m3] - ax, wp[m3 + 1] - ay, wp[m3 + 2] - az);
-    const L2 = Math.hypot(wp[e3] - wp[m3], wp[e3 + 1] - wp[m3 + 1], wp[e3 + 2] - wp[m3 + 2]);
-    quatRotate(v, 0, wq, ROOT * 4, offset, 0);
-    const gx = target.x + v[0] - ax, gy = target.y + v[1] - ay, gz = target.z + v[2] - az;
-    if (!setUnit(u, gx, gy, gz) && !setUnit(u, wp[e3] - ax, wp[e3 + 1] - ay, wp[e3 + 2] - az)) {
+    const L2 = Math.hypot(eff[0] - wp[m3], eff[1] - wp[m3 + 1], eff[2] - wp[m3 + 2]);
+    const gx = target.x - ax, gy = target.y - ay, gz = target.z - az;
+    if (!setUnit(u, gx, gy, gz) && !setUnit(u, eff[0] - ax, eff[1] - ay, eff[2] - az)) {
       u[0] = 0; u[1] = 0; u[2] = -1;                    // goal on the root joint and a folded limb
     }
-    // Reach: C¹ soft cushion approaching full extension, clamped so the triangle always exists.
+    // Reach: geometric bounds |L1 − L2| … L1 + L2, with a C¹ soft cushion approaching full extension.
     const maxR = (L1 + L2) * 0.992, soft = maxR * 0.96, span = maxR - soft;
-    const minR = Math.min(Math.abs(L1 - L2) + 0.05 * (L1 + L2), maxR);
     let d = Math.hypot(gx, gy, gz);
     if (d > soft) d = soft + span * (1 - Math.exp(-(d - soft) / Math.max(span, 1e-9)));
-    d = clamp(d, minR, maxR);
-    const cosA = clamp((L1 * L1 + d * d - L2 * L2) / Math.max(2 * L1 * d, 1e-9), -1, 1);
+    d = clamp(d, Math.min(Math.abs(L1 - L2), maxR), maxR);
+    const cosA = clamp((L1 * L1 + d * d - L2 * L2) / Math.max(2 * L1 * d, 1e-12), -1, 1);
     const sinA = Math.sqrt(1 - cosA * cosA);
-    // Bend plane: pole (character frame) minus its component along u; any perpendicular if parallel.
-    quatRotate(bend, 0, wq, ROOT * 4, pole, 0);
-    const pu = bend[0] * u[0] + bend[1] * u[1] + bend[2] * u[2];
-    if (!setUnit(bend, bend[0] - pu * u[0], bend[1] - pu * u[1], bend[2] - pu * u[2])) {
+    // Bend direction axis × u is continuous for every goal off the hinge axis (the whole gameplay plane
+    // for a lateral axis); a goal along the axis itself falls back to any perpendicular.
+    quatRotate(v, 0, wq, ROOT * 4, axis, 0);
+    if (!setUnit(bend, v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0])) {
       if (Math.abs(u[0]) < 0.8) setUnit(bend, 0, u[2], -u[1]); else setUnit(bend, -u[2], 0, u[0]);
     }
-    // Solved joints relative to the root joint: mid = L1·(cosA·u + sinA·bend), end = d·u.
+    // Solved joints relative to the root joint: mid = L1·(cosA·u + sinA·bend), effector = d·u.
     const mx = L1 * (cosA * u[0] + sinA * bend[0]), my = L1 * (cosA * u[1] + sinA * bend[1]);
     const mz = L1 * (cosA * u[2] + sinA * bend[2]);
     quatFromTo(qa, wp[m3] - ax, wp[m3 + 1] - ay, wp[m3 + 2] - az, mx, my, mz);       // upper swing
-    v[0] = wp[e3] - wp[m3]; v[1] = wp[e3 + 1] - wp[m3 + 1]; v[2] = wp[e3 + 2] - wp[m3 + 2];
+    v[0] = eff[0] - wp[m3]; v[1] = eff[1] - wp[m3 + 1]; v[2] = eff[2] - wp[m3 + 2];
     quatRotate(v, 0, qa, 0, v, 0);
     quatFromTo(qb, v[0], v[1], v[2], d * u[0] - mx, d * u[1] - my, d * u[2] - mz);   // lower swing
     quatMul(qc, 0, qa, 0, wq, r * 4);                   // solved root world rotation
@@ -338,18 +344,31 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
     if (outMatrices.length < n * 16) throw new Error(`anim_graph: outMatrices needs ${n * 16} floats`);
     const flip = pose.facing < 0;
     if (pose.state !== curState || pose.stateTime < curTime) {
-      fromState = curState; fromTime = curTime; fromFlip = curFlip; curState = pose.state;
+      bp.set(lp); bq.set(lq);                           // lp / lq still hold the pose shown last call
+      if (flip !== curFlip) {                           // re-express it in the flipped character frame
+        for (let i = 0; i < n; i++) {
+          if (parentSlot[i] !== ROOT) continue;
+          bp[i * 3] = -bp[i * 3]; bp[i * 3 + 1] = -bp[i * 3 + 1];
+          quatMul(bq, i * 4, FLIP_YAW, 0, bq, i * 4);
+        }
+      }
+      hasSnapshot = evaluated;
+      curState = pose.state;
     }
     curTime = pose.stateTime;
     curFlip = flip;
 
     sampleClip(clipMap.get(pose.state), pose.stateTime, lp, lq);
-    const prevClip = pose.blendAlpha < 1 ? clipMap.get(pose.prevState) : undefined;
-    if (prevClip) crossFade(prevClip, pose, flip);
+    if (pose.blendAlpha < 1) {
+      // Without a shown pose (first call) fall back to sampling the prevState clip.
+      const prevClip = hasSnapshot ? null : clipMap.get(pose.prevState);
+      if (prevClip) sampleClip(prevClip, pose.stateTime, bp, bq);
+      if (hasSnapshot || prevClip) blendFrom(Math.max(0, pose.blendAlpha));
+    }
 
     wp[ROOT * 3] = pose.x; wp[ROOT * 3 + 1] = pose.y; wp[ROOT * 3 + 2] = pose.z;
     wq[ROOT * 4 + 2] = flip ? 1 : 0; wq[ROOT * 4 + 3] = flip ? 0 : 1;
-    forwardKinematics(n, parentSlot, lp, lq, wp, wq);
+    forwardKinematics(order, parentSlot, lp, lq, wp, wq);
 
     const targets = pose.ikTargets;
     if (targets) {
@@ -357,9 +376,10 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
         const t = targets[chains[c].key];
         if (!t || !(t.weight > 0) || !Number.isFinite(t.x + t.y + t.z)) continue;
         solveChain(chains[c], t, Math.min(1, t.weight));
-        forwardKinematics(n, parentSlot, lp, lq, wp, wq);
+        forwardKinematics(order, parentSlot, lp, lq, wp, wq);
       }
     }
+    evaluated = true;
 
     for (let i = 0; i < n; i++) {
       composeMat4(m4, 0, wq, i * 4, wp, i * 3);
@@ -414,14 +434,18 @@ export function createHumanoidSkeleton() {
   return { bones };
 }
 
-const chain = (root, mid, end, pole, offset) => Object.freeze({ root, mid, end, pole: Object.freeze(pole), offset: Object.freeze(offset) });
+const chain = (root, mid, end, axis, effector) => Object.freeze({ root, mid, end, axis: Object.freeze(axis), effector: Object.freeze(effector) });
 
-/** IK chains for createHumanoidSkeleton(), keyed like PlayerPose.ikTargets. Elbows bend back/down, knees forward. */
+/**
+ * IK chains for createHumanoidSkeleton(), keyed like PlayerPose.ikTargets. Lateral hinge axes flex elbows
+ * (forearm forward) and knees (shin back) in the sagittal plane. Hands put the wrist on the target; feet
+ * put the sole (ANKLE_HEIGHT below the ankle in the foot frame) on it.
+ */
 export const HUMANOID_IK_CHAINS = Object.freeze({
-  lHand: chain('upperarm_l', 'forearm_l', 'hand_l', [-1, 0, -1], [-0.03, 0, -0.07]),   // wrist below / behind the grip
-  rHand: chain('upperarm_r', 'forearm_r', 'hand_r', [-1, 0, -1], [-0.03, 0, -0.07]),
-  lFoot: chain('thigh_l', 'shin_l', 'foot_l', [1, 0, 0], [0, 0, ANKLE_HEIGHT]),       // ankle above the sole
-  rFoot: chain('thigh_r', 'shin_r', 'foot_r', [1, 0, 0], [0, 0, ANKLE_HEIGHT]),
+  lHand: chain('upperarm_l', 'forearm_l', 'hand_l', [0, 1, 0], [0, 0, 0]),
+  rHand: chain('upperarm_r', 'forearm_r', 'hand_r', [0, 1, 0], [0, 0, 0]),
+  lFoot: chain('thigh_l', 'shin_l', 'foot_l', [0, -1, 0], [0, 0, -ANKLE_HEIGHT]),
+  rFoot: chain('thigh_r', 'shin_r', 'foot_r', [0, -1, 0], [0, 0, -ANKLE_HEIGHT]),
 });
 
 // Poses: bone → [pitch about +Y, roll about +X, yaw about +Z] (radians, bone-local over restQuat; a number
@@ -429,8 +453,8 @@ export const HUMANOID_IK_CHAINS = Object.freeze({
 // pitch > 0 tilts an upward bone forward and swings a hanging limb back: spine / head + bend forward,
 // thigh − hip flexion, shin + knee flexion, foot + toes down, upperarm − arm forward / up, forearm − elbow
 // flexion. roll > 0 abducts a left limb. dx / dz offset the pelvis forward / up (meters).
-const IDLE_A = { dz: -0.025, thigh: -0.25, shin: 0.5, foot: -0.25, upperarm: [0.04, 0.1], forearm: -0.2 };
-const IDLE_B = { ...IDLE_A, dz: -0.03, spine: 0.02, chest: 0.04, head: -0.02, upperarm: [0.07, 0.12], forearm: -0.26 };
+const IDLE_A = { dz: -0.065, thigh: -0.4, shin: 0.8, foot: -0.4, upperarm: [0.04, 0.1], forearm: -0.2 };
+const IDLE_B = { ...IDLE_A, dz: -0.07, spine: 0.02, chest: 0.04, head: -0.02, upperarm: [0.07, 0.12], forearm: -0.26 };
 const STEP_MID = {
   dz: -0.01, spine: 0.06, thigh_l: -0.6, shin_l: 0.75, foot_l: -0.15, thigh_r: 0.15, shin_r: 0.35,
   upperarm_l: 0.2, upperarm_r: -0.2, forearm: -0.25,
@@ -476,7 +500,7 @@ const LAND_DEEP = {
   dz: -0.56, spine: 0.9, chest: 0.4, neck: -0.4, head: -0.3, thigh: -1.75, shin: 2.25, foot: -0.5,
   upperarm: [-1.9, 0.25], forearm: -0.3,
 };
-const HANG = { dz: -0.2, spine: -0.05, head: -0.3, thigh: -0.15, shin: 0.3, foot: 0.4, upperarm: [-2.85, 0.15], forearm: -0.15 };
+const HANG = { dz: -0.1, spine: -0.05, head: -0.3, thigh: -0.15, shin: 0.3, foot: 0.4, upperarm: [-2.85, 0.15], forearm: -0.15 };
 const PULL = { dz: -0.1, spine: 0.2, head: -0.1, thigh: -0.7, shin: 1.0, foot: 0.2, upperarm: [-1.2, 0.35], forearm: -1.9 };
 const MANTLE = {
   dz: -0.45, spine: 0.7, chest: 0.35, neck: -0.3, head: -0.3, thigh_l: -1.7, shin_l: 2.1, foot_l: -0.4,
