@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PoP sim sandbox — 2D feel tester (120 Hz)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0b0a; color: #eadfcb;
+    font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; left: 10px; top: 8px; white-space: pre; pointer-events: none; text-shadow: 0 1px 2px #000; }
+  #banner { position: fixed; inset: 40% 0 auto; text-align: center; font-size: 28px; letter-spacing: 2px;
+    pointer-events: none; text-shadow: 0 2px 6px #000; }
+  #help { position: fixed; left: 10px; bottom: 8px; opacity: 0.75; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud">loading scene_priors.json…</div>
+<div id="banner"></div>
+<div id="help">←/→ run · Shift+←/→ careful step · ↑/Space jump (↑ climbs while hanging) · ↓ crouch / let go · Shift+↓ climb down · R reset · V 3-room overview</div>
+<script type="module">
+// Zero-WebGPU 2D side view of the (X, Z) gameplay plane: same sims, same tick order as the live game.
+import { loadWorldPriors } from '../../engine/priors.js';
+import { createGameLoop } from '../../engine/game_loop.js';
+import { createInputManager } from '../../engine/input.js';
+import { createRoomSim } from './room_sim.js';
+import { createPlayerSim } from './player_sim.js';
+
+const MATERIAL_COLORS = {
+  stone_floor: '#6d5b49', stone_wall: '#4b4037', stone_pillar: '#5a4c41', wood_lintel: '#7d522c',
+  iron_gate: '#68737d', loose_stone: '#937a5a', pressure_plate: '#c09a42', iron_spikes: '#b23a3a',
+};
+const MARGIN = 0.6;      // m of padding around the framed room
+const MAX_EVENTS = 6;
+
+const priors = await loadWorldPriors('../../../scenes/04-pop-dungeon/scene_priors.json');
+const input = createInputManager({ target: window });
+const room = createRoomSim(priors);
+const player = createPlayerSim(priors);
+
+const canvas = document.getElementById('view');
+const ctx = canvas.getContext('2d');
+const hud = document.getElementById('hud');
+const banner = document.getElementById('banner');
+
+// Solids that cut the gameplay plane (collidable or visual), and loose-tile state by solid id for shake.
+const py = priors.gameplayPlaneY;
+const planeSolids = priors.solids.filter((s) => s.min[1] <= py && s.max[1] >= py);
+const states = room.getInteractableStates();
+const tileStateBySolid = new Map(priors.interactables.filter((i) => i.kind === 'loose_tile').map((i) => [i.solidId, states.get(i.id)]));
+const roomRect = (r) => ({ minX: r.bounds.min[0], maxX: r.bounds.max[0], minZ: r.bounds.min[2], maxZ: r.bounds.max[2] });
+const overviewRect = priors.rooms.map(roomRect).reduce((a, b) => ({
+  minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minZ: Math.min(a.minZ, b.minZ), maxZ: Math.max(a.maxZ, b.maxZ),
+}));
+
+const box = {};
+const recent = [];
+let lastRoomTick = { dead: false, levelComplete: false };
+let overview = false;
+
+const loop = createGameLoop({
+  fixedDt: 1 / 120,
+  onStep(dt, tick) {
+    const simTime = tick * dt;
+    input.beginTick(simTime);
+    const dyn = room.getDynamicSolidOverrides();
+    const pose = player.step(dt, input, dyn, simTime);
+    const roomTick = room.step(dt, player.getBox(box));
+    player.resolveContacts(dyn);
+    if (roomTick.events.length) pose.events.push(...roomTick.events);
+    if (roomTick.dead && pose.state !== 'DEAD') player.kill();
+    lastRoomTick = roomTick;
+    for (const e of pose.events) recent.unshift(`${simTime.toFixed(2)}s ${e}`);
+    if (recent.length > MAX_EVENTS) recent.length = MAX_EVENTS;
+  },
+  onRender: render,
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'KeyR') { player.reset(); room.reset(); recent.length = 0; }
+  else if (e.code === 'KeyV') overview = !overview;
+});
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ───────────────────────────── drawing ─────────────────────────────
+
+let s = 1, ox = 0, oy = 0;
+const X = (x) => ox + x * s;
+const Z = (z) => oy - z * s;
+
+function frame(v) {
+  const W = canvas.width, H = canvas.height;
+  s = Math.min(W / (v.maxX - v.minX + 2 * MARGIN), H / (v.maxZ - v.minZ + 2 * MARGIN));
+  ox = W / 2 - s * 0.5 * (v.minX + v.maxX);
+  oy = H / 2 + s * 0.5 * (v.minZ + v.maxZ);
+}
+
+function fillBox(minX, minZ, maxX, maxZ, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(X(minX), Z(maxZ), (maxX - minX) * s, (maxZ - minZ) * s);
+}
+
+function line(x0, z0, x1, z1) {
+  ctx.beginPath();
+  ctx.moveTo(X(x0), Z(z0));
+  ctx.lineTo(X(x1), Z(z1));
+  ctx.stroke();
+}
+
+function drawSpikes(minX, minZ, maxX, maxZ, color) {
+  const n = Math.max(1, Math.round((maxX - minX) / 0.2));
+  const w = (maxX - minX) / n;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    ctx.moveTo(X(minX + i * w), Z(minZ));
+    ctx.lineTo(X(minX + (i + 0.5) * w), Z(maxZ));
+    ctx.lineTo(X(minX + (i + 1) * w), Z(minZ));
+  }
+  ctx.fill();
+}
+
+function drawWorld(pose, dyn) {
+  for (const r of priors.rooms) {
+    const b = roomRect(r);
+    fillBox(b.minX, b.minZ, b.maxX, b.maxZ, r.id === pose.roomId ? '#241c16' : '#1a1512');
+  }
+  for (const so of planeSolids) {
+    const o = dyn[so.id];
+    const tile = tileStateBySolid.get(so.id);
+    const dx = o ? o.dx : 0;
+    const dz = (o ? o.dz : 0) + (tile ? tile.shakeZ : 0);
+    const color = MATERIAL_COLORS[so.material] || '#777';
+    ctx.globalAlpha = (o ? o.collidable : so.collidable) ? 1 : 0.6;
+    if (so.material === 'iron_spikes') drawSpikes(so.min[0] + dx, so.min[2] + dz, so.max[0] + dx, so.max[2] + dz, color);
+    else fillBox(so.min[0] + dx, so.min[2] + dz, so.max[0] + dx, so.max[2] + dz, color);
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.lineWidth = Math.max(1, 0.05 * s);
+  for (const it of priors.interactables) {
+    if (it.kind !== 'exit_door') continue;
+    const t = it.triggerBounds;
+    ctx.strokeStyle = '#5dff9a';
+    ctx.shadowColor = '#5dff9a';
+    ctx.shadowBlur = 0.4 * s;
+    ctx.strokeRect(X(t.min[0]), Z(t.max[2]), (t.max[0] - t.min[0]) * s, (t.max[2] - t.min[2]) * s);
+    ctx.shadowBlur = 0;
+  }
+
+  ctx.strokeStyle = '#f2c14e';
+  ctx.lineWidth = Math.max(1, 0.06 * s);
+  for (const l of priors.ledges) line(l.x, l.z, l.x - l.normalX * 0.3, l.z);
+}
+
+function drawPrince(pose) {
+  const b = player.getBox(box);
+  const f = pose.facing;
+  const { x, z } = pose;
+  const h = b.height;
+  ctx.lineWidth = Math.max(1, 0.02 * s);
+  ctx.strokeStyle = pose.state === 'DEAD' ? '#ff5a5a' : 'rgba(255,255,255,0.35)';
+  ctx.strokeRect(X(x - b.width / 2), Z(z + h), b.width * s, h * s);
+
+  const headR = 0.12;
+  const headZ = z + h - headR;
+  const shoulderZ = z + h - 0.3;
+  const hipZ = z + h * 0.48;
+  ctx.strokeStyle = pose.state === 'DEAD' ? '#ff5a5a' : '#f4ecdc';
+  ctx.lineWidth = Math.max(1.5, 0.05 * s);
+  line(x, hipZ, x, shoulderZ);                              // torso
+  line(x, hipZ, x + 0.12 * f, z);                           // front leg
+  line(x, hipZ, x - 0.1 * f, z);                            // back leg
+  const hand = pose.ikTargets.lHand;
+  if (hand.weight > 0) line(x, shoulderZ, hand.x, hand.z);  // arms up to the lip
+  else line(x, shoulderZ, x + 0.18 * f, hipZ);
+  ctx.beginPath();
+  ctx.arc(X(x), Z(headZ), headR * s, 0, Math.PI * 2);
+  ctx.stroke();
+  line(x + headR * f, headZ, x + (headR + 0.08) * f, headZ); // nose: facing
+
+  ctx.fillStyle = '#4ff3ff';
+  for (const t of Object.values(pose.ikTargets)) {
+    if (t.weight <= 0) continue;
+    ctx.beginPath();
+    ctx.arc(X(t.x), Z(t.z), Math.max(2, 0.05 * s), 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function interactableSummary() {
+  const parts = [];
+  for (const [id, st] of states) {
+    if (st.kind === 'pressure_plate') parts.push(`${id} ${st.pressed ? 'DOWN' : 'up'}`);
+    else if (st.kind === 'gate') parts.push(`${id} ${st.state} h=${st.height.toFixed(2)} hold=${st.holdTimer.toFixed(1)}s`);
+    else if (st.kind === 'loose_tile') parts.push(`${id} ${st.state}`);
+  }
+  return parts.join('  ');
+}
+
+function render() {
+  const pose = player.getPose();
+  const dyn = room.getDynamicSolidOverrides();
+  frame(overview ? overviewRect : roomRect(priors.getRoomById(pose.roomId)));
+  ctx.fillStyle = '#0d0b0a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawWorld(pose, dyn);
+  drawPrince(pose);
+
+  const sign = (v) => (v >= 0 ? '+' : '') + v.toFixed(2);
+  hud.textContent = [
+    `${pose.roomId}   ${pose.state} (${pose.stateTime.toFixed(2)}s) ← ${pose.prevState}   blend ${pose.blendAlpha.toFixed(2)}`,
+    `x ${pose.x.toFixed(3)}  z ${pose.z.toFixed(3)}   vx ${sign(pose.vx)}  vz ${sign(pose.vz)}   facing ${pose.facing > 0 ? '+1' : '-1'}`,
+    `grounded ${pose.grounded ? 'yes' : 'no'}  crouching ${pose.crouching ? 'yes' : 'no'}  ledge ${pose.ledgeId ?? '—'}`,
+    interactableSummary(),
+    `events: ${recent.join(' · ') || '—'}`,
+    `[V] ${overview ? 'room view' : '3-room overview'}   [R] reset`,
+  ].join('\n');
+  banner.textContent = lastRoomTick.dead ? 'YOU DIED — press R' : lastRoomTick.levelComplete ? 'LEVEL COMPLETE — press R' : '';
+}
+
+window.popSandbox = { priors, input, room, player, loop };
+loop.start();
+document.body.dataset.state = 'live';
+</script>
+</body>
+</html>
