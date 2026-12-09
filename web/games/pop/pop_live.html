@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open Scenes · Dungeon Run (graybox)</title>
+<title>Open Scenes · Prince of Persia 3D</title>
 <style>
   html, body { margin: 0; height: 100%; background: #08080a; overflow: hidden; }
   body { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c9c4ba; }
@@ -52,6 +52,8 @@ import { createPopAudio } from './pop_audio.js';
 const PRIORS_URL = new URL(new URLSearchParams(location.search).get('priors')
   ?? (location.pathname.startsWith('/web/') ? '../../../' : '../../') + 'scenes/04-pop-dungeon/scene_priors.json', location.href);
 const SOUNDSCAPE_URL = new URL('soundscape.json', PRIORS_URL);
+const BUNDLE_URL = new URL('bundle/', PRIORS_URL);
+const FORCE_GRAYBOX = new URLSearchParams(location.search).get('graybox') === '1';
 
 const BINDINGS = { ...DEFAULT_BINDINGS, ortho: ['KeyO'], mute: ['KeyM'], retry: ['Enter', 'Backspace'] };
 
@@ -106,6 +108,61 @@ async function loadMannequin(renderer, bones) {
   try { renderer.setCharacterMesh(await renderer.loadHSkin(url)); } finally { URL.revokeObjectURL(url); }
 }
 
+async function tryLoadDungeonArt(renderer) {
+  if (FORCE_GRAYBOX) return false;
+  try {
+    const res = await fetch(new URL('art_manifest.json', BUNDLE_URL));
+    if (!res.ok) return false;
+    const manifest = await res.json();
+    const matEntries = Object.entries(manifest.materials || {});
+    const matBGs = Object.fromEntries(await Promise.all(matEntries.map(async ([k, m]) => [
+      k,
+      await renderer.loadPBRMaterial({
+        albedoUrl: m.alb ? new URL(m.alb, BUNDLE_URL).href : null,
+        normalUrl: m.nrm ? new URL(m.nrm, BUNDLE_URL).href : null,
+        ormUrl:    m.orm ? new URL(m.orm, BUNDLE_URL).href : null,
+      }),
+    ])));
+    const entries = await Promise.all((manifest.meshes || []).map(async (m) => ({
+      mesh: await renderer.loadHMesh(new URL(m.file, BUNDLE_URL).href),
+      materialBG: matBGs[m.material] ?? null,
+      cutaway: !!m.cutaway,
+      solidId: m.solidId ?? null,
+    })));
+    if (!entries.length) return false;
+    renderer.setRoomMeshes(entries);
+    renderer.setGrayboxVisible(false);
+    return true;
+  } catch (err) {
+    console.warn('[pop_live] dungeon art unavailable, using graybox:', err.message);
+    return false;
+  }
+}
+
+async function tryLoadPrinceArt(renderer) {
+  if (FORCE_GRAYBOX) return false;
+  try {
+    const res = await fetch(new URL('prince_meta.json', BUNDLE_URL));
+    if (!res.ok) return false;
+    const meta = await res.json();
+    const f = meta.files || {};
+    if (!f.mesh) return false;
+    const [hskin, matBG] = await Promise.all([
+      renderer.loadHSkin(new URL(f.mesh, BUNDLE_URL).href),
+      renderer.loadPBRMaterial({
+        albedoUrl: f.albedo ? new URL(f.albedo, BUNDLE_URL).href : null,
+        normalUrl: f.normal ? new URL(f.normal, BUNDLE_URL).href : null,
+        ormUrl:    f.orm    ? new URL(f.orm,    BUNDLE_URL).href : null,
+      }),
+    ]);
+    renderer.setCharacterMesh(hskin, matBG);
+    return true;
+  } catch (err) {
+    console.warn('[pop_live] prince art unavailable, using mannequin:', err.message);
+    return false;
+  }
+}
+
 // ───────────────────────── game ─────────────────────────
 
 async function main() {
@@ -117,7 +174,8 @@ async function main() {
   let gpuErrors = 0;
   const renderer = await createRenderer3D({ canvas, priors, onError: () => { gpuErrors++; } });
   const skeleton = createHumanoidSkeleton();
-  await loadMannequin(renderer, skeleton.bones);
+  const [, hasPrinceArt] = await Promise.all([tryLoadDungeonArt(renderer), tryLoadPrinceArt(renderer)]);
+  if (!hasPrinceArt) await loadMannequin(renderer, skeleton.bones);
   const animGraph = createAnimGraph({ skeleton, clips: createProceduralPopClips(skeleton), ikChains: HUMANOID_IK_CHAINS });
   const skinMatrices = new Float32Array(animGraph.boneCount * 16);
 
