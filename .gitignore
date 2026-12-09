@@ -89,3 +89,5 @@ tools/vgm-builder/vgm-builder
 .dagr/
 # Meshy prince source cache (tools/fetch_meshy_prince.py); the rigged bundle is rebuilt from it.
 scenes/04-pop-dungeon/assets/meshy_prince/
+# Downloaded CC0 texture scans cached by tools/build_priors_blender.py
+scenes/**/assets/polyhaven/
