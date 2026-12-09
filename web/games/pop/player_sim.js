@@ -6,7 +6,10 @@
 // Knows nothing about room_sim.js and holds no room coordinates: all geometry comes from priors.
 //
 //   const player = createPlayerSim(priors);
-//   const pose = player.step(dt, input, roomSim.getDynamicSolidOverrides(), simTime);
+//   const dyn = roomSim.getDynamicSolidOverrides();
+//   const pose = player.step(dt, input, dyn, simTime);
+//   roomSim.step(dt, player.getBox(box));
+//   player.resolveContacts(dyn);   // settle against solids room_sim just moved, before publishing
 
 import { createCoyoteTimer } from '../../engine/input.js';
 
@@ -212,6 +215,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
   }
 
   // Latches onto a findLedgeGrab hit: hang spot off the wall, feet swept down so they never clip a floor.
+  // vx / vz are left alone: this tick's motion was the approach; moveLedge publishes Δp / dt from the next tick.
   function takeLedge(hit) {
     ledge = hit.ledge; ledgeX = hit.x; ledgeZ = hit.z;
     const n = ledge.normalX;
@@ -221,7 +225,13 @@ export function createPlayerSim(priors, configOverrides = {}) {
     hangZ = priors.sweepAABB2D(boxAt(hangX, top, cfg.standHeight), 0, ledgeZ - cfg.hangFeetOffset - top, dyn, sweep).z;
     topX = ledgeX - n * cfg.mantleInset; topZ = ledgeZ;
     fromX = x; fromZ = z;
-    vx = 0; vz = 0; grounded = false; crouching = false;
+    grounded = false; crouching = false;
+  }
+
+  // The exact LEDGE_CLIMB_UP path at box height h: vertical pull at hangX, then the slide over the lip at topZ.
+  function mantleClear(h) {
+    return priors.hasHeadroom(hangX, hangZ, cfg.width, topZ + h - hangZ, dyn) &&
+      priors.hasHeadroom(0.5 * (hangX + topX), topZ, Math.abs(topX - hangX) + cfg.width, h, dyn);
   }
 
   function releaseLedge(next) {
@@ -364,15 +374,18 @@ export function createPlayerSim(priors, configOverrides = {}) {
     // Buffered so a down held through CLIMB_DOWN does not instantly let go again.
     if (input.consumeBuffered('down', cfg.jumpBufferTime, simTime)) { releaseLedge(S.LEDGE_DROP); return; }
     const wantsUp = input.isDown('up') || input.isDown('jump') || moveDir === facing;
-    if (wantsUp && priors.hasHeadroom(topX, topZ, cfg.width, cfg.crouchHeight, dyn)) {
-      consumeJump();
-      setState(S.LEDGE_CLIMB_UP);
-      events.push('ledge_climb');
-    }
+    if (!wantsUp) return;
+    // Height is chosen before moving, so the box never sweeps through a low ceiling over the lip.
+    const stand = mantleClear(cfg.standHeight);
+    if (!stand && !mantleClear(cfg.crouchHeight)) return;
+    crouching = !stand;
+    consumeJump();
+    setState(S.LEDGE_CLIMB_UP);
+    events.push('ledge_climb');
   }
 
   function finishClimbUp() {
-    x = topX; z = topZ;
+    x = topX; z = topZ; vx = 0; vz = 0;
     ledge = null;
     grounded = true;
     crouching = !canStand();
@@ -476,7 +489,9 @@ export function createPlayerSim(priors, configOverrides = {}) {
     return 0;
   }
 
+  // Scripted (kinematic) move; velocity is the real per-tick displacement.
   function moveLedge() {
+    const x0 = x, z0 = z;
     const u = climbProgress();
     if (state === S.LEDGE_GRAB) {
       const t = smooth(Math.min(1, stateTime / cfg.ledgeGrabDuration));
@@ -490,7 +505,8 @@ export function createPlayerSim(priors, configOverrides = {}) {
     } else {
       x = hangX; z = hangZ;
     }
-    vx = 0; vz = 0; grounded = false;
+    vx = (x - x0) / dt; vz = (z - z0) / dt;
+    grounded = false;
   }
 
   // ─────────────────────────── output ───────────────────────────
@@ -550,8 +566,18 @@ export function createPlayerSim(priors, configOverrides = {}) {
     return writePose();
   }
 
+  // Post-room pass of the canonical tick: room_sim.step() may have moved a solid (a closing gate)
+  // into the Prince, so re-run the anti-crush guard before the tick is published.
+  function resolveContacts(dynamicState) {
+    dyn = dynamicState;
+    if (state === S.DEAD || ON_LEDGE.has(state)) return pose;
+    resolveCrush();
+    return writePose();
+  }
+
   function kill() {
     if (state === S.DEAD) return;
+    if (ON_LEDGE.has(state)) vz = 0;   // a scripted climb's rise is not carried into the fall
     ledge = null; vx = 0; crouching = false;
     setState(S.DEAD);
     writePose();
@@ -576,5 +602,5 @@ export function createPlayerSim(priors, configOverrides = {}) {
   }
 
   reset();
-  return { step, getPose: () => pose, getBox, kill, reset };
+  return { step, resolveContacts, getPose: () => pose, getBox, kill, reset };
 }

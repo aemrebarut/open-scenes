@@ -67,6 +67,7 @@ const loop = createGameLoop({
     const dyn = room.getDynamicSolidOverrides();
     const pose = player.step(dt, input, dyn, simTime);
     const roomTick = room.step(dt, player.getBox(box));
+    player.resolveContacts(dyn);
     if (roomTick.events.length) pose.events.push(...roomTick.events);
     if (roomTick.dead && pose.state !== 'DEAD') player.kill();
     lastRoomTick = roomTick;

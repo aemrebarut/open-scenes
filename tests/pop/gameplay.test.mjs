@@ -1,9 +1,10 @@
 // tests/pop/gameplay.test.mjs — node --test tests/pop/gameplay.test.mjs
 //
 // Headless playtests of the 3-room 04-pop-dungeon using the real engine stack (priors, 120 Hz game
-// loop, input manager, record/replay) plus room_sim.js and player_sim.js. Every tick of every test
-// checks the PlayerPose contract and that the Prince never overlaps a collidable solid. Geometry
-// thresholds are read from scene_priors.json, never re-typed.
+// loop, input manager, record/replay) plus room_sim.js and player_sim.js. Every published tick of
+// every test (after room_sim.step, i.e. what the renderer sees) checks the PlayerPose contract, that
+// the Prince never overlaps a collidable solid, and that scripted ledge moves report v = Δp / dt.
+// Geometry thresholds are read from scene_priors.json, never re-typed.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -15,7 +16,8 @@ import { createRoomSim } from '../../web/games/pop/room_sim.js';
 import { createPlayerSim, PLAYER_STATES, PLAYER_CONFIG } from '../../web/games/pop/player_sim.js';
 
 const PRIORS_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/scene_priors.json', import.meta.url));
-const priors = createWorldPriors(JSON.parse(readFileSync(PRIORS_PATH, 'utf8')));
+const PRIORS_JSON = readFileSync(PRIORS_PATH, 'utf8');
+const priors = createWorldPriors(JSON.parse(PRIORS_JSON));
 
 const DT = 1 / 120;
 const W = PLAYER_CONFIG.width;
@@ -38,12 +40,13 @@ const IK_KEYS = ['lFoot', 'lHand', 'rFoot', 'rHand'];
 const STATES = new Set(Object.values(PLAYER_STATES));
 const ROOM_IDS = new Set(priors.rooms.map((r) => r.id));
 const LEDGE_IDS = new Set(priors.ledges.map((l) => l.id));
+const LEDGE_STATES = new Set(['LEDGE_GRAB', 'LEDGE_HANG', 'LEDGE_CLIMB_UP', 'CLIMB_DOWN']);
 const EVENT_NAMES = new Set(['footstep', 'jump', 'land_soft', 'land_hard', 'ledge_grab', 'ledge_climb', 'crouch',
   'turn_skid', 'plate_press', 'gate_open', 'gate_close', 'gate_slam', 'tile_rattle', 'tile_fall', 'tile_break',
   'player_died', 'level_complete']);
 const scratchBox = {};
 
-function checkPose(p, player, dyn) {
+function checkPose(p, player, dyn, world = priors) {
   assert.deepEqual(Object.keys(p).sort(), POSE_KEYS);
   for (const k of ['x', 'z', 'vx', 'vz', 'stateTime', 'blendAlpha']) assert.ok(Number.isFinite(p[k]), `${k} finite`);
   assert.equal(p.y, priors.gameplayPlaneY);
@@ -60,16 +63,16 @@ function checkPose(p, player, dyn) {
   }
   assert.ok(Array.isArray(p.events));
   const b = player.getBox(scratchBox);
-  assert.ok(priors.hasHeadroom(b.x, b.z, b.width, b.height, dyn), `Prince overlaps a solid: ${fmt(p)}`);
+  assert.ok(world.hasHeadroom(b.x, b.z, b.width, b.height, dyn), `Prince overlaps a solid: ${fmt(p)}`);
 }
 
 // ───────────────────────────── world harness ─────────────────────────────
 
 // Canonical 120 Hz tick order (T6 plan §0), driven through the real fixed-timestep loop.
-function createWorld({ spawn, recorder, replayer } = {}) {
+function createWorld({ spawn, recorder, replayer, world = priors } = {}) {
   const input = createInputManager({ target: null });
-  const room = createRoomSim(priors);
-  const player = createPlayerSim(priors);
+  const room = createRoomSim(world);
+  const player = createPlayerSim(world);
   if (spawn) player.reset(spawn);
   const box = {};
   const events = [];
@@ -83,12 +86,18 @@ function createWorld({ spawn, recorder, replayer } = {}) {
       if (replayer) replayer.applyTick(tick, input);
       input.beginTick(simTime);
       if (recorder) recorder.record(tick, input.snapshot());
+      const prevX = w.pose.x, prevZ = w.pose.z, prevState = w.pose.state;
       const dyn = room.getDynamicSolidOverrides();
       const pose = player.step(dt, input, dyn, simTime);
-      checkPose(pose, player, dyn);
       const roomTick = room.step(dt, player.getBox(box));
+      player.resolveContacts(dyn);
       if (roomTick.events.length) pose.events.push(...roomTick.events);
       if (roomTick.dead && pose.state !== 'DEAD') player.kill();
+      checkPose(pose, player, dyn, world);
+      if (LEDGE_STATES.has(prevState) && LEDGE_STATES.has(pose.state)) {
+        close(pose.vx, (pose.x - prevX) / dt, 1e-9, `ledge vx = Δx/dt: ${fmt(pose)}`);
+        close(pose.vz, (pose.z - prevZ) / dt, 1e-9, `ledge vz = Δz/dt: ${fmt(pose)}`);
+      }
       for (const name of pose.events) {
         assert.ok(EVENT_NAMES.has(name), `unknown event ${name}`);
         events.push({ tick, name });
@@ -328,6 +337,78 @@ describe('Room 0 — room_01_entry', () => {
     w.until((p) => p.state === 'IDLE', 120, 'landed below');
     assert.equal(w.pose.z, 0);
   });
+
+  // Every ledge→ledge tick is also checked against Δp / dt by the world harness.
+  test('scripted ledge moves publish their real velocity: climb-up rises, climb-down lowers', () => {
+    const w = createWorld();
+    hangOnTerrace(w);
+    const extremes = (state, maxTicks) => {
+      const e = { minVx: 0, maxVx: 0, minVz: 0, maxVz: 0 };
+      w.until((p) => {
+        if (p.state !== state) return true;
+        e.minVx = Math.min(e.minVx, p.vx); e.maxVx = Math.max(e.maxVx, p.vx);
+        e.minVz = Math.min(e.minVz, p.vz); e.maxVz = Math.max(e.maxVz, p.vz);
+        return false;
+      }, maxTicks, `${state} to finish`);
+      return e;
+    };
+    w.hold('up');
+    w.tick();
+    assert.equal(w.pose.state, 'LEDGE_CLIMB_UP');
+    assert.equal(w.pose.crouching, false, 'nothing overhead: climbs standing');
+    const up = extremes('LEDGE_CLIMB_UP', 80);
+    assert.ok(up.maxVz > 3 && up.minVz >= 0, `climb-up rises: vz in [${up.minVz}, ${up.maxVz}]`);
+    assert.ok(up.maxVx > 1 && up.minVx >= 0, `mantle moves onto the terrace: vx in [${up.minVx}, ${up.maxVx}]`);
+    assert.equal(w.pose.state, 'IDLE');
+    assert.deepEqual([w.pose.vx, w.pose.vz], [0, 0], 'at rest on the terrace');
+
+    w.hold('down', 'careful');
+    w.tick();
+    assert.equal(w.pose.state, 'CLIMB_DOWN');
+    const down = extremes('CLIMB_DOWN', 60);
+    assert.ok(down.minVz < -3 && down.maxVz <= 0, `climb-down lowers: vz in [${down.minVz}, ${down.maxVz}]`);
+    assert.ok(down.minVx < -1 && down.maxVx <= 0, `slides back over the lip: vx in [${down.minVx}, ${down.maxVx}]`);
+    assert.equal(w.pose.state, 'LEDGE_HANG');
+    w.tick();
+    assert.deepEqual([w.pose.vx, w.pose.vz], [0, 0], 'hanging still');
+
+    // Killed mid-climb, the body drops instead of carrying the scripted rise into DEAD.
+    const k = createWorld();
+    hangOnTerrace(k);
+    k.hold('up');
+    k.tick(10);
+    assert.ok(k.pose.state === 'LEDGE_CLIMB_UP' && k.pose.vz > 0);
+    k.player.kill();
+    const z0 = k.pose.z;
+    k.tick();
+    assert.ok(k.pose.z <= z0, `dead body does not rise: ${fmt(k.pose)}`);
+  });
+
+  test('a crouch-only mantle under a low soffit climbs crouched, with headroom on every tick', () => {
+    // Fixture: a soffit from the terrace lip inwards, 1.25 m above the platform (crouch fits, standing does not).
+    const json = JSON.parse(PRIORS_JSON);
+    json.solids.push({ id: 'fx_soffit', roomId: lipL.roomId, min: [lipL.x, -2.5, top + 1.25],
+      max: [lipL.x + 1.5, 2.5, top + 1.5], material: 'stone_wall', collidable: true, cutaway: false });
+    const world = createWorldPriors(json);
+    const w = createWorld({ world });
+    hangOnTerrace(w);
+    w.hold('up');
+    w.tick();
+    assert.equal(w.pose.state, 'LEDGE_CLIMB_UP');
+    let climbTicks = 0;
+    w.until((p) => {
+      if (p.state !== 'LEDGE_CLIMB_UP') return true;
+      const b = w.player.getBox();
+      assert.ok(p.crouching && b.height === CROUCH, `crouch height chosen before moving under the soffit: ${fmt(p)}`);
+      assert.ok(world.hasHeadroom(b.x, b.z, b.width, b.height, w.dyn), `climb clips the soffit: ${fmt(p)}`);
+      climbTicks++;
+      return false;
+    }, 80, 'climb end');
+    assert.ok(climbTicks > 40, `${climbTicks} climb ticks checked`);
+    assert.equal(w.pose.state, 'CROUCH');
+    assert.equal(w.pose.z, top);
+    close(w.pose.x, lipL.x - lipL.normalX * PLAYER_CONFIG.mantleInset, 1e-9, 'mantled under the soffit');
+  });
 });
 
 // ───────────────────────────── Room 1 ─────────────────────────────
@@ -418,6 +499,17 @@ describe('Room 1 — room_02_gate', () => {
     const hits = priors.querySolids(b.x - HW + 1e-4, b.z + 1e-4, b.x + HW - 1e-4, b.z + b.height - 1e-4, w.dyn);
     assert.equal(hits.length, 0);
     assert.equal(w.pose.grounded, true);
+  });
+
+  test('a gate closing on a waiting Prince is resolved before the tick is published', () => {
+    const w = createWorld({ spawn: { x: plateX, z: 0, facing: 1 } });
+    w.until(() => w.it('gate_01').state === 'OPEN_HOLD', 300, 'gate open');
+    w.player.reset({ x: door.min[0] + 0.1, z: 0, facing: 1 });   // waiting under the door
+    const doorBottom = () => door.min[2] + w.dyn.r1_gate_door.dz;
+    w.until(() => doorBottom() < STAND, 1500, 'door below standing head height');
+    assert.ok(w.pose.crouching && w.pose.state === 'CROUCH', `crouched in the tick the door passed ${STAND} m: ${fmt(w.pose)}`);
+    w.until(() => doorBottom() < CROUCH, 300, 'door below crouching head height');
+    close(w.pose.x, door.min[0] - HW - 1e-3, 1e-9, `ejected in the tick the door passed ${CROUCH} m`);
   });
 
   test('reversing in RUN_LOOP enters RUN_TURN with turn_skid, skids, then runs the other way', () => {
