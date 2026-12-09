@@ -21,7 +21,8 @@ Steps:
 
 The skeleton is read from web/engine/anim_graph.js via node (single source of truth), never retyped here.
 Normal map: tangent space with +G along +v (uv v pointing down the image), which is what
-renderer_3d.js's screen-space TBN (B = dP/dv) expects; Meshy's OpenGL-style maps get G flipped.
+renderer_3d.js's screen-space TBN (B = dP/dv) expects. Meshy's maps already follow it (green correlates
+with the downward albedo gradient), so they are copied unchanged.
 """
 import argparse
 import json
@@ -37,7 +38,9 @@ import numpy as np
 from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "scenes/04-pop-dungeon/assets/meshy_prince"
+sys.path.insert(0, str(ROOT / "tools"))
+from fetch_meshy_prince import OUT as SRC, meshy_cache_problem  # noqa: E402 — stdlib-only, shared cache rule
+
 BUNDLE = ROOT / "scenes/04-pop-dungeon/bundle"
 HEIGHT = 1.75
 TEX_SIZE = 2048
@@ -295,8 +298,7 @@ def meshy_textures(info):
         raise RuntimeError("Meshy refine returned no base_color map")
     alb = resize(load_image(SRC / maps["base_color"]), TEX_SIZE)
     if "normal" in maps:
-        nrm = resize(load_image(SRC / maps["normal"]), TEX_SIZE)
-        nrm[..., 1] = 1.0 - nrm[..., 1]                   # OpenGL (+G = up the image) → +G along +v (down)
+        nrm = resize(load_image(SRC / maps["normal"]), TEX_SIZE)   # already +G along +v: no channel flips
     else:
         nrm = np.broadcast_to(np.array((0.5, 0.5, 1.0)), alb.shape).copy()
     orm = np.ones_like(alb)
@@ -613,9 +615,13 @@ def main():
     assert len(bones) == 19, f"expected 19 bones, got {len(bones)}"
 
     info = json.loads((SRC / "source.json").read_text()) if (SRC / "source.json").is_file() else {"source": "fallback", "reason": "no source.json (fetch_meshy_prince.py not run)"}
-    use_meshy = args.source == "meshy" or (args.source == "auto" and info.get("source") == "meshy")
-    if use_meshy and not (SRC / info.get("glb", "prince.glb")).is_file():
-        raise SystemExit("Meshy source requested but prince.glb is missing — run tools/fetch_meshy_prince.py")
+    problem = meshy_cache_problem(info)
+    if args.source == "meshy" and problem:
+        raise SystemExit(f"--source meshy but the Meshy cache is unusable ({problem}) — run tools/fetch_meshy_prince.py")
+    use_meshy = args.source != "fallback" and problem is None
+    if args.source == "auto" and info.get("source") == "meshy" and problem:
+        log(f"Meshy cache incomplete ({problem}); using the sculpted fallback")
+        info = {"source": "fallback", "reason": f"incomplete Meshy cache: {problem}"}
     if use_meshy:
         obj = import_meshy(SRC / info.get("glb", "prince.glb"))
         weld_and_clean(obj)

@@ -58,6 +58,33 @@ PREVIEW = {
 }
 REFINE = {"mode": "refine", "enable_pbr": True, "texture_prompt": TEXTURE_PROMPT}
 MAPS = ("base_color", "normal", "roughness", "metallic")
+REQUIRED_MAPS = ("base_color",)
+
+
+def meshy_cache_problem(info, out=OUT):
+    """None if `info` (source.json) describes a complete Meshy download in `out`, else what is missing.
+    Shared with build_pop_prince_blender.py so both sides agree on what a usable cache is."""
+    if info.get("source") != "meshy":
+        return "source is not meshy"
+    glb = out / info.get("glb", "prince.glb")
+    if not glb.is_file() or glb.stat().st_size == 0:
+        return f"{glb.name} missing"
+    maps = info.get("maps") or {}
+    for name in REQUIRED_MAPS:
+        if name not in maps:
+            return f"no {name} map"
+    for name, rel in maps.items():
+        if not (out / rel).is_file() or (out / rel).stat().st_size == 0:
+            return f"{name} map file {rel} missing"
+    return None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Authenticated calls never follow redirects: urllib would copy the Authorization header to the
+    redirect target, whatever its origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError(f"Meshy API answered HTTP {code} redirect; refusing to forward credentials")
 
 
 def api_key():
@@ -76,15 +103,16 @@ def api_key():
 class Meshy:
     def __init__(self, key):
         self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        self._opener = urllib.request.build_opener(_NoRedirect)
 
     def _call(self, url, body=None):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, headers=self._headers, method="POST" if data else "GET")
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with self._opener.open(req, timeout=60) as r:
                 return json.loads(r.read())
-        except urllib.error.HTTPError as e:   # the body is Meshy's error message, never our headers
-            raise RuntimeError(f"HTTP {e.code} from Meshy: {e.read()[:300].decode(errors='replace')}") from None
+        except urllib.error.HTTPError as e:   # status only: the body could echo the submitted credential
+            raise RuntimeError(f"Meshy API HTTP {e.code}") from None
 
     def create(self, body):
         res = self._call(API, body)
@@ -104,7 +132,7 @@ class Meshy:
             if status == "SUCCEEDED":
                 return task
             if status in ("FAILED", "CANCELED", "EXPIRED"):
-                raise RuntimeError(f"{label} task {status}: {task.get('task_error')}")
+                raise RuntimeError(f"{label} task {status}")
             if time.time() > deadline:
                 raise TimeoutError(f"{label} task still {status} at timeout")
             time.sleep(8)
@@ -146,14 +174,18 @@ def fetch(timeout, force):
     if not glb_url:
         raise RuntimeError("refine task has no glb url")
     print(f"[meshy] prince.glb {download(glb_url, OUT / 'prince.glb') / 1e6:.1f} MB")
-    maps = {}
+    maps = {}  # asset downloads are pre-signed URLs fetched without the Authorization header
     for entry in task.get("texture_urls") or out.get("texture_urls") or []:
         for name in MAPS:
             if entry.get(name) and name not in maps:
                 maps[name] = f"{name}.png"
                 print(f"[meshy] {name}.png {download(entry[name], OUT / maps[name]) / 1e6:.1f} MB")
-    return {"source": "meshy", "preview_task": tasks["preview"], "refine_task": tasks["refine"],
+    info = {"source": "meshy", "preview_task": tasks["preview"], "refine_task": tasks["refine"],
             "glb": "prince.glb", "maps": maps, "prompt": PROMPT, "texture_prompt": TEXTURE_PROMPT}
+    problem = meshy_cache_problem(info)
+    if problem:
+        raise RuntimeError(f"refine result incomplete: {problem}")
+    return info
 
 
 def main():
@@ -164,15 +196,20 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     src_path = OUT / "source.json"
 
-    if not args.force and src_path.is_file() and (OUT / "prince.glb").is_file():
+    if not args.force and src_path.is_file():
         cached = json.loads(src_path.read_text())
-        if cached.get("source") == "meshy":
+        problem = meshy_cache_problem(cached)
+        if problem is None:
             print(f"[meshy] cached: {OUT.relative_to(ROOT)}/prince.glb (refine task {cached.get('refine_task')})")
             return 0
+        if cached.get("source") == "meshy":   # tasks.json resumes the finished tasks: re-download, no re-spend
+            print(f"[meshy] cache incomplete ({problem}); re-fetching")
     try:
         info = fetch(args.timeout, args.force)
     except Exception as e:  # noqa: BLE001 — any failure means fall back, never block the pipeline
-        info = {"source": "fallback", "reason": f"{type(e).__name__}: {e}"}
+        reason = f"{type(e).__name__}: {e}"
+        key = api_key()
+        info = {"source": "fallback", "reason": reason.replace(key, "***") if key else reason}
         print(f"[meshy] FAILED → Blender sculpted fallback will be used ({info['reason']})", file=sys.stderr)
     info["fetched_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     write_json(src_path, info)
