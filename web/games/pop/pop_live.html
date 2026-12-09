@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open Scenes · Prince of Persia 3D (graybox)</title>
+<title>Open Scenes · Dungeon Run (graybox)</title>
 <style>
   html, body { margin: 0; height: 100%; background: #08080a; overflow: hidden; }
   body { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c9c4ba; }
@@ -13,125 +13,187 @@
   #hud-top { top: 14px; display: flex; gap: 10px; align-items: center; }
   #hud-keys { bottom: 14px; color: #8d877d; }
   #room { letter-spacing: 0.04em; }
-  #badge { padding: 1px 7px; border-radius: 3px; font-weight: 600; letter-spacing: 0.08em;
-           background: #2a2620; color: #e0b46a; }
-  #badge.orbit { background: #1d2530; color: #7fb4e6; }
+  .pill { padding: 1px 7px; border-radius: 3px; font-weight: 600; letter-spacing: 0.08em; }
+  #mode { background: #2a2620; color: #e0b46a; }
+  #mode.orbit { background: #1d2530; color: #7fb4e6; }
+  #state { background: #1f1f22; color: #a8a39a; }
+  #mute { pointer-events: auto; cursor: pointer; font: inherit; color: #a8a39a; background: #1f1f22;
+          border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 3px; padding: 1px 7px; }
+  #banner { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); padding: 14px 26px;
+            font-size: 16px; letter-spacing: 0.06em; color: #e8e1d4; background: rgba(14, 13, 12, 0.82);
+            border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px; pointer-events: none; }
+  #banner[hidden], #loading.done { display: none; }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #08080a; color: #8d877d; }
-  #loading.done { display: none; }
 </style>
 </head>
 <body>
 <canvas id="view" tabindex="0"></canvas>
-<div id="hud-top" class="hud"><span id="room">—</span><span id="badge">2D ROOM</span></div>
-<div id="hud-keys" class="hud">Arrows/WASD Move · Shift Careful/Grab · C Toggle 3D Camera · R Reset Camera · Drag Orbit · Right-drag Pan · Wheel Zoom</div>
+<div id="hud-top" class="hud">
+  <span id="room">—</span><span id="mode" class="pill">2D ROOM</span><span id="state" class="pill">IDLE</span>
+  <button id="mute" type="button">SOUND ON</button>
+</div>
+<div id="banner" hidden></div>
+<div id="hud-keys" class="hud">←/→ Run · Shift Careful Step · ↑/Space Jump/Climb · ↓ Crouch/Drop · C 3D Camera · O Ortho · R Reset Camera · M Mute · Enter Retry</div>
 <div id="loading">Loading dungeon…</div>
 
 <script type="module">
 import { loadWorldPriors } from '../../engine/priors.js';
 import { createGameLoop } from '../../engine/game_loop.js';
-import { createInputManager } from '../../engine/input.js';
+import { createInputManager, DEFAULT_BINDINGS } from '../../engine/input.js';
 import { createCameraRig } from '../../engine/camera_rig.js';
-import { createRenderer3D } from '../../engine/renderer_3d.js';
+import { createRenderer3D, buildUnitBoxMesh, HSKIN_STRIDE } from '../../engine/renderer_3d.js';
+import { createAnimGraph, createHumanoidSkeleton, createProceduralPopClips, HUMANOID_IK_CHAINS } from '../../engine/anim_graph.js';
+import { createRoomSim } from './room_sim.js';
+import { createPlayerSim } from './player_sim.js';
+import { createPopAudio } from './pop_audio.js';
 
 // `npm run serve` roots at web/ (and maps /scenes/), the verify-live harness roots at the repo.
-// ?priors=<url> overrides both.
-const PRIORS_URL = new URLSearchParams(location.search).get('priors')
-  ?? (location.pathname.startsWith('/web/') ? '../../../' : '../../') + 'scenes/04-pop-dungeon/scene_priors.json';
+// ?priors=<url> overrides both; soundscape.json is read from the same directory.
+const PRIORS_URL = new URL(new URLSearchParams(location.search).get('priors')
+  ?? (location.pathname.startsWith('/web/') ? '../../../' : '../../') + 'scenes/04-pop-dungeon/scene_priors.json', location.href);
+const SOUNDSCAPE_URL = new URL('soundscape.json', PRIORS_URL);
 
-// Debug dummy tuning (replaced by player_sim.js in T8).
-const RUN_SPEED = 3.2, CAREFUL_SPEED = 1.0, FLY_SPEED = 2.4;  // m/s
-const EDGE_PAD = 0.3;                                       // keep the dummy inside the corridor ends (m)
+const BINDINGS = { ...DEFAULT_BINDINGS, ortho: ['KeyO'], mute: ['KeyM'], retry: ['Enter', 'Backspace'] };
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
-const hud = { room: $('room'), badge: $('badge'), roomText: '', mode: '' };
 
-function makeIk() { return { x: 0, y: 0, z: 0, weight: 0 }; }
+// ───────────────────────── procedural mannequin (.hskin, rigid skinning) ─────────────────────────
+// One box per bone, spanning the bone's joint to its first child's joint (leaves use LEAF_TIP), all in
+// the skeleton's bind pose so anim_graph's palette (worldMat · invBindMat) drives it directly.
+const BONE_RADIUS = { hips: 0.13, spine: 0.12, chest: 0.14, neck: 0.045, head: 0.09, shoulder: 0.05,
+  upperarm: 0.05, forearm: 0.04, hand: 0.045, thigh: 0.07, shin: 0.055, foot: 0.05 };
+const LEAF_TIP = { head: [0, 0, 0.16], hand: [0, 0, -0.09], foot: [0.16, 0, -0.08] };
+const JOINT_OVERLAP = 0.03;   // pad along a bone's own axis so neighbouring boxes meet (m)
 
-function makePose(spawn, roomId) {
-  return {
-    x: spawn.x, y: spawn.y, z: spawn.z, facing: spawn.facing, vx: 0, vz: 0,
-    state: 'IDLE', stateTime: 0, prevState: 'IDLE', blendAlpha: 1,
-    grounded: true, crouching: false, ledgeId: null, roomId,
-    ikTargets: { lHand: makeIk(), rHand: makeIk(), lFoot: makeIk(), rFoot: makeIk() },
-    events: [],
-  };
+function buildMannequinHSkin(bones) {
+  const joint = [];                                   // rest world joint positions (rest rotations are identity)
+  const resolve = (i) => joint[i] ??= bones[i].restPos.map((v, k) => v + (bones[i].parent < 0 ? 0 : resolve(bones[i].parent)[k]));
+  bones.forEach((_, i) => resolve(i));
+  const unit = buildUnitBoxMesh();
+  const nvBox = unit.vertices.length / 12, niBox = unit.indices.length;
+  const nv = bones.length * nvBox, nt = bones.length * niBox / 3;
+  const buf = new ArrayBuffer(20 + nv * HSKIN_STRIDE + nt * 12);
+  const dv = new DataView(buf);
+  [...'HSKN'].forEach((c, k) => dv.setUint8(k, c.charCodeAt(0)));
+  dv.setUint32(4, 1, true); dv.setUint32(8, nv, true); dv.setUint32(12, nt, true); dv.setUint32(16, bones.length, true);
+  const idx = new Uint32Array(buf, 20 + nv * HSKIN_STRIDE, nt * 3);
+  bones.forEach((bone, b) => {
+    const base = bone.name.replace(/_[lr]$/, ''), r = BONE_RADIUS[base] ?? 0.05;
+    const child = bones.findIndex((c) => c.parent === b);
+    const a = joint[b], tip = child >= 0 ? joint[child] : a.map((v, k) => v + LEAF_TIP[base][k]);
+    const min = [], max = [];
+    for (let k = 0; k < 3; k++) {
+      const pad = Math.abs(tip[k] - a[k]) < 1e-3 ? r : JOINT_OVERLAP;
+      min[k] = Math.min(a[k], tip[k]) - pad; max[k] = Math.max(a[k], tip[k]) + pad;
+    }
+    for (let v = 0; v < nvBox; v++) {
+      const s = v * 12, o = 20 + (b * nvBox + v) * HSKIN_STRIDE;
+      for (let k = 0; k < 3; k++) {
+        dv.setFloat32(o + k * 4, min[k] + (unit.vertices[s + k] + 0.5) * (max[k] - min[k]), true);
+        dv.setFloat32(o + 12 + k * 4, unit.vertices[s + 3 + k], true);
+      }
+      dv.setFloat32(o + 24, unit.vertices[s + 6], true); dv.setFloat32(o + 28, unit.vertices[s + 7], true);
+      dv.setUint8(o + 32, b); dv.setUint8(o + 36, 255);   // joint b, weight 1
+    }
+    for (let i = 0; i < niBox; i++) idx[b * niBox + i] = b * nvBox + unit.indices[i];
+  });
+  return buf;
 }
 
-function setState(pose, next) {
-  if (pose.state === next) return;
-  pose.prevState = pose.state; pose.state = next; pose.stateTime = 0;
+async function loadMannequin(renderer, bones) {
+  const url = URL.createObjectURL(new Blob([buildMannequinHSkin(bones)]));
+  try { renderer.setCharacterMesh(await renderer.loadHSkin(url)); } finally { URL.revokeObjectURL(url); }
 }
+
+// ───────────────────────── game ─────────────────────────
 
 async function main() {
-  const priors = await loadWorldPriors(PRIORS_URL);
-  let xMin = Infinity, xMax = -Infinity, zMin = Infinity, zMax = -Infinity;
-  for (const r of priors.rooms) {
-    xMin = Math.min(xMin, r.bounds.min[0]); xMax = Math.max(xMax, r.bounds.max[0]);
-    zMin = Math.min(zMin, r.bounds.min[2]); zMax = Math.max(zMax, r.bounds.max[2]);
-  }
+  const [priors, soundscape] = await Promise.all([
+    loadWorldPriors(PRIORS_URL.href),
+    fetch(SOUNDSCAPE_URL).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} loading ${SOUNDSCAPE_URL}`); return r.json(); }),
+  ]);
 
   let gpuErrors = 0;
   const renderer = await createRenderer3D({ canvas, priors, onError: () => { gpuErrors++; } });
+  const skeleton = createHumanoidSkeleton();
+  await loadMannequin(renderer, skeleton.bones);
+  const animGraph = createAnimGraph({ skeleton, clips: createProceduralPopClips(skeleton), ikChains: HUMANOID_IK_CHAINS });
+  const skinMatrices = new Float32Array(animGraph.boneCount * 16);
+
   const cameraRig = createCameraRig({ priors, aspect: innerWidth / Math.max(1, innerHeight) });
   cameraRig.attachPointerControls(canvas);
-  const input = createInputManager({ target: window });
+  const input = createInputManager({ bindings: BINDINGS, target: window });
+  const roomSim = createRoomSim(priors);
+  const playerSim = createPlayerSim(priors);
+  const audio = createPopAudio({ priors, soundscape });
+  const pose = playerSim.getPose();
+  const box = {};
+  const audioPose = { x: 0, y: 0, z: 0, events: [] };   // events accumulated since the last rendered frame
+  let levelComplete = false, audioUnlocked = false;
 
-  const pose = makePose(priors.spawn, priors.spawn.roomId);
-  const renderPose = makePose(priors.spawn, priors.spawn.roomId);
-  const prev = { x: pose.x, z: pose.z };
+  // Browsers only start audio from a user gesture.
+  const unlockAudio = () => {
+    removeEventListener('keydown', unlockAudio); removeEventListener('pointerdown', unlockAudio);
+    audio.unlock().then((ok) => { audioUnlocked = ok; });
+  };
+  addEventListener('keydown', unlockAudio); addEventListener('pointerdown', unlockAudio);
+  const toggleMute = () => audio.setMuted(!audio.isMuted());
+  $('mute').addEventListener('click', (e) => { toggleMute(); e.currentTarget.blur(); canvas.focus(); });
 
-  function syncRoom() {
-    pose.roomId = priors.getRoomAt(pose.x, pose.z).id;
+  function reset() {
+    playerSim.reset();
+    roomSim.reset();
+    levelComplete = false;
+    audioPose.events.length = 0;
     cameraRig.update(0, pose);
-  }
-
-  function setPlayerPos(x, z = pose.z) {
-    pose.x = prev.x = Math.min(xMax - EDGE_PAD, Math.max(xMin + EDGE_PAD, x));
-    pose.z = prev.z = Math.min(zMax, Math.max(zMin, z));
-    syncRoom();
-    return { x: pose.x, z: pose.z, roomId: pose.roomId };
   }
 
   function step(dt, tick) {
     const simTime = tick * dt;
     input.beginTick(simTime);
     if (input.wasJustPressed('cameraToggle')) cameraRig.toggleFreeOrbit();
+    if (input.wasJustPressed('ortho')) cameraRig.setProjection2D(cameraRig.getState().projection2d === 'ortho' ? 'perspective' : 'ortho');
     if (input.wasJustPressed('cameraReset')) cameraRig.resetToRoom(pose.roomId);
+    if (input.wasJustPressed('mute')) toggleMute();
+    if (input.wasJustPressed('retry') && (pose.state === 'DEAD' || levelComplete)) { reset(); return; }
 
-    prev.x = pose.x; prev.z = pose.z;
-    const dir = (input.isDown('right') ? 1 : 0) - (input.isDown('left') ? 1 : 0);
-    const fly = (input.isDown('up') ? 1 : 0) - (input.isDown('down') ? 1 : 0);
-    const careful = input.isDown('careful');
-    pose.vx = dir * (careful ? CAREFUL_SPEED : RUN_SPEED);
-    pose.vz = fly * FLY_SPEED;
-    if (dir) pose.facing = dir;
-    pose.x = Math.min(xMax - EDGE_PAD, Math.max(xMin + EDGE_PAD, pose.x + pose.vx * dt));
-    pose.z = Math.min(zMax, Math.max(zMin, pose.z + pose.vz * dt));
-    pose.grounded = pose.z <= 0;
-    setState(pose, dir ? (careful ? 'STEP' : 'RUN') : 'IDLE');
-    pose.stateTime += dt;
-    pose.roomId = priors.getRoomAt(pose.x, pose.z).id;
+    // Canonical tick order (tests/pop/gameplay.test.mjs).
+    const dyn = roomSim.getDynamicSolidOverrides();
+    playerSim.step(dt, input, dyn, simTime);
+    const roomTick = roomSim.step(dt, playerSim.getBox(box));
+    playerSim.resolveContacts(roomSim.getDynamicSolidOverrides());
+    if (roomTick.events.length) pose.events.push(...roomTick.events);
+    if (roomTick.dead && pose.state !== 'DEAD') playerSim.kill();
+    levelComplete = roomTick.levelComplete;
+
+    if (pose.events.length) audioPose.events.push(...pose.events);
     cameraRig.update(dt, pose);
   }
 
+  const hud = { room: $('room'), mode: $('mode'), state: $('state'), mute: $('mute'), banner: $('banner'), last: {} };
+  const setText = (key, el, text) => { if (hud.last[key] !== text) el.textContent = hud.last[key] = text; };
+
   function updateHud(cam) {
-    const roomText = priors.getRoomById(cam.roomId)?.name ?? cam.roomId;
-    if (roomText !== hud.roomText) hud.room.textContent = hud.roomText = roomText;
-    if (cam.mode !== hud.mode) {
-      hud.mode = cam.mode;
-      const orbit = cam.mode === 'free_orbit';
-      hud.badge.textContent = orbit ? '3D ORBIT' : '2D ROOM';
-      hud.badge.classList.toggle('orbit', orbit);
-    }
+    setText('room', hud.room, priors.getRoomById(cam.roomId)?.name ?? cam.roomId);
+    const orbit = cam.mode === 'free_orbit';
+    setText('mode', hud.mode, orbit ? '3D ORBIT' : cam.projection2d === 'ortho' ? '2D ORTHO' : '2D ROOM');
+    hud.mode.classList.toggle('orbit', orbit);
+    setText('state', hud.state, pose.state);
+    setText('mute', hud.mute, audio.isMuted() ? 'MUTED' : 'SOUND ON');
+    const banner = pose.state === 'DEAD' ? 'Fallen — Press Enter to Retry'
+      : levelComplete ? 'Dungeon Escaped — Press Enter to Replay' : '';
+    setText('banner', hud.banner, banner);
+    hud.banner.hidden = !banner;
   }
 
-  function draw(alpha) {
-    Object.assign(renderPose, pose);
-    renderPose.x = prev.x + (pose.x - prev.x) * alpha;
-    renderPose.z = prev.z + (pose.z - prev.z) * alpha;
+  function draw() {
     const cameraState = cameraRig.getState();
-    renderer.render({ cameraState, playerPose: renderPose, simTime: loop.getSimTime() });
+    animGraph.evaluate(pose, skinMatrices);
+    renderer.render({ cameraState, playerPose: pose, dynamicSolids: roomSim.getDynamicSolidOverrides(), skinMatrices, simTime: loop.getSimTime() });
+    audioPose.x = pose.x; audioPose.y = pose.y; audioPose.z = pose.z;
+    audio.update(cameraState, audioPose);
+    audioPose.events.length = 0;
     updateHud(cameraState);
   }
 
@@ -146,20 +208,34 @@ async function main() {
   resize();
 
   const loop = createGameLoop({ onStep: step, onRender: draw });
-  syncRoom();
+  reset();
   loop.start();
   canvas.focus();
 
+  // Verification hook. For fully deterministic scripts: loop.setPaused(true) (rendering continues),
+  // then drive with setAction() + stepTicks(n).
   window.__popDebug = {
-    cameraRig, renderer, input, loop, priors,
-    setPlayerPos,
-    getState: () => {
+    cameraRig, playerSim, roomSim, animGraph, input, loop, renderer, priors, audio,
+    reset,
+    setAction: (action, pressed) => input.setAction(action, pressed),
+    stepTicks(n = 1) {
+      for (let i = 0; i < n; i++) loop.stepOnce();
+      draw();
+      return window.__popDebug.getState();
+    },
+    getState() {
       const c = cameraRig.getState();
       return {
         tick: loop.getTick(),
         gpuErrors,
-        pose: { x: pose.x, z: pose.z, facing: pose.facing, state: pose.state, roomId: pose.roomId },
-        camera: { mode: c.mode, roomId: c.roomId, cutawayFrontWall: c.cutawayFrontWall, eye: [...c.eye], target: [...c.target] },
+        levelComplete,
+        pose: {
+          x: pose.x, z: pose.z, vx: pose.vx, vz: pose.vz, facing: pose.facing, state: pose.state, roomId: pose.roomId,
+          grounded: pose.grounded, crouching: pose.crouching, ledgeId: pose.ledgeId,
+        },
+        interactables: Object.fromEntries([...roomSim.getInteractableStates()].map(([id, s]) => [id, { ...s }])),
+        camera: { mode: c.mode, projection2d: c.projection2d, roomId: c.roomId, cutawayFrontWall: c.cutawayFrontWall, eye: [...c.eye], target: [...c.target] },
+        audio: { unlocked: audioUnlocked, muted: audio.isMuted() },
         stats: renderer.getStats(),
       };
     },
