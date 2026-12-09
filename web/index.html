@@ -230,7 +230,7 @@ const isDirect = q.has('bare') || q.has('embed') || q.has('at') || q.has('carrie
 
 if (isDirect) {
   // Direct single-window stream mode (100% backward compatible with capture_all.mjs & headless automation)
-  import('./stream.js?v=20261208c');
+  import('./stream.js?v=20261208d');
 } else {
   // Persistent Broadcast Receiver Shell — bottom bar stays 100% locked across channel switches!
   document.body.classList.add('shell-mode', 'shell-loading');
@@ -246,7 +246,10 @@ if (isDirect) {
   const hasExplicitScene = !!q.get('scene');
   const initScene = q.get('scene') || (hasWebGpu ? '03-forest-house' : '02a-night-laundry');
   let activeCh = CHANNELS.find((c) => c.id === initScene) || CHANNELS[0];
-  let ipStreamOn = q.get('ip') !== '0';
+  const isMobileBrowser = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+    || (window.matchMedia?.('(pointer: coarse)')?.matches && window.innerWidth <= 900);
+  const defaultIpStream = isMobileBrowser; // Desktop defaults to HD (60 fps crisp); mobile stays on CAM
+  let ipStreamOn = q.has('ip') ? (q.get('ip') !== '0') : defaultIpStream;
   let audioMuted = q.get('mute') === '1';
   let audioState = audioMuted ? 'off' : 'armed';
   let debugOpen = q.has('debug') || q.has('controls') || q.has('admin');
@@ -304,7 +307,7 @@ if (isDirect) {
   function updateBrowserUrl() {
     const u = new URL(location.href);
     u.searchParams.set('scene', activeCh.id);
-    if (!ipStreamOn) u.searchParams.set('ip', '0'); else u.searchParams.delete('ip');
+    if (ipStreamOn !== defaultIpStream) u.searchParams.set('ip', ipStreamOn ? '1' : '0'); else u.searchParams.delete('ip');
     if (debugOpen) u.searchParams.set('debug', '1'); else u.searchParams.delete('debug');
     if (audioMuted) u.searchParams.set('mute', '1'); else u.searchParams.delete('mute');
     history.replaceState(null, '', u.pathname + u.search);
@@ -319,7 +322,7 @@ if (isDirect) {
   function buildChildSrc(ch, { autoDefault = false } = {}) {
     const u = new URL(ch.src, location.href);
     u.searchParams.set('embed', '1');
-    u.searchParams.set('v', '20261208c');
+    u.searchParams.set('v', '20261208d');
     u.searchParams.set('ip', ipStreamOn ? '1' : '0');
     if (autoDefault) u.searchParams.set('auto', '1');
     if (debugOpen) u.searchParams.set('debug', '1');

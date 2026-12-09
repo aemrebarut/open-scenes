@@ -94,7 +94,11 @@ const ipProfile = {
   mountShake: 1.0,
   barrelK: bundle.stream?.camera?.barrel_k ?? (isNightDry ? 0.0085 : 0.0095),
 };
-const wantIpDefault = !(params.get('ip') === '0' || params.get('camRealism') === '0');
+const isMobileStream = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+  || (window.matchMedia?.('(pointer: coarse)')?.matches && window.innerWidth <= 900);
+const wantIpDefault = params.has('ip')
+  ? (params.get('ip') !== '0')
+  : (params.has('camRealism') ? (params.get('camRealism') !== '0') : isMobileStream);
 const camDefaults = {
   iso: bundle.stream?.camera?.iso ?? 1.0,
   chroma: 1.0,

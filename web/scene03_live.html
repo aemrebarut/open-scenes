@@ -13194,7 +13194,9 @@ struct PilotHIn {
     shutterDeg: 150, cloud: 0.74, sunAzDeg: 16, gi: 1.15, soft: 1.10, canopyShade: 1.00, wind: 3.4,
     wet: 1.00, pud: 1.05, mist: 0.95, ghost: 0,
     drone: false, squall: false,
-    ipStream: !(urlQ.get("ip") === "0" || urlQ.get("camRealism") === "0"),
+    ipStream: urlQ.has("ip")
+      ? (urlQ.get("ip") !== "0")
+      : (urlQ.has("camRealism") ? (urlQ.get("camRealism") !== "0") : IS_MOBILE),
     mtf3d: 1.15, glare: 1.00, tempNoise: 0.36, autoExp: 1.00, mountShake: 1.00, camfps: 25,
     sensor: true, iso: 0.90, chroma: 0.80, rowNoise: 0.35, sharp: 0.00, comp: 0.00,
     shadows: true, hex: true, hero: true, forest: true, moss: true, flora: true, jeep: true, jeepHlPower: 1.0,
