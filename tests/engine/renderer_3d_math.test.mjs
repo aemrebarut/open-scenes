@@ -373,7 +373,7 @@ describe('4. articulated dummy', () => {
 // Minimal WebGPU stand-in: any unknown method returns another stub, so only the behaviour under
 // test is modelled explicitly (device teardown, canvas/swapchain size, fetch-driven loads).
 function makeFakeGPU() {
-  const stats = { deviceDestroyed: 0, unconfigured: 0, listeners: 0 };
+  const stats = { deviceDestroyed: 0, unconfigured: 0, listeners: 0, lastInstances: null };
   const stub = (own = {}) => new Proxy(own, {
     get: (t, k) => (k in t ? t[k] : k === 'then' || typeof k === 'symbol' ? undefined : () => stub()),
   });
@@ -381,7 +381,11 @@ function makeFakeGPU() {
     features: new Set(),
     limits: { maxTextureDimension2D: 8192 },
     lost: new Promise(() => {}),
-    queue: stub(),
+    queue: stub({   // keep a copy of the last per-frame instance upload (the only MAX_INSTANCES-sized write)
+      writeBuffer: (buf, off, data, dOff = 0, size) => {
+        if (data.length === MAX_INSTANCES * 28) stats.lastInstances = data.slice(dOff, dOff + size);
+      },
+    }),
     createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
     popErrorScope: async () => null,
     addEventListener: () => { stats.listeners++; },
@@ -458,6 +462,24 @@ describe('5. createRenderer3D lifecycle on a fake WebGPU device (review regressi
     r.setRoomMeshes([{ mesh }, { mesh, modelMat: rotZ90 }, { mesh, modelMat: scaled }]);
     r.render({ cameraState: cameraState() });
     assert.equal(r.getStats().mode, 'hmesh');
+    r.destroy();
+  });
+
+  test('#2 mutating an accepted matrix and resubmitting it as a reflection keeps the last valid draw', async () => {
+    const r = await boot();
+    const m = new Float32Array([0.8, 0, 0, 0, 0, 0.8, 0, 0, 0, 0, 0.8, 0, 4.6, 0, 0.4, 1]);
+    const drawnXScales = () => {   // column-0 x of every instance placed at the mesh's x = 4.6
+      r.render({ cameraState: cameraState() });
+      const inst = fake.stats.lastInstances, out = [];
+      for (let o = 0; o < inst.length; o += 28) if (inst[o + 12] === Math.fround(4.6)) out.push(inst[o]);
+      return out;
+    };
+    r.setRoomMeshes([{ mesh, modelMat: m }]);
+    assert.deepEqual(drawnXScales(), [Math.fround(0.8)]);
+    m[0] = -0.8;                                              // caller mutates its own matrix in place…
+    assert.deepEqual(drawnXScales(), [Math.fround(0.8)], 'accepted entries are snapshotted');
+    assert.throws(() => r.setRoomMeshes([{ mesh, modelMat: m }]), /must not mirror/);  // …and the resubmission is rejected
+    assert.deepEqual(drawnXScales(), [Math.fround(0.8)], 'rejected update preserves the last valid draw');
     r.destroy();
   });
 

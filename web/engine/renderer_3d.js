@@ -1142,7 +1142,8 @@ export async function createRenderer3D({
         // Static pipelines cull CCW back faces; a reflection would flip winding, so bake mirroring into the asset.
         if (e.modelMat && !(mat3Det(e.modelMat) >= 0)) throw new Error('renderer_3d: setRoomMeshes modelMat must not mirror (det < 0); bake reflections into the asset');
       }
-      roomMeshes = entries.slice();
+      // Snapshot entries + matrices so later caller mutations (or a rejected resubmission) can't alter the draw.
+      roomMeshes = entries.map((e) => ({ ...e, modelMat: e.modelMat ? Float32Array.from(e.modelMat) : null }));
     },
 
     // hskin from loadHSkin; materialBG from loadPBRMaterial. null reverts to the articulated dummy.
