@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Scenes · Prince of Persia 3D (graybox)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #08080a; overflow: hidden; }
+  body { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c9c4ba; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; outline: none; }
+  .hud { position: fixed; left: 14px; padding: 7px 11px; background: rgba(14, 13, 12, 0.72);
+         border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 4px; pointer-events: none; user-select: none; }
+  #hud-top { top: 14px; display: flex; gap: 10px; align-items: center; }
+  #hud-keys { bottom: 14px; color: #8d877d; }
+  #room { letter-spacing: 0.04em; }
+  #badge { padding: 1px 7px; border-radius: 3px; font-weight: 600; letter-spacing: 0.08em;
+           background: #2a2620; color: #e0b46a; }
+  #badge.orbit { background: #1d2530; color: #7fb4e6; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #08080a; color: #8d877d; }
+  #loading.done { display: none; }
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+<div id="hud-top" class="hud"><span id="room">—</span><span id="badge">2D ROOM</span></div>
+<div id="hud-keys" class="hud">Arrows/WASD Move · Shift Careful/Grab · C Toggle 3D Camera · R Reset Camera · Drag Orbit · Right-drag Pan · Wheel Zoom</div>
+<div id="loading">Loading dungeon…</div>
+
+<script type="module">
+import { loadWorldPriors } from '../../engine/priors.js';
+import { createGameLoop } from '../../engine/game_loop.js';
+import { createInputManager } from '../../engine/input.js';
+import { createCameraRig } from '../../engine/camera_rig.js';
+import { createRenderer3D } from '../../engine/renderer_3d.js';
+
+// `npm run serve` roots at web/ (and maps /scenes/), the verify-live harness roots at the repo.
+// ?priors=<url> overrides both.
+const PRIORS_URL = new URLSearchParams(location.search).get('priors')
+  ?? (location.pathname.startsWith('/web/') ? '../../../' : '../../') + 'scenes/04-pop-dungeon/scene_priors.json';
+
+// Debug dummy tuning (replaced by player_sim.js in T8).
+const RUN_SPEED = 3.2, CAREFUL_SPEED = 1.0, FLY_SPEED = 2.4;  // m/s
+const EDGE_PAD = 0.3;                                       // keep the dummy inside the corridor ends (m)
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('view');
+const hud = { room: $('room'), badge: $('badge'), roomText: '', mode: '' };
+
+function makeIk() { return { x: 0, y: 0, z: 0, weight: 0 }; }
+
+function makePose(spawn, roomId) {
+  return {
+    x: spawn.x, y: spawn.y, z: spawn.z, facing: spawn.facing, vx: 0, vz: 0,
+    state: 'IDLE', stateTime: 0, prevState: 'IDLE', blendAlpha: 1,
+    grounded: true, crouching: false, ledgeId: null, roomId,
+    ikTargets: { lHand: makeIk(), rHand: makeIk(), lFoot: makeIk(), rFoot: makeIk() },
+    events: [],
+  };
+}
+
+function setState(pose, next) {
+  if (pose.state === next) return;
+  pose.prevState = pose.state; pose.state = next; pose.stateTime = 0;
+}
+
+async function main() {
+  const priors = await loadWorldPriors(PRIORS_URL);
+  let xMin = Infinity, xMax = -Infinity, zMin = Infinity, zMax = -Infinity;
+  for (const r of priors.rooms) {
+    xMin = Math.min(xMin, r.bounds.min[0]); xMax = Math.max(xMax, r.bounds.max[0]);
+    zMin = Math.min(zMin, r.bounds.min[2]); zMax = Math.max(zMax, r.bounds.max[2]);
+  }
+
+  let gpuErrors = 0;
+  const renderer = await createRenderer3D({ canvas, priors, onError: () => { gpuErrors++; } });
+  const cameraRig = createCameraRig({ priors, aspect: innerWidth / Math.max(1, innerHeight) });
+  cameraRig.attachPointerControls(canvas);
+  const input = createInputManager({ target: window });
+
+  const pose = makePose(priors.spawn, priors.spawn.roomId);
+  const renderPose = makePose(priors.spawn, priors.spawn.roomId);
+  const prev = { x: pose.x, z: pose.z };
+
+  function syncRoom() {
+    pose.roomId = priors.getRoomAt(pose.x, pose.z).id;
+    cameraRig.update(0, pose);
+  }
+
+  function setPlayerPos(x, z = pose.z) {
+    pose.x = prev.x = Math.min(xMax - EDGE_PAD, Math.max(xMin + EDGE_PAD, x));
+    pose.z = prev.z = Math.min(zMax, Math.max(zMin, z));
+    syncRoom();
+    return { x: pose.x, z: pose.z, roomId: pose.roomId };
+  }
+
+  function step(dt, tick) {
+    const simTime = tick * dt;
+    input.beginTick(simTime);
+    if (input.wasJustPressed('cameraToggle')) cameraRig.toggleFreeOrbit();
+    if (input.wasJustPressed('cameraReset')) cameraRig.resetToRoom(pose.roomId);
+
+    prev.x = pose.x; prev.z = pose.z;
+    const dir = (input.isDown('right') ? 1 : 0) - (input.isDown('left') ? 1 : 0);
+    const fly = (input.isDown('up') ? 1 : 0) - (input.isDown('down') ? 1 : 0);
+    const careful = input.isDown('careful');
+    pose.vx = dir * (careful ? CAREFUL_SPEED : RUN_SPEED);
+    pose.vz = fly * FLY_SPEED;
+    if (dir) pose.facing = dir;
+    pose.x = Math.min(xMax - EDGE_PAD, Math.max(xMin + EDGE_PAD, pose.x + pose.vx * dt));
+    pose.z = Math.min(zMax, Math.max(zMin, pose.z + pose.vz * dt));
+    pose.grounded = pose.z <= 0;
+    setState(pose, dir ? (careful ? 'STEP' : 'RUN') : 'IDLE');
+    pose.stateTime += dt;
+    pose.roomId = priors.getRoomAt(pose.x, pose.z).id;
+    cameraRig.update(dt, pose);
+  }
+
+  function updateHud(cam) {
+    const roomText = priors.getRoomById(cam.roomId)?.name ?? cam.roomId;
+    if (roomText !== hud.roomText) hud.room.textContent = hud.roomText = roomText;
+    if (cam.mode !== hud.mode) {
+      hud.mode = cam.mode;
+      const orbit = cam.mode === 'free_orbit';
+      hud.badge.textContent = orbit ? '3D ORBIT' : '2D ROOM';
+      hud.badge.classList.toggle('orbit', orbit);
+    }
+  }
+
+  function draw(alpha) {
+    Object.assign(renderPose, pose);
+    renderPose.x = prev.x + (pose.x - prev.x) * alpha;
+    renderPose.z = prev.z + (pose.z - prev.z) * alpha;
+    const cameraState = cameraRig.getState();
+    renderer.render({ cameraState, playerPose: renderPose, simTime: loop.getSimTime() });
+    updateHud(cameraState);
+  }
+
+  function resize() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+    const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    renderer.resize(w, h);
+    cameraRig.setAspect(w / h);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  const loop = createGameLoop({ onStep: step, onRender: draw });
+  syncRoom();
+  loop.start();
+  canvas.focus();
+
+  window.__popDebug = {
+    cameraRig, renderer, input, loop, priors,
+    setPlayerPos,
+    getState: () => {
+      const c = cameraRig.getState();
+      return {
+        tick: loop.getTick(),
+        gpuErrors,
+        pose: { x: pose.x, z: pose.z, facing: pose.facing, state: pose.state, roomId: pose.roomId },
+        camera: { mode: c.mode, roomId: c.roomId, cutawayFrontWall: c.cutawayFrontWall, eye: [...c.eye], target: [...c.target] },
+        stats: renderer.getStats(),
+      };
+    },
+  };
+
+  $('loading').classList.add('done');
+  document.body.dataset.state = 'live';
+}
+
+main().catch((err) => {
+  console.error('[pop_live]', err);
+  $('loading').textContent = `Failed to start: ${err.message}`;
+});
+</script>
+</body>
+</html>
