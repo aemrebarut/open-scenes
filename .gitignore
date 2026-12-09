@@ -86,3 +86,4 @@ scenes/03-forest-house/botany_v2/*.mp4
 showcase/out/
 deploy/.r2_uploaded_cache.json
 tools/vgm-builder/vgm-builder
+.dagr/
