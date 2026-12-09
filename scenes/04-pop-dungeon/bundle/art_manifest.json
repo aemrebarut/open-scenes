@@ -1,0 +1,400 @@
+{
+  "schemaVersion": 1,
+  "sceneId": "04-pop-dungeon",
+  "generator": "tools/build_priors_blender.py",
+  "blender": "5.3.1",
+  "priors": "scene_priors.json",
+  "priorsSha256": "3513532bf03fb0aaf84ec40d9d48a43b6205a09a901f39f017ca2fd4f5adadc1",
+  "format": {
+    "hmesh": "HMSH v1: 16 B header, 48 B vertices (pos3 nrm3 uv2 extra4=[styleId, ao, wear, 1]), u32 CCW indices",
+    "uv": "world metres / material.tileMeters, box-projected, per-stone offset",
+    "alb": "sRGB",
+    "nrm": "OpenGL +Y tangent space",
+    "orm": "R=AO G=Roughness B=Metallic"
+  },
+  "torchSconces": true,
+  "materials": {
+    "iron_gate": {
+      "alb": "mat_iron_gate_alb.jpg",
+      "nrm": "mat_iron_gate_nrm.jpg",
+      "orm": "mat_iron_gate_orm.jpg",
+      "source": "polyhaven:rusty_metal_sheet@1k",
+      "license": "CC0 (polyhaven.com)",
+      "tileMeters": 1.2,
+      "size": [
+        1024,
+        1024
+      ],
+      "styleId": 5
+    },
+    "iron_spikes": {
+      "alb": "mat_iron_spikes_alb.jpg",
+      "nrm": "mat_iron_spikes_nrm.jpg",
+      "orm": "mat_iron_spikes_orm.jpg",
+      "source": "polyhaven:rusty_metal_sheet@1k",
+      "license": "CC0 (polyhaven.com)",
+      "tileMeters": 0.8,
+      "size": [
+        1024,
+        1024
+      ],
+      "styleId": 8
+    },
+    "loose_stone": {
+      "alb": "mat_loose_stone_alb.jpg",
+      "nrm": "mat_loose_stone_nrm.jpg",
+      "orm": "mat_loose_stone_orm.jpg",
+      "source": "polyhaven:rock_boulder_cracked@1k",
+      "license": "CC0 (polyhaven.com)",
+      "tileMeters": 1.39,
+      "size": [
+        1024,
+        1024
+      ],
+      "styleId": 6
+    },
+    "pressure_plate": {
+      "alb": "mat_pressure_plate_alb.jpg",
+      "nrm": "mat_pressure_plate_nrm.jpg",
+      "orm": "mat_pressure_plate_orm.jpg",
+      "source": "polyhaven:rusty_metal_sheet@1k",
+      "license": "CC0 (polyhaven.com)",
+      "tileMeters": 1.0,
+      "size": [
+        1024,
+        1024
+      ],
+      "styleId": 7
+    },
+    "stone_floor": {
+      "alb": "mat_stone_floor_alb.jpg",
+      "nrm": "mat_stone_floor_nrm.jpg",
+      "orm": "mat_stone_floor_orm.jpg",
+      "source": "polyhaven:sandstone_cracks@1k",
+      "license": "CC0 (polyhaven.com)",
+      "tileMeters": 2.0,
+      "size": [
+        1024,
+        1024
+      ],
+      "styleId": 1
+    },
+    "stone_pillar": {
+      "alb": "mat_stone_pillar_alb.jpg",
+      "nrm": "mat_stone_pillar_nrm.jpg",
+      "orm": "mat_stone_pillar_orm.jpg",
+      "source": "polyhaven:worn_rock_natural_01@1k",
+      "license": "CC0 (polyhaven.com)",
+      "tileMeters": 2.0,
+      "size": [
+        1024,
+        1024
+      ],
+      "styleId": 3
+    },
+    "stone_wall": {
+      "alb": "mat_stone_wall_alb.jpg",
+      "nrm": "mat_stone_wall_nrm.jpg",
+      "orm": "mat_stone_wall_orm.jpg",
+      "source": "polyhaven:rock_surface@1k",
+      "license": "CC0 (polyhaven.com)",
+      "tileMeters": 2.0,
+      "size": [
+        1024,
+        1024
+      ],
+      "styleId": 2
+    },
+    "wood_lintel": {
+      "alb": "mat_wood_lintel_alb.jpg",
+      "nrm": "mat_wood_lintel_nrm.jpg",
+      "orm": "mat_wood_lintel_orm.jpg",
+      "source": "polyhaven:rough_wood@1k",
+      "license": "CC0 (polyhaven.com)",
+      "tileMeters": 1.0,
+      "size": [
+        1024,
+        1024
+      ],
+      "styleId": 4
+    }
+  },
+  "meshes": [
+    {
+      "id": "dungeon_cutaway_stone_pillar",
+      "file": "dungeon_cutaway_stone_pillar.hmesh",
+      "material": "stone_pillar",
+      "cutaway": true,
+      "dynamic": false,
+      "solidId": null,
+      "interactableId": null,
+      "nv": 1536,
+      "nt": 960,
+      "bounds": {
+        "min": [
+          11.699999809265137,
+          -2.5,
+          0.0
+        ],
+        "max": [
+          24.299999237060547,
+          -1.5,
+          3.4000000953674316
+        ]
+      }
+    },
+    {
+      "id": "dungeon_cutaway_stone_wall",
+      "file": "dungeon_cutaway_stone_wall.hmesh",
+      "material": "stone_wall",
+      "cutaway": true,
+      "dynamic": false,
+      "solidId": null,
+      "interactableId": null,
+      "nv": 57098,
+      "nt": 26172,
+      "bounds": {
+        "min": [
+          0.0,
+          -2.9000000953674316,
+          -3.5
+        ],
+        "max": [
+          36.0,
+          -2.5,
+          5.5
+        ]
+      }
+    },
+    {
+      "id": "dungeon_static_iron_gate",
+      "file": "dungeon_static_iron_gate.hmesh",
+      "material": "iron_gate",
+      "cutaway": false,
+      "dynamic": false,
+      "solidId": null,
+      "interactableId": null,
+      "nv": 6820,
+      "nt": 3900,
+      "bounds": {
+        "min": [
+          2.9314401149749756,
+          -1.2799999713897705,
+          0.5
+        ],
+        "max": [
+          34.4900016784668,
+          2.5333800315856934,
+          2.4700000286102295
+        ]
+      }
+    },
+    {
+      "id": "dungeon_static_iron_spikes",
+      "file": "dungeon_static_iron_spikes.hmesh",
+      "material": "iron_spikes",
+      "cutaway": false,
+      "dynamic": false,
+      "solidId": null,
+      "interactableId": null,
+      "nv": 4488,
+      "nt": 2618,
+      "bounds": {
+        "min": [
+          27.264999389648438,
+          -1.1259100437164307,
+          -2.940000057220459
+        ],
+        "max": [
+          30.53499984741211,
+          1.1804499626159668,
+          -2.6500000953674316
+        ]
+      }
+    },
+    {
+      "id": "dungeon_static_stone_floor",
+      "file": "dungeon_static_stone_floor.hmesh",
+      "material": "stone_floor",
+      "cutaway": false,
+      "dynamic": false,
+      "solidId": null,
+      "interactableId": null,
+      "nv": 65387,
+      "nt": 32576,
+      "bounds": {
+        "min": [
+          0.0,
+          -2.5,
+          -3.5
+        ],
+        "max": [
+          36.0,
+          2.5,
+          2.0
+        ]
+      }
+    },
+    {
+      "id": "dungeon_static_stone_pillar",
+      "file": "dungeon_static_stone_pillar.hmesh",
+      "material": "stone_pillar",
+      "cutaway": false,
+      "dynamic": false,
+      "solidId": null,
+      "interactableId": null,
+      "nv": 10005,
+      "nt": 10152,
+      "bounds": {
+        "min": [
+          3.5999999046325684,
+          1.5,
+          0.0
+        ],
+        "max": [
+          34.79999923706055,
+          2.5,
+          5.5
+        ]
+      }
+    },
+    {
+      "id": "dungeon_static_stone_wall",
+      "file": "dungeon_static_stone_wall.hmesh",
+      "material": "stone_wall",
+      "cutaway": false,
+      "dynamic": false,
+      "solidId": null,
+      "interactableId": null,
+      "nv": 117106,
+      "nt": 57646,
+      "bounds": {
+        "min": [
+          -0.5,
+          -2.5,
+          -3.5
+        ],
+        "max": [
+          36.5,
+          2.9000000953674316,
+          6.0
+        ]
+      }
+    },
+    {
+      "id": "dungeon_static_wood_lintel",
+      "file": "dungeon_static_wood_lintel.hmesh",
+      "material": "wood_lintel",
+      "cutaway": false,
+      "dynamic": false,
+      "solidId": null,
+      "interactableId": null,
+      "nv": 890,
+      "nt": 588,
+      "bounds": {
+        "min": [
+          17.422000885009766,
+          -2.5,
+          0.0
+        ],
+        "max": [
+          34.5099983215332,
+          2.5,
+          2.9048500061035156
+        ]
+      }
+    },
+    {
+      "id": "prop_gate_01",
+      "file": "prop_gate_01.hmesh",
+      "material": "iron_gate",
+      "cutaway": false,
+      "dynamic": true,
+      "solidId": "r1_gate_door",
+      "interactableId": "gate_01",
+      "nv": 7392,
+      "nt": 3592,
+      "bounds": {
+        "min": [
+          21.440000534057617,
+          -1.2000000476837158,
+          0.0
+        ],
+        "max": [
+          21.559999465942383,
+          1.2000000476837158,
+          2.5
+        ]
+      }
+    },
+    {
+      "id": "prop_loose_tile_01",
+      "file": "prop_loose_tile_01.hmesh",
+      "material": "loose_stone",
+      "cutaway": false,
+      "dynamic": true,
+      "solidId": "r2_loose_tile_1",
+      "interactableId": "loose_tile_01",
+      "nv": 1057,
+      "nt": 1066,
+      "bounds": {
+        "min": [
+          27.0,
+          -1.399999976158142,
+          -0.3479999899864197
+        ],
+        "max": [
+          28.200000762939453,
+          1.399999976158142,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "prop_loose_tile_02",
+      "file": "prop_loose_tile_02.hmesh",
+      "material": "loose_stone",
+      "cutaway": false,
+      "dynamic": true,
+      "solidId": "r2_loose_tile_2",
+      "interactableId": "loose_tile_02",
+      "nv": 1062,
+      "nt": 1068,
+      "bounds": {
+        "min": [
+          28.200000762939453,
+          -1.399999976158142,
+          -0.3479999899864197
+        ],
+        "max": [
+          29.399999618530273,
+          1.399999976158142,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "prop_plate_01",
+      "file": "prop_plate_01.hmesh",
+      "material": "pressure_plate",
+      "cutaway": false,
+      "dynamic": true,
+      "solidId": "r1_plate_slab",
+      "interactableId": "plate_01",
+      "nv": 808,
+      "nt": 472,
+      "bounds": {
+        "min": [
+          14.600000381469727,
+          -0.800000011920929,
+          0.0
+        ],
+        "max": [
+          15.800000190734863,
+          0.800000011920929,
+          0.05000000074505806
+        ]
+      }
+    }
+  ]
+}
