@@ -108,9 +108,9 @@
   ],
   "torches": [
     { "id": "torch_r0_1", "roomId": "room_01_entry", "pos": [3.0, 2.2, 2.6],  "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
-    { "id": "torch_r0_2", "roomId": "room_01_entry", "pos": [10.6, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
+    { "id": "torch_r0_2", "roomId": "room_01_entry", "pos": [10.5, 1.65, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
     { "id": "torch_r1_1", "roomId": "room_02_gate",  "pos": [14.2, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
-    { "id": "torch_r1_2", "roomId": "room_02_gate",  "pos": [20.2, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
+    { "id": "torch_r1_2", "roomId": "room_02_gate",  "pos": [20.1, 1.65, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
     { "id": "torch_r2_1", "roomId": "room_03_chasm", "pos": [25.6, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 },
     { "id": "torch_r2_2", "roomId": "room_03_chasm", "pos": [32.6, 2.2, 2.6], "color": [1.0, 0.62, 0.24], "intensity": 6.0, "radius": 7.5 }
   ]

@@ -20,6 +20,9 @@ const GROUND_EPS = 1e-4;
 const HANG_NEAR = 0.05, HANG_FAR = 0.50, HANG_BELOW = 1.20, HANG_ABOVE = 0.20;
 const CLIMB_NEAR = 0.05, CLIMB_FAR = 0.55, CLIMB_MIN_Z = 0.02, CLIMB_MAX_Z = 0.95;
 
+// Per-`out`-array record pools so querySolids reuses hit records even after `out` is truncated.
+const HIT_POOLS = new WeakMap();
+
 const KINDS = new Set(['pressure_plate', 'gate', 'loose_tile', 'spikes', 'exit_door']);
 
 // ───────────────────────────── Validation ─────────────────────────────
@@ -241,10 +244,10 @@ class WorldPriors {
     // Plane solids: intersect the gameplay plane in Y and are collidable or driven by an interactable.
     const py = raw.gameplayPlaneY;
     const driven = new Set(raw.interactables.map((i) => i.solidId).filter(Boolean));
-    this._entryById = new Map(raw.solids.map((s) => [s.id, planeEntry(s)]));
     this._planeSolids = raw.solids
       .filter((s) => s.min[1] <= py && s.max[1] >= py && (s.collidable || driven.has(s.id)))
-      .map((s) => this._entryById.get(s.id));
+      .map(planeEntry);
+    this._planeById = new Map(this._planeSolids.map((e) => [e.id, e]));
 
     this._triggers = raw.interactables
       .filter((i) => i.triggerBounds)
@@ -277,11 +280,14 @@ class WorldPriors {
   /** Collidable plane solids strictly overlapping the (X, Z) rect. Flush contact is not overlap. */
   querySolids(minX, minZ, maxX, maxZ, dynamicState, out = []) {
     const b = this._b;
+    let pool = HIT_POOLS.get(out);
+    if (!pool) HIT_POOLS.set(out, (pool = []));
     let n = 0;
     for (const e of this._planeSolids) {
       if (!activeBounds(e, dynamicState, b)) continue;
       if (b.maxX > minX && b.minX < maxX && b.maxZ > minZ && b.minZ < maxZ) {
-        const r = out[n] || (out[n] = {});
+        const r = pool[n] || (pool[n] = {});
+        out[n] = r;
         r.id = e.id; r.solid = e.solid;
         r.minX = b.minX; r.minZ = b.minZ; r.maxX = b.maxX; r.maxZ = b.maxZ;
         n++;
@@ -327,10 +333,10 @@ class WorldPriors {
         if (!activeBounds(e, dynamicState, b)) continue;
         if (!(b.maxZ > loZ && b.minZ < hiZ)) continue;
         if (dx > 0) {
-          if (b.minX >= oldMaxX - SKIN && b.minX <= oldMaxX + dx && b.minX - hw < newX) {
+          if (b.minX >= oldMaxX - SKIN && b.minX <= oldMaxX + dx && b.minX - hw <= newX) {
             newX = b.minX - hw; hitX = true; hitNormalX = -1; hitSolidIdX = e.id;
           }
-        } else if (b.maxX <= oldMinX + SKIN && b.maxX >= oldMinX + dx && b.maxX + hw > newX) {
+        } else if (b.maxX <= oldMinX + SKIN && b.maxX >= oldMinX + dx && b.maxX + hw >= newX) {
           newX = b.maxX + hw; hitX = true; hitNormalX = 1; hitSolidIdX = e.id;
         }
       }
@@ -345,10 +351,10 @@ class WorldPriors {
         if (!activeBounds(e, dynamicState, b)) continue;
         if (!(b.maxX > loX && b.minX < hiX)) continue;
         if (dz < 0) {
-          if (b.maxZ <= z0 + SKIN && b.maxZ >= z0 + dz && b.maxZ > newZ) {
+          if (b.maxZ <= z0 + SKIN && b.maxZ >= z0 + dz && b.maxZ >= newZ) {
             newZ = b.maxZ; hitZ = true; hitNormalZ = 1; grounded = true; hitCeiling = false; hitSolidIdZ = e.id;
           }
-        } else if (b.minZ >= oldMaxZ - SKIN && b.minZ <= oldMaxZ + dz && b.minZ - h < newZ) {
+        } else if (b.minZ >= oldMaxZ - SKIN && b.minZ <= oldMaxZ + dz && b.minZ - h <= newZ) {
           newZ = b.minZ - h; hitZ = true; hitNormalZ = -1; hitCeiling = true; hitSolidIdZ = e.id;
         }
       }
@@ -379,8 +385,10 @@ class WorldPriors {
   /**
    * Closest grabbable ledge edge with ledge.normalX === -facing inside the facing-oriented reachBox
    * { minForward, maxForward, minZ, maxZ } (relative to feet), with clear hang and climb-up space.
+   * Only ledges on collidable gameplay-plane solids qualify. Returns { ledge, x, z, dist } where
+   * (x, z) is the effective world grab point (parent dynamicState offset applied), or null.
    */
-  findLedgeGrab(x, z, facing, reachBox, dynamicState) {
+  findLedgeGrab(x, z, facing, reachBox, dynamicState, out) {
     const wMinX = facing > 0 ? x + reachBox.minForward : x - reachBox.maxForward;
     const wMaxX = facing > 0 ? x + reachBox.maxForward : x - reachBox.minForward;
     const wMinZ = z + reachBox.minZ;
@@ -389,12 +397,12 @@ class WorldPriors {
     const cz = 0.5 * (wMinZ + wMaxZ);
     const b = this._b;
 
-    let best = null, bestDist = Infinity;
+    let best = null, bestDist = Infinity, bestX = 0, bestZ = 0;
     for (const ledge of this.ledges) {
       const n = ledge.normalX;
       if (n !== -facing) continue;
-      const parent = this._entryById.get(ledge.solidId);
-      if (!activeBounds(parent, dynamicState, b)) continue;
+      const parent = this._planeById.get(ledge.solidId);
+      if (!parent || !activeBounds(parent, dynamicState, b)) continue;
       const lx = ledge.x + (b.minX - parent.minX);
       const lz = ledge.z + (b.minZ - parent.minZ);
       if (lx < wMinX || lx > wMaxX || lz < wMinZ || lz > wMaxZ) continue;
@@ -405,9 +413,12 @@ class WorldPriors {
       if (this._overlapsAny(Math.min(climbA, climbB), lz + CLIMB_MIN_Z, Math.max(climbA, climbB), lz + CLIMB_MAX_Z, dynamicState)) continue;
 
       const dist = Math.hypot(lx - cx, lz - cz);
-      if (dist < bestDist) { bestDist = dist; best = ledge; }
+      if (dist < bestDist) { bestDist = dist; best = ledge; bestX = lx; bestZ = lz; }
     }
-    return best ? { ledge: best, dist: bestDist } : null;
+    if (!best) return null;
+    const r = out || {};
+    r.ledge = best; r.x = bestX; r.z = bestZ; r.dist = bestDist;
+    return r;
   }
 
   /** Interactables whose triggerBounds strictly overlap the feet-center box in (X, Z). */

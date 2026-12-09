@@ -58,7 +58,7 @@ Right-handed, **Z-up, meters**, matching Blender and `scene03_live.html`:
 - All `id`s are unique per array, and every `roomId` / `solidId` / `targetId` must resolve. `validatePriors` enforces this, along with `min <= max` (strict `<` for room bounds and for collidable solids in X and Z) and spawn-inside-room.
 
 ### 4.2 Ledges — the `normalX` sign convention
-`ledge.normalX` is the **outward normal of the ledge's wall face**: `-1` means open air on `-X` with the platform top extending `+X` (a left edge), and `+1` is the mirror case (a right edge). A player grabs a ledge iff **`ledge.normalX === -pose.facing`**, i.e. they face into the wall. Storing the normal rather than a "facing" field removes a whole class of sign-flip bugs.
+`ledge.normalX` is the **outward normal of the ledge's wall face**: `-1` means open air on `-X` with the platform top extending `+X` (a left edge), and `+1` is the mirror case (a right edge). A player grabs a ledge iff **`ledge.normalX === -pose.facing`**, i.e. they face into the wall. Storing the normal rather than a "facing" field removes a whole class of sign-flip bugs. A ledge is only grabbable while its `solidId` is a collidable gameplay-plane solid (the same set collision uses), so every grab has physical support at `Y = 0`.
 
 ### 4.3 Interactables & the `dynamicState` contract
 | `kind` | Required fields |
@@ -72,7 +72,7 @@ Right-handed, **Z-up, meters**, matching Blender and `scene03_live.html`:
 The game sim owns runtime state and passes it to queries as **`dynamicState: { [solidId]: { dx?, dz?, collidable? } }`**:
 - Gate at height `h`: `{ r1_gate_door: { dz: h } }`. Fully open is `dz = liftHeight = 2.4`.
 - Falling tile: `{ r2_loose_tile_1: { dz: -fallDistance } }`. Once gone: `{ r2_loose_tile_1: { collidable: false } }`.
-- One internal helper applies the override, so `querySolids`, `sweepAABB2D`, `hasHeadroom`, `findLedgeGrab`, and `raycast2D` all agree. A ledge rides its parent solid's offset and disappears when that solid stops being collidable.
+- One internal helper applies the override, so `querySolids`, `sweepAABB2D`, `hasHeadroom`, `findLedgeGrab`, and `raycast2D` all agree. A ledge rides its parent solid's offset (`findLedgeGrab` returns the moved `x, z`; the authored ledge is never mutated) and disappears when that solid stops being collidable.
 
 ---
 
@@ -89,10 +89,10 @@ const world = await loadWorldPriors('../scenes/04-pop-dungeon/scene_priors.json'
 |---|---|
 | `getRoomById(id)`, `getSolidById(id)`, `getInteractableById(id)` | O(1) lookup, or `null` |
 | `getRoomAt(x, z)` | Half-open X first (so `x = 12` is in room 1), then inclusive (`x = 36`), then the nearest room. Never `null`. |
-| `querySolids(minX, minZ, maxX, maxZ, dyn?, out?)` | `[{ id, minX, minZ, maxX, maxZ, solid }]`. Strict overlap, so flush contact at `Z = 0` does not count. |
-| `sweepAABB2D(box, dx, dz, dyn?, out?)` | `{ x, z, hitX, hitZ, hitNormalX, hitNormalZ, grounded, hitCeiling, hitSolidId, hitSolidIdX, hitSolidIdZ }`. X sweep, then Z sweep at the resolved X, then a flush ground probe. Only faces the box starts behind (`SKIN = 1e-4`) are candidates, so there is no tunneling through 0.35 m tiles, corners slide, and standing still on `Z = 0` stays `grounded` without jitter. |
+| `querySolids(minX, minZ, maxX, maxZ, dyn?, out?)` | `[{ id, minX, minZ, maxX, maxZ, solid }]`. Strict overlap, so flush contact at `Z = 0` does not count. Hit records are pooled per `out` array and survive misses. |
+| `sweepAABB2D(box, dx, dz, dyn?, out?)` | `{ x, z, hitX, hitZ, hitNormalX, hitNormalZ, grounded, hitCeiling, hitSolidId, hitSolidIdX, hitSolidIdZ }`. X sweep, then Z sweep at the resolved X, then a flush ground probe. Only faces the box starts behind (`SKIN = 1e-4`) are candidates, so there is no tunneling through 0.35 m tiles, corners slide, a move ending exactly on a face still reports the hit, and standing still on `Z = 0` stays `grounded` without jitter. |
 | `hasHeadroom(x, z, w, h, dyn?)` | `true` iff the box (shrunk by `SKIN`) hits no collidable solid. Used for crouch → stand. |
-| `findLedgeGrab(x, z, facing, reach, dyn?)` | `{ ledge, dist } \| null`. `reach = { minForward, maxForward, minZ, maxZ }` is relative to the feet and mirrored by `facing`. A ledge needs a clear hang box (`0.05–0.50 m` on the air side, `−1.20 … +0.20 m` in Z) and a clear climb-up box (`0.05–0.55 m` on the platform side, `+0.02 … +0.95 m`). The closest ledge to the reach-box center wins. |
+| `findLedgeGrab(x, z, facing, reach, dyn?, out?)` | `{ ledge, x, z, dist } \| null`, where `(x, z)` is the effective world grab point (snap hands/body here, not to `ledge.x/z`). `reach = { minForward, maxForward, minZ, maxZ }` is relative to the feet and mirrored by `facing`. A ledge needs a clear hang box (`0.05–0.50 m` on the air side, `−1.20 … +0.20 m` in Z) and a clear climb-up box (`0.05–0.55 m` on the platform side, `+0.02 … +0.95 m`). The closest ledge to the reach-box center wins. |
 | `queryTriggers(box, out?)` | Interactables whose `triggerBounds` strictly overlap `box` in `(X, Z)` |
 | `raycast2D(ox, oz, dx, dz, maxDist, dyn?, out?)` | `{ t, x, z, normalX, normalZ, solidId } \| null`, where `t` is the distance in meters. Axis-parallel rays are NaN-free, rays leaving a flush surface don't self-hit, and an origin strictly inside a solid returns `t = 0` with a zero normal. |
 

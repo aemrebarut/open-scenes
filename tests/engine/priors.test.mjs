@@ -411,3 +411,89 @@ describe('8. validatePriors rejects malformed inputs', () => {
   test('spawn with invalid facing', () => reject((r) => { r.spawn.facing = 0; }, /facing/));
   test('torch with non-positive intensity', () => reject((r) => { r.torches[0].intensity = 0; }, /intensity/));
 });
+
+describe('9. T1R review fixes', () => {
+  test('R1: exact-endpoint wall, floor and ceiling contacts are reported as hits', () => {
+    const wall = world.sweepAABB2D(box(5, 0), 0.75, 0);       // max X lands exactly on terrace face X = 6
+    close(wall.x, 5.75);
+    assert.equal(wall.hitX, true);
+    assert.equal(wall.hitNormalX, -1);
+    assert.equal(wall.hitSolidIdX, 'r0_terrace');
+    const leftWall = world.sweepAABB2D(box(0.75, 0), -0.5, 0); // min X lands exactly on X = 0
+    assert.equal(leftWall.hitX, true);
+    assert.equal(leftWall.hitSolidIdX, 'r0_wall_left');
+    const floor = world.sweepAABB2D(box(2, 1), 0, -1);         // lands exactly on Z = 0
+    assert.equal(floor.z, 0);
+    assert.equal(floor.hitZ, true);
+    assert.equal(floor.hitNormalZ, 1);
+    assert.equal(floor.grounded, true);
+    assert.equal(floor.hitSolidId, 'r0_floor');
+    const ceil = world.sweepAABB2D(box(2, 3.25), 0, 0.5);      // head lands exactly on Z = 5.5
+    close(ceil.z, 3.75);
+    assert.equal(ceil.hitZ, true);
+    assert.equal(ceil.hitCeiling, true);
+    assert.equal(ceil.hitNormalZ, -1);
+    assert.equal(ceil.hitSolidId, 'r0_ceiling');
+  });
+
+  test('R2: a moving ledge returns its effective grab point; authored priors untouched', () => {
+    const g = world.findLedgeGrab(6.6, 0, 1, REACH, { r0_terrace: { dx: 1 } });
+    assert.equal(g?.ledge.id, 'ledge_r0_terrace_left');
+    close(g.x, 7);
+    close(g.z, 2);
+    assert.equal(g.ledge.x, 6);
+    assert.equal(world.getSolidById('r0_terrace').min[0], 6);
+    const lifted = world.findLedgeGrab(5.6, 0.5, 1, REACH, { r0_terrace: { dz: 0.5 } });
+    close(lifted.x, 6);
+    close(lifted.z, 2.5);
+    const still = world.findLedgeGrab(5.6, 0, 1, REACH);
+    close(still.x, 6);
+    close(still.z, 2);
+  });
+
+  test('R3: ledges on solids outside the gameplay plane are never grabbable', () => {
+    const raw = loadRaw();
+    raw.solids.find((s) => s.id === 'r0_terrace').min[1] = 1.5; // background platform, Y ∈ [1.5, 2.5]
+    const bg = createWorldPriors(raw);
+    const walk = bg.sweepAABB2D(box(5, 0), 1.5, 0);
+    assert.equal(walk.hitX, false);                              // no collision at Y = 0
+    assert.equal(bg.findLedgeGrab(5.6, 0, 1, REACH), null);      // so no grab either
+    assert.equal(bg.findLedgeGrab(10.0, 0, -1, REACH), null);
+  });
+
+  test('R4: querySolids keeps hit records across misses with a reused out array', () => {
+    const out = [];
+    world.querySolids(21.25, 0, 21.75, STAND, null, out);
+    const rec = out[0];
+    assert.equal(rec.id, 'r1_gate_door');
+    world.querySolids(1.75, 0, 2.25, STAND, null, out);         // miss
+    assert.equal(out.length, 0);
+    world.querySolids(21.25, 0, 21.75, STAND, null, out);
+    assert.equal(out.length, 1);
+    assert.equal(out[0], rec);                                   // same record, no new allocation
+    assert.equal(out[0].id, 'r1_gate_door');
+  });
+
+  test('R4: findLedgeGrab fills and returns a reusable out object', () => {
+    const out = {};
+    const a = world.findLedgeGrab(5.6, 0, 1, REACH, null, out);
+    assert.equal(a, out);
+    assert.equal(out.ledge.id, 'ledge_r0_terrace_left');
+    assert.equal(world.findLedgeGrab(4.0, 0, 1, REACH, null, out), null);
+    const b = world.findLedgeGrab(30.3, -1.5, 1, REACH, null, out);
+    assert.equal(b, out);
+    assert.equal(out.ledge.id, 'ledge_r2_chasm_far');
+    close(out.x, 30.8);
+  });
+
+  test('R5: no torch origin lies inside any solid', () => {
+    for (const t of world.torches) {
+      const [x, y, z] = t.pos;
+      for (const s of world.solids) {
+        const inside = x > s.min[0] && x < s.max[0] && y > s.min[1] && y < s.max[1] && z > s.min[2] && z < s.max[2];
+        assert.equal(inside, false, `${t.id} is embedded in ${s.id}`);
+      }
+      assert.equal(world.getRoomAt(x, z).id, t.roomId, `${t.id} outside its room`);
+    }
+  });
+});
