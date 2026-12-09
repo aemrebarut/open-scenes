@@ -36,6 +36,7 @@ export const MATERIAL_PALETTE = Object.freeze({
 
 const HMESH_HEADER = 16;
 const HSKIN_HEADER = 20;
+const MESH_VERSION = 1;
 const HMESH_FLOATS = HMESH_STRIDE / 4;           // 12
 const SCENE_UBO_FLOATS = SCENE_UBO_BYTES / 4;    // 124
 const INSTANCE_FLOATS = INSTANCE_STRIDE_BYTES / 4; // 28
@@ -51,10 +52,15 @@ const SHADOW_HALF_W = 9.0, SHADOW_HALF_H = 6.5, SHADOW_NEAR = 0.5, SHADOW_FAR = 
 
 // ───────────────────────────── Binary parsers ─────────────────────────────
 
-function parseMeshBuffer(buf, kind, header, stride) {
+// Shared header/size/index validation. Exporters write: magic (4 ASCII), version u32 = 1, nv, nt[, nBones].
+function parseMeshBuffer(buf, kind, magic, header, stride) {
   if (!(buf instanceof ArrayBuffer)) throw new Error(`${kind}: expected an ArrayBuffer`);
   if (buf.byteLength < header) throw new Error(`${kind}: truncated header (${buf.byteLength} < ${header} bytes)`);
   const dv = new DataView(buf);
+  const sig = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  if (sig !== magic) throw new Error(`${kind}: bad magic ${JSON.stringify(sig)} (expected "${magic}")`);
+  const ver = dv.getUint32(4, true);
+  if (ver !== MESH_VERSION) throw new Error(`${kind}: unsupported version ${ver} (expected ${MESH_VERSION})`);
   const nv = dv.getUint32(8, true), nt = dv.getUint32(12, true);
   if (nv === 0 || nt === 0) throw new Error(`${kind}: empty mesh (nv=${nv}, nt=${nt})`);
   const need = header + nv * stride + nt * 12;
@@ -68,14 +74,32 @@ function parseMeshBuffer(buf, kind, header, stride) {
 
 /** Parses a .hmesh (16 B header, 48 B vertices, u32 indices). Views share `arrayBuffer`. */
 export function parseHMeshBuffer(arrayBuffer) {
-  const { nv, nt, indices } = parseMeshBuffer(arrayBuffer, 'hmesh', HMESH_HEADER, HMESH_STRIDE);
+  const { nv, nt, indices } = parseMeshBuffer(arrayBuffer, 'hmesh', 'HMSH', HMESH_HEADER, HMESH_STRIDE);
   return { nv, nt, vertices: new Float32Array(arrayBuffer, HMESH_HEADER, nv * HMESH_FLOATS), indices };
 }
 
-/** Parses a .hskin (20 B header, 40 B vertices, u32 indices). Views share `arrayBuffer`. */
+function checkBoneCount(nBones, kind) {
+  if (!(Number.isInteger(nBones) && nBones >= 1 && nBones <= MAX_BONES)) {
+    throw new Error(`${kind}: unsupported bone count ${nBones} (expected 1..${MAX_BONES})`);
+  }
+}
+
+/**
+ * Parses a .hskin (20 B header, 40 B vertices, u32 indices). Views share `arrayBuffer`.
+ * Rejects bone counts outside 1..MAX_BONES and any weighted joint >= nBones.
+ */
 export function parseHSkinBuffer(arrayBuffer) {
-  const { dv, nv, nt, indices } = parseMeshBuffer(arrayBuffer, 'hskin', HSKIN_HEADER, HSKIN_STRIDE);
-  return { nv, nt, nBones: dv.getUint32(16, true), vertices: new Uint8Array(arrayBuffer, HSKIN_HEADER, nv * HSKIN_STRIDE), indices };
+  const { dv, nv, nt, indices } = parseMeshBuffer(arrayBuffer, 'hskin', 'HSKN', HSKIN_HEADER, HSKIN_STRIDE);
+  const nBones = dv.getUint32(16, true);
+  checkBoneCount(nBones, 'hskin');
+  const vertices = new Uint8Array(arrayBuffer, HSKIN_HEADER, nv * HSKIN_STRIDE);
+  for (let v = 0; v < nv; v++) {
+    for (let k = 0, o = v * HSKIN_STRIDE; k < 4; k++) {
+      const joint = vertices[o + 32 + k];
+      if (vertices[o + 36 + k] > 0 && joint >= nBones) throw new Error(`hskin: vertex ${v} weights joint ${joint} >= nBones ${nBones}`);
+    }
+  }
+  return { nv, nt, nBones, vertices, indices };
 }
 
 // ───────────────────────────── Procedural meshes ─────────────────────────────
@@ -634,6 +658,10 @@ const COMPRESSION_FEATURES = ['texture-compression-bc', 'texture-compression-ast
 const torchFlicker = (i, t) =>
   1.0 + 0.08 * Math.sin(t * 7.3 + i * 2.1) + 0.05 * Math.sin(t * 17.1 + i * 4.7) + 0.03 * Math.cos(t * 29.3 + i * 1.3);
 
+// det of the upper-left 3x3 of a column-major mat4: dot(c0, c1 × c2). < 0 means the transform mirrors.
+const mat3Det = (m) =>
+  m[0] * (m[5] * m[10] - m[6] * m[9]) + m[1] * (m[6] * m[8] - m[4] * m[10]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+
 const setTranslation = (m, dx, dy, dz) => { m.set(IDENTITY); m[12] = dx; m[13] = dy; m[14] = dz; return m; };
 
 /**
@@ -674,14 +702,27 @@ export async function createRenderer3D({
   msaa = msaa > 1 ? 4 : 1;
 
   const BU = GPUBufferUsage, TU = GPUTextureUsage, VIS_V = GPUShaderStage.VERTEX, VIS_F = GPUShaderStage.FRAGMENT;
-  const ownedBuffers = [];
-  const ownedTextures = [];
+  let ktx2Loader = null;
+
+  // Single teardown path (destroy() and init failure). Destroying the device we own frees every buffer,
+  // texture and pipeline; `teardown` rejects any load still awaiting work that will never finish.
+  let rejectTeardown;
+  const teardown = new Promise((_, reject) => { rejectTeardown = reject; });
+  teardown.catch(() => {});
+  const untilTeardown = (promise) => Promise.race([promise, teardown]);
+  function release() {
+    destroyed = true;
+    rejectTeardown(new Error('renderer_3d: destroyed'));
+    ktx2Loader?.terminate();
+    context.unconfigure();
+    device.removeEventListener('uncapturederror', onUncaptured);
+    device.destroy();
+  }
 
   function makeBuffer(data, usage) {
     if (destroyed) throw new Error('renderer_3d: destroyed');
     const buf = device.createBuffer({ size: data.byteLength, usage: usage | BU.COPY_DST });
     device.queue.writeBuffer(buf, 0, data);
-    ownedBuffers.push(buf);
     return buf;
   }
   const uploadMesh = (vertices, indices) =>
@@ -690,16 +731,12 @@ export async function createRenderer3D({
   function solidTexture(rgba) {
     const tex = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: tex }, new Uint8Array(rgba), { bytesPerRow: 4 }, [1, 1]);
-    ownedTextures.push(tex);
     return tex;
   }
 
   // Init failures release the device we own and reject createRenderer3D with a descriptive error.
   function failInit(msg) {
-    destroyed = true;
-    device.removeEventListener('uncapturederror', onUncaptured);
-    context.unconfigure();
-    device.destroy();
+    release();
     throw new Error(`renderer_3d: ${msg}`);
   }
   async function compile(code, label) {
@@ -718,10 +755,8 @@ export async function createRenderer3D({
   const boneInit = new Float32Array(MAX_BONES * 16);
   for (let b = 0; b < MAX_BONES; b++) boneInit.set(IDENTITY, b * 16);
   const boneBuf = makeBuffer(boneInit, BU.STORAGE);
-  ownedBuffers.push(sceneUBO, instanceBuf);
 
   const shadowTex = device.createTexture({ size: [shadowSize, shadowSize], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
-  ownedTextures.push(shadowTex);
   const shadowView = shadowTex.createView();
   const shadowSampler = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const matSampler = device.createSampler({
@@ -813,7 +848,6 @@ export async function createRenderer3D({
   const initErr = await device.popErrorScope();
   if (initErr) failInit(`init validation failed: ${initErr.message}`);
 
-  let ktx2Loader = null;
   if (ktx2ManifestUrl) {
     const at = ktx2ManifestUrl.indexOf('scenes/');
     ktx2Loader = await createKtx2Loader(device, { manifestUrl: ktx2ManifestUrl, basePrefix: at > 0 ? ktx2ManifestUrl.slice(0, at) : '' });
@@ -885,9 +919,10 @@ export async function createRenderer3D({
     const maxDim = device.limits.maxTextureDimension2D;
     w = Math.min(Math.max(1, Math.floor(w) || 1), maxDim);
     h = Math.min(Math.max(1, Math.floor(h) || 1), maxDim);
+    if (canvas.width !== w) canvas.width = w;   // restore even when attachments are reused (e.g. width set to 0)
+    if (canvas.height !== h) canvas.height = h;
     if (w === width && h === height && depthTex) return;
     width = w; height = h;
-    canvas.width = w; canvas.height = h;
     depthTex?.destroy(); msaaTex?.destroy();
     depthTex = device.createTexture({ size: [w, h], format: 'depth24plus', sampleCount: msaa, usage: TU.RENDER_ATTACHMENT });
     depthView = depthTex.createView();
@@ -922,6 +957,9 @@ export async function createRenderer3D({
   function render({ cameraState, playerPose = null, dynamicSolids = null, skinMatrices = null, simTime = 0 } = {}) {
     if (destroyed) return;
     if (!cameraState) throw new Error('renderer_3d: render() requires cameraState');
+    if (character && skinMatrices && skinMatrices.length < character.nBones * 16) {
+      throw new Error(`renderer_3d: skinMatrices holds ${Math.floor(skinMatrices.length / 16)} matrices; character needs ${character.nBones}`);
+    }
     if (canvas.width !== width || canvas.height !== height) resize(canvas.width, canvas.height);
     const hideCutaway = cameraState.cutawayFrontWall === true;
 
@@ -996,7 +1034,7 @@ export async function createRenderer3D({
     if (character && skinMatrices) {
       charSlot = allocSlots(1);
       if (charSlot >= 0) {
-        device.queue.writeBuffer(boneBuf, 0, skinMatrices, 0, Math.min(skinMatrices.length, MAX_BONES * 16));
+        device.queue.writeBuffer(boneBuf, 0, skinMatrices, 0, character.nBones * 16);
         meshParams.modelMat.set(IDENTITY);
         meshParams.baseColor = character.textured ? WHITE : MATERIAL_PALETTE.default.baseColor;
         meshParams.roughness = 0.7; meshParams.metallic = 0; meshParams.texMix = character.textured ? 1 : 0;
@@ -1066,7 +1104,6 @@ export async function createRenderer3D({
       }
     }
     if (destroyed) { tex.destroy(); throw new Error('renderer_3d: destroyed'); }
-    ownedTextures.push(tex);
     return tex.createView();
   }
 
@@ -1077,16 +1114,7 @@ export async function createRenderer3D({
     render,
 
     destroy() {
-      if (destroyed) return;
-      destroyed = true;
-      ktx2Loader?.terminate();
-      for (const b of ownedBuffers) b.destroy();
-      for (const t of ownedTextures) t.destroy();
-      depthTex?.destroy(); msaaTex?.destroy();
-      ownedBuffers.length = 0; ownedTextures.length = 0;
-      roomMeshes = []; character = null;
-      context.unconfigure();
-      device.removeEventListener('uncapturederror', onUncaptured);
+      if (!destroyed) release();
     },
 
     async loadHMesh(url) {
@@ -1096,14 +1124,13 @@ export async function createRenderer3D({
 
     async loadHSkin(url) {
       const { nv, nt, nBones, vertices, indices } = parseHSkinBuffer(await fetchBuffer(url));
-      if (nBones > MAX_BONES) console.warn(`[renderer_3d] ${url}: ${nBones} bones > MAX_BONES (${MAX_BONES}); extra joints clamp`);
       return { ...uploadMesh(vertices, indices), nv, nt, nBones };
     },
 
     async loadPBRMaterial({ albedoUrl = null, normalUrl = null, ormUrl = null } = {}) {
-      const [alb, nrm, orm] = await Promise.all([
+      const [alb, nrm, orm] = await untilTeardown(Promise.all([
         loadTexture(albedoUrl, fallback.alb), loadTexture(normalUrl, fallback.nrm), loadTexture(ormUrl, fallback.orm),
-      ]);
+      ]));
       return makeMaterialBG({ alb, nrm, orm });
     },
 
@@ -1112,6 +1139,8 @@ export async function createRenderer3D({
       if (!entries) { roomMeshes = []; grayboxVisible = true; return; }
       for (const e of entries) {
         if (!e?.mesh?.vb || !e.mesh.ib) throw new Error('renderer_3d: setRoomMeshes entry needs a loaded mesh');
+        // Static pipelines cull CCW back faces; a reflection would flip winding, so bake mirroring into the asset.
+        if (e.modelMat && !(mat3Det(e.modelMat) >= 0)) throw new Error('renderer_3d: setRoomMeshes modelMat must not mirror (det < 0); bake reflections into the asset');
       }
       roomMeshes = entries.slice();
     },
@@ -1119,6 +1148,7 @@ export async function createRenderer3D({
     // hskin from loadHSkin; materialBG from loadPBRMaterial. null reverts to the articulated dummy.
     setCharacterMesh(hskin, materialBG = null) {
       if (!hskin) { character = null; characterSkinBG = defaultSkinBG; return; }
+      checkBoneCount(hskin.nBones, 'renderer_3d: setCharacterMesh');
       const views = materialBG ? materialViews.get(materialBG) : null;
       if (materialBG && !views) throw new Error('renderer_3d: setCharacterMesh materialBG must come from loadPBRMaterial');
       character = { ...hskin, textured: !!views };

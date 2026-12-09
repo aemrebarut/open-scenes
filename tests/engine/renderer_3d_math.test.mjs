@@ -1,7 +1,8 @@
 // tests/engine/renderer_3d_math.test.mjs — node --test tests/engine/renderer_3d_math.test.mjs
 // Pure-JS half of web/engine/renderer_3d.js: binary parsers, graybox/unit-box meshes, UBO/instance
-// packers, room shadow VP and the articulated dummy. No WebGPU required.
-import { test, describe } from 'node:test';
+// packers, room shadow VP and the articulated dummy. Section 5 drives createRenderer3D against a tiny
+// fake WebGPU device to pin resize / culling / skin-palette / teardown contracts. No real GPU required.
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -9,8 +10,9 @@ import { createWorldPriors } from '../../web/engine/priors.js';
 import {
   HMESH_STRIDE, HSKIN_STRIDE, MAX_LIGHTS, MAX_BONES, MAX_INSTANCES, SCENE_UBO_BYTES, INSTANCE_STRIDE_BYTES,
   MATERIAL_PALETTE, parseHMeshBuffer, parseHSkinBuffer, buildUnitBoxMesh, buildPriorsGraybox,
-  computeRoomShadowVP, packSceneUBO, packInstance, buildDummyParts,
+  computeRoomShadowVP, packSceneUBO, packInstance, buildDummyParts, createRenderer3D,
 } from '../../web/engine/renderer_3d.js';
+import { createCameraRig } from '../../web/engine/camera_rig.js';
 
 const PRIORS_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/scene_priors.json', import.meta.url));
 const raw = JSON.parse(readFileSync(PRIORS_PATH, 'utf8'));
@@ -58,10 +60,16 @@ function assertClosedBoxes(vertices, indices, boxes) {
   }
 }
 
-function makeHMesh(nv, nt, { truncateBy = 0, badIndex = false } = {}) {
+// Exporter header: 4 ASCII magic bytes, then u32 version (tools/build_scene03_*_blender.py).
+function writeHeader(dv, magic, version) {
+  for (let i = 0; i < 4; i++) dv.setUint8(i, magic.charCodeAt(i));
+  dv.setUint32(4, version, true);
+}
+
+function makeHMesh(nv, nt, { truncateBy = 0, badIndex = false, magic = 'HMSH', version = 1 } = {}) {
   const buf = new ArrayBuffer(16 + nv * HMESH_STRIDE + nt * 12 - truncateBy);
   const dv = new DataView(buf);
-  dv.setUint32(0, 0x48534D48, true); dv.setUint32(4, 1, true);
+  writeHeader(dv, magic, version);
   dv.setUint32(8, nv, true); dv.setUint32(12, nt, true);
   if (truncateBy) return buf;
   const f = new Float32Array(buf, 16, nv * FLOATS);
@@ -72,16 +80,22 @@ function makeHMesh(nv, nt, { truncateBy = 0, badIndex = false } = {}) {
   return buf;
 }
 
-function makeHSkin(nv, nt, nBones, { truncateBy = 0 } = {}) {
+function makeHSkin(nv, nt, nBones, { truncateBy = 0, magic = 'HSKN', version = 1, strayJoint = null } = {}) {
   const buf = new ArrayBuffer(20 + nv * HSKIN_STRIDE + nt * 12 - truncateBy);
   const dv = new DataView(buf);
+  writeHeader(dv, magic, version);
   dv.setUint32(8, nv, true); dv.setUint32(12, nt, true); dv.setUint32(16, nBones, true);
   if (truncateBy) return buf;
   for (let v = 0; v < nv; v++) {
     const o = 20 + v * HSKIN_STRIDE;
     dv.setFloat32(o, v + 0.25, true);          // pos.x
-    dv.setUint8(o + 32, v % nBones);           // jnts.x
+    dv.setUint8(o + 32, v % Math.max(nBones, 1)); // jnts.x
     dv.setUint8(o + 36, 255);                  // wgts.x
+  }
+  if (strayJoint) {                            // jnts.y of the last vertex, with the given weight
+    const o = 20 + (nv - 1) * HSKIN_STRIDE;
+    dv.setUint8(o + 33, strayJoint.joint);
+    dv.setUint8(o + 37, strayJoint.weight);
   }
   const idx = new Uint32Array(buf, 20 + nv * HSKIN_STRIDE, nt * 3);
   for (let i = 0; i < idx.length; i++) idx[i] = (i * 7) % nv;
@@ -119,6 +133,23 @@ describe('1. binary .hmesh / .hskin parsers', () => {
     assert.throws(() => parseHMeshBuffer(makeHMesh(0, 0)), /hmesh: empty mesh/);
     assert.throws(() => parseHMeshBuffer(makeHMesh(5, 3, { badIndex: true })), /hmesh: index 5 .* out of range/);
     assert.throws(() => parseHMeshBuffer(new Uint8Array(64)), /expected an ArrayBuffer/);
+  });
+
+  test('swapped formats and unsupported versions are rejected by magic / version (review #3)', () => {
+    assert.throws(() => parseHSkinBuffer(makeHMesh(3, 1)), /hskin: bad magic "HMSH" \(expected "HSKN"\)/);
+    assert.throws(() => parseHMeshBuffer(makeHSkin(4, 2, 3)), /hmesh: bad magic "HSKN" \(expected "HMSH"\)/);
+    assert.throws(() => parseHMeshBuffer(makeHMesh(3, 1, { magic: '\0\0\0\0' })), /hmesh: bad magic/);
+    assert.throws(() => parseHMeshBuffer(makeHMesh(3, 1, { version: 2 })), /hmesh: unsupported version 2 \(expected 1\)/);
+    assert.throws(() => parseHSkinBuffer(makeHSkin(4, 2, 3, { version: 0 })), /hskin: unsupported version 0/);
+  });
+
+  test('hskin rejects unsupported bone counts and weighted joints >= nBones (review #4)', () => {
+    assert.throws(() => parseHSkinBuffer(makeHSkin(4, 2, 0)), /hskin: unsupported bone count 0 \(expected 1\.\.64\)/);
+    assert.throws(() => parseHSkinBuffer(makeHSkin(4, 2, MAX_BONES + 1)), /hskin: unsupported bone count 65/);
+    assert.equal(parseHSkinBuffer(makeHSkin(4, 2, MAX_BONES)).nBones, MAX_BONES);
+    assert.throws(() => parseHSkinBuffer(makeHSkin(4, 2, 2, { strayJoint: { joint: 2, weight: 1 } })), /hskin: vertex 3 weights joint 2 >= nBones 2/);
+    // An out-of-range joint index with zero weight never contributes, so it is accepted.
+    assert.equal(parseHSkinBuffer(makeHSkin(4, 2, 2, { strayJoint: { joint: 9, weight: 0 } })).nBones, 2);
   });
 });
 
@@ -334,5 +365,134 @@ describe('4. articulated dummy', () => {
     assert.equal(out[0], first);
     buildDummyParts(withMarker, 0.2, out);
     assert.equal(out[11], marker);
+  });
+});
+
+// ───────────────────────── 5. createRenderer3D on a fake WebGPU device ─────────────────────────
+
+// Minimal WebGPU stand-in: any unknown method returns another stub, so only the behaviour under
+// test is modelled explicitly (device teardown, canvas/swapchain size, fetch-driven loads).
+function makeFakeGPU() {
+  const stats = { deviceDestroyed: 0, unconfigured: 0, listeners: 0 };
+  const stub = (own = {}) => new Proxy(own, {
+    get: (t, k) => (k in t ? t[k] : k === 'then' || typeof k === 'symbol' ? undefined : () => stub()),
+  });
+  const device = stub({
+    features: new Set(),
+    limits: { maxTextureDimension2D: 8192 },
+    lost: new Promise(() => {}),
+    queue: stub(),
+    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
+    popErrorScope: async () => null,
+    addEventListener: () => { stats.listeners++; },
+    removeEventListener: () => { stats.listeners--; },
+    destroy: () => { stats.deviceDestroyed++; },
+  });
+  const canvas = { width: 320, height: 180 };
+  const context = stub({
+    unconfigure: () => { stats.unconfigured++; },
+    getCurrentTexture: () => {
+      if (!(canvas.width >= 1 && canvas.height >= 1)) throw new Error(`swapchain texture of size ${canvas.width}x${canvas.height}`);
+      return stub();
+    },
+  });
+  canvas.getContext = () => context;
+  const gpu = { requestAdapter: async () => ({ features: new Set(), requestDevice: async () => device }), getPreferredCanvasFormat: () => 'bgra8unorm' };
+  return { gpu, canvas, stats };
+}
+
+describe('5. createRenderer3D lifecycle on a fake WebGPU device (review regressions)', () => {
+  const FLAGS = {
+    GPUBufferUsage: { VERTEX: 32, INDEX: 16, UNIFORM: 64, STORAGE: 128, COPY_DST: 8 },
+    GPUTextureUsage: { COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+  };
+  let fake;
+  before(() => { for (const [k, v] of Object.entries(FLAGS)) globalThis[k] = v; });
+  after(() => {
+    for (const k of Object.keys(FLAGS)) delete globalThis[k];
+    delete globalThis.navigator.gpu;
+  });
+  const boot = async () => {
+    fake = makeFakeGPU();
+    Object.defineProperty(globalThis.navigator, 'gpu', { value: fake.gpu, configurable: true });
+    return createRenderer3D({ canvas: fake.canvas, priors: world });
+  };
+  const cameraState = () => createCameraRig({ priors: world }).getState();
+  const pose = { x: 2, y: 0, z: 0, facing: 1, vx: 0, grounded: true, crouching: false, ledgeId: null, roomId: 'room_01_entry' };
+  const mesh = { vb: {}, ib: {}, nIdx: 36 };
+  const hskin = { vb: {}, ib: {}, nIdx: 36, nv: 24, nt: 12, nBones: 2 };
+
+  test('boots, renders graybox + dummy, and reports stats', async () => {
+    const r = await boot();
+    r.render({ cameraState: cameraState(), playerPose: pose, simTime: 1 });
+    const st = r.getStats();
+    assert.equal(st.mode, 'graybox');
+    assert.equal(st.msaa, 4);
+    assert.ok(st.instanceCount > 37 && st.drawCalls > 0);
+    r.destroy();
+  });
+
+  test('#1 resize restores a zeroed canvas backing size even when attachments are reused', async () => {
+    const r = await boot();
+    r.resize(1, 1);
+    fake.canvas.width = 0;
+    assert.doesNotThrow(() => r.render({ cameraState: cameraState(), playerPose: pose }));
+    assert.equal(fake.canvas.width, 1);
+    assert.equal(fake.canvas.height, 1);
+    fake.canvas.height = 0;
+    r.resize(1, 1);
+    assert.equal(fake.canvas.height, 1);
+    assert.doesNotThrow(() => r.render({ cameraState: cameraState() }));
+    r.destroy();
+  });
+
+  test('#2 setRoomMeshes rejects mirroring model matrices (det < 0) and accepts proper transforms', async () => {
+    const r = await boot();
+    const mirrorX = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const rotZ90 = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1];
+    const scaled = [2, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1];
+    assert.throws(() => r.setRoomMeshes([{ mesh, modelMat: mirrorX }]), /must not mirror \(det < 0\)/);
+    assert.throws(() => r.setRoomMeshes([{ mesh }, { mesh, modelMat: new Float32Array(16).fill(NaN) }]), /must not mirror/);
+    assert.equal(r.getStats().mode, 'graybox', 'rejected entries must not be applied');
+    r.setRoomMeshes([{ mesh }, { mesh, modelMat: rotZ90 }, { mesh, modelMat: scaled }]);
+    r.render({ cameraState: cameraState() });
+    assert.equal(r.getStats().mode, 'hmesh');
+    r.destroy();
+  });
+
+  test('#4 skinned character needs a supported bone count and a palette covering every bone', async () => {
+    const r = await boot();
+    assert.throws(() => r.setCharacterMesh({ ...hskin, nBones: 0 }), /unsupported bone count 0/);
+    assert.throws(() => r.setCharacterMesh({ ...hskin, nBones: MAX_BONES + 1 }), /unsupported bone count 65/);
+    r.setCharacterMesh(hskin);
+    assert.throws(() => r.render({ cameraState: cameraState(), skinMatrices: new Float32Array(16) }), /holds 1 matrices; character needs 2/);
+    assert.doesNotThrow(() => r.render({ cameraState: cameraState(), skinMatrices: new Float32Array(32) }));
+    // Without a palette the articulated dummy is used, so no palette check applies.
+    assert.doesNotThrow(() => r.render({ cameraState: cameraState(), playerPose: pose }));
+    r.destroy();
+  });
+
+  test('#5 destroy() rejects a material load that is still waiting on its texture', { timeout: 2000 }, async (t) => {
+    const r = await boot();
+    t.mock.method(globalThis, 'fetch', () => new Promise(() => {}));  // transcode/download never completes
+    const pending = r.loadPBRMaterial({ albedoUrl: 'scenes/04-pop-dungeon/tex/wall_albedo.png' });
+    r.destroy();
+    await assert.rejects(pending, /renderer_3d: destroyed/);
+    await assert.rejects(r.loadPBRMaterial({}), /renderer_3d: destroyed/);
+  });
+
+  test('#6 destroy() releases the owned device exactly once and makes the renderer inert', async (t) => {
+    const r = await boot();
+    assert.equal(fake.stats.listeners, 1);
+    r.destroy();
+    assert.equal(fake.stats.deviceDestroyed, 1);
+    assert.equal(fake.stats.unconfigured, 1);
+    assert.equal(fake.stats.listeners, 0);
+    r.destroy();
+    assert.equal(fake.stats.deviceDestroyed, 1);
+    assert.doesNotThrow(() => r.render({ cameraState: cameraState(), playerPose: pose }));
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, arrayBuffer: async () => makeHMesh(3, 1) }));
+    await assert.rejects(r.loadHMesh('scenes/04-pop-dungeon/room.hmesh'), /renderer_3d: destroyed/);
   });
 });
