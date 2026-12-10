@@ -465,30 +465,127 @@ export const HUMANOID_IK_CHAINS = Object.freeze({
 // pitch > 0 tilts an upward bone forward and swings a hanging limb back: spine / head + bend forward,
 // thigh − hip flexion, shin + knee flexion, foot + toes down, upperarm − arm forward / up, forearm − elbow
 // flexion. roll > 0 abducts a left limb. dx / dz offset the pelvis forward / up (meters).
-const IDLE_A = { dz: -0.065, thigh: -0.4, shin: 0.8, foot: -0.4, upperarm: [0.04, 0.1], forearm: -0.2 };
-const IDLE_B = { ...IDLE_A, dz: -0.07, spine: 0.02, chest: 0.04, head: -0.02, upperarm: [0.07, 0.12], forearm: -0.26 };
+const boneRest = (name) => (SPINE_BONES.find(([n]) => n === name) ?? LIMB_BONES.find(([n]) => n === name))[2];
+const HIPS_Z = boneRest('hips')[2];
+const HIP_DROP = -boneRest('thigh')[2];     // hip joint below the pelvis root
+const THIGH_LEN = -boneRest('shin')[2];
+const SHIN_LEN = -boneRest('foot')[2];
+
+// Sagittal leg angles that put the ankle exactly at character-frame (ax, az) with the foot at world pitch
+// footPitch (0 = sole flat on the floor, + = heel lifted), the knee always bending forward. For a pelvis
+// at (dx, dz) pitched by hipsPitch (hips roll must be 0; a small yaw only swings the leg plane and keeps az
+// exact). Grounded poses built with it put FK soles where player_sim's FEET_PINNED IK targets are, so
+// pinning never snaps or twists a foot.
+// Authoring-time only (module load).
+function groundedLeg(dx, dz, hipsPitch, ax, az = ANKLE_HEIGHT, footPitch = 0) {
+  const hx = dx - HIP_DROP * Math.sin(hipsPitch), hz = HIPS_Z + dz - HIP_DROP * Math.cos(hipsPitch);
+  const rx = ax - hx, rz = az - hz;
+  const d = clamp(Math.hypot(rx, rz), Math.abs(THIGH_LEN - SHIN_LEN) + 1e-4, THIGH_LEN + SHIN_LEN - 1e-4);
+  const alpha = Math.acos(clamp((THIGH_LEN * THIGH_LEN + d * d - SHIN_LEN * SHIN_LEN) / (2 * THIGH_LEN * d), -1, 1));
+  const thighW = -(Math.atan2(rx, -rz) + alpha);              // world pitch; knee in front of the hip→ankle line
+  const kx = hx - THIGH_LEN * Math.sin(thighW), kz = hz - THIGH_LEN * Math.cos(thighW);
+  const shinW = -Math.atan2(ax - kx, kz - az);
+  return { thigh: thighW - hipsPitch, shin: shinW - thighW, foot: footPitch - shinW };
+}
+const legs = (l, r) => ({ thigh_l: l.thigh, shin_l: l.shin, foot_l: l.foot, thigh_r: r.thigh, shin_r: r.shin, foot_r: r.foot });
+
+// Pelvis at (dx, dz) with both soles flat on player_sim's FEET_PINNED marks (lFoot +FOOT_X, rFoot −FOOT_X).
+const FOOT_X = 0.08;
+function planted(dx, dz, hips) {
+  const pitch = typeof hips === 'number' ? hips : hips[0];
+  return { dx, dz, hips, ...legs(groundedLeg(dx, dz, pitch, FOOT_X), groundedLeg(dx, dz, pitch, -FOOT_X)) };
+}
+// groundedLeg's (ax, az, footPitch) for a boot whose toe tip touches the floor at x with the heel raised
+// by `heel` radians (pivoting on the toe tip), the whole foot lifted by `lift`.
+const TOE_TIP = 0.195;   // boot toe tip ahead of the ankle
+const onToe = (x, heel, lift = 0) => [
+  x - TOE_TIP * Math.cos(heel) + ANKLE_HEIGHT * Math.sin(heel), TOE_TIP * Math.sin(heel) + ANKLE_HEIGHT * Math.cos(heel) + lift, heel,
+];
+
+const IDLE_A = {
+  ...planted(-0.02, -0.05, [0.05, 0, -0.08]), spine: -0.03, chest: 0.01, head: -0.02,
+  upperarm: [0.04, 0.1], forearm_l: -0.32, forearm_r: -0.38,
+};
+const IDLE_B = {
+  ...IDLE_A, ...planted(-0.02, -0.06, [0.05, 0, -0.08]), spine: -0.02, chest: 0.05, head: -0.04,
+  upperarm: [0.07, 0.12], forearm_l: -0.38, forearm_r: -0.44,
+};
 const STEP_MID = {
   dz: -0.01, spine: 0.06, thigh_l: -0.6, shin_l: 0.75, foot_l: -0.15, thigh_r: 0.15, shin_r: 0.35,
   upperarm_l: 0.2, upperarm_r: -0.2, forearm: -0.25,
 };
+// Run: pelvis pitched forward RUN_HIPS (the thighs absorb it) for a committed sprint lean. Kept in the
+// sagittal plane: a yawed torso would carry an off-plane elbow bend into hand IK across fades.
+const RUN_HIPS = 0.12;
 const RUN_CONTACT = {
-  dz: -0.07, spine: 0.22, chest: 0.05, head: -0.15, thigh_l: -0.5, shin_l: 0.15, foot_l: -0.1,
-  thigh_r: 0.55, shin_r: 1.2, foot_r: 0.5, upperarm_l: 0.55, upperarm_r: -0.65, forearm: -1.35,
+  dz: -0.07, hips: RUN_HIPS, spine: 0.18, chest: 0.08, head: -0.3,
+  thigh_l: -0.5 - RUN_HIPS, shin_l: 0.15, foot_l: -0.1, thigh_r: 0.55 - RUN_HIPS, shin_r: 1.2, foot_r: 0.5,
+  upperarm_l: 0.55, upperarm_r: -0.65, forearm: -1.35,
 };
-const RUN_PASS = {
-  dz: -0.04, spine: 0.2, chest: 0.05, head: -0.12, thigh_l: 0.15, shin_l: 0.35, foot_l: 0.1,
-  thigh_r: -0.7, shin_r: 1.7, foot_r: 0.3, upperarm_l: 0.1, upperarm_r: -0.15, forearm: -1.35,
+const RUN_LOAD = {                                 // left sole flat ahead of the hip, right heel kicked up
+  ...RUN_CONTACT, dz: -0.09,
+  ...legs(groundedLeg(0, -0.09, RUN_HIPS, 0.14), { thigh: -0.2 - RUN_HIPS, shin: 1.9, foot: 0.4 }),
+  upperarm_l: 0.32, upperarm_r: -0.40,
 };
-const RUN_LEAN = { ...IDLE_A, dz: -0.05, spine: 0.15, thigh_l: -0.35, shin_l: 0.6, upperarm_l: 0.3, upperarm_r: -0.35, forearm: -0.8 };
+const RUN_PASS = {                                 // mid-stance: flat left sole under the hip, pelvis lowest
+  dz: -0.10, hips: RUN_HIPS, spine: 0.18, chest: 0.08, head: -0.27,
+  ...legs(groundedLeg(0, -0.10, RUN_HIPS, -0.06), { thigh: -0.7 - RUN_HIPS, shin: 1.7, foot: 0.3 }),
+  upperarm_l: 0.1, upperarm_r: -0.15, forearm: -1.35,
+};
+const RUN_PUSH = {                                 // toe-off: left heel peeled up behind, right foot reaching
+  ...RUN_PASS, dz: -0.06,
+  ...legs(groundedLeg(0, -0.06, RUN_HIPS, ...onToe(-0.17, 0.7)), { thigh: -0.88 - RUN_HIPS, shin: 0.9, foot: -0.2 }),
+  upperarm_l: -0.27, upperarm_r: 0.20,
+};
+const RUN_HALF = [[0, RUN_CONTACT], [0.06, RUN_LOAD], [0.12, RUN_PASS], [0.18, RUN_PUSH]];
+const RUN_LEAN = {
+  ...planted(0.02, -0.07, 0.10), spine: 0.12, chest: 0.05, head: -0.2,
+  upperarm_l: 0.3, upperarm_r: -0.35, forearm: -0.8,
+};
 const SKID = {
   dz: -0.14, spine: -0.18, head: 0.1, thigh_l: -0.8, shin_l: 0.3, foot_l: -0.3, thigh_r: 0.05, shin_r: 1.0,
   upperarm: [-0.7, 0.35], forearm: -0.6,
 };
-const CROUCH_POSE = {
-  dz: -0.51, spine: 0.8, chest: 0.45, neck: -0.4, head: -0.4, thigh: -1.65, shin: 2.1, foot: -0.45,
-  upperarm: [-1.7, 0.2], forearm: -0.5,
+// Crouch: pelvis well behind the feet so both shins lean ~20–45° over flat soles, chest folded over the
+// knees, head up, hands poised in front of the knees. CROUCH breathes between A and B; both are planted.
+const CROUCH_A = {
+  ...planted(-0.20, -0.46, 0.72), spine: 0.40, chest: 0.28, neck: -0.62, head: -0.62,
+  upperarm_l: [-1.45, 0.22, 0.10], forearm_l: -1.15, upperarm_r: [-1.30, -0.28, -0.10], forearm_r: -1.25,
 };
-const CRAWL = { ...CROUCH_POSE, thigh_l: -1.8, shin_l: 2.2, thigh_r: -1.5, shin_r: 2.0 };
+const CROUCH_B = { ...CROUCH_A, ...planted(-0.20, -0.47, 0.74), chest: 0.30 };
+// CROUCH opens on a gathered key: thighs and knees each fold GATHER_FOLD further, which keeps every shin's
+// pitch (so the soles stay flat) and lifts the boots ~13 cm, easing back to CROUCH_A by 0.12 s. Out of a
+// stride, while player_sim's foot pins are still easing in, the cross-fade carries each boot over the
+// floor instead of through it; with the soles already pinned the IK re-plants the legs and the key is
+// invisible (it only moves thighs and shins, whose pinned pose depends on the hips and the marks alone).
+const GATHER_FOLD = 0.3;
+const CROUCH_GATHER = {
+  ...CROUCH_A,
+  thigh_l: CROUCH_A.thigh_l - GATHER_FOLD, shin_l: CROUCH_A.shin_l + GATHER_FOLD,
+  thigh_r: CROUCH_A.thigh_r - GATHER_FOLD, shin_r: CROUCH_A.shin_r + GATHER_FOLD,
+};
+
+// CROUCH_WALK: CRAWL.keys analytically grounded keys per cycle. Each boot's toe tip slides back
+// `stride` per half-cycle at constant speed (stride / half-cycle ≈ player_sim crouchWalkSpeed, so the
+// planted foot does not skate), the heel peels up late in stance, then the foot swings forward under
+// a knee drive. The pelvis bobs at 2× cycle frequency and yaws with the leading leg; arms counter-swing.
+const CRAWL = { duration: 0.52, keys: 12, dx: -0.06, dz: -0.445, bob: 0.02, hips: 0.62, toe: 0.515, stride: 0.56, heel: 0.75, lift: 0.10 };
+function crawlFoot(u) {                            // u ∈ [0, 1): stance for u < 0.5, then swing
+  const { toe, stride, heel, lift } = CRAWL;
+  if (u < 0.5) return onToe(toe - stride * 2 * u, heel * Math.max(0, (2 * u - 0.35) / 0.65) ** 2);
+  const s = 2 * u - 1;
+  return onToe(toe - stride * (1 + Math.cos(Math.PI * s)) / 2, heel * (1 - s) ** 2, lift * Math.sin(Math.PI * s));
+}
+function crawlKey(u) {                             // u = 0: left sole lands in front, right heel peeled up
+  const c = Math.cos(2 * Math.PI * u), dz = CRAWL.dz + CRAWL.bob * (1 - Math.cos(4 * Math.PI * u)) / 2;
+  const leg = ([ax, az, footPitch]) => groundedLeg(CRAWL.dx, dz, CRAWL.hips, ax, az, footPitch);
+  return {
+    dx: CRAWL.dx, dz, hips: [CRAWL.hips, 0, -0.07 * c], spine: [0.42, 0, 0.05 * c], chest: [0.30, 0, 0.05 * c],
+    neck: -0.62, head: [-0.60, 0, -0.03 * c], ...legs(leg(crawlFoot(u)), leg(crawlFoot((u + 0.5) % 1))),
+    upperarm_l: [-1.05 + 0.30 * c, 0.26], forearm_l: -1.0 + 0.25 * c, upperarm_r: [-1.05 - 0.30 * c, -0.26], forearm_r: -1.0 - 0.25 * c,
+  };
+}
+
 const JUMP_TAKEOFF = {
   spine: 0.1, head: -0.1, thigh_l: -0.35, shin_l: 0.3, thigh_r: 0.25, shin_r: 0.2, foot: 0.5,
   upperarm: [-2.3, 0.15], forearm: -0.3,
@@ -504,20 +601,38 @@ const LEAP = {
 };
 const FALL_A = {
   spine: -0.1, head: -0.25, thigh_l: -0.45, shin_l: 0.7, thigh_r: -0.1, shin_r: 0.9, foot: 0.3,
-  upperarm: [-2.3, 0.45], forearm: -0.4,
+  upperarm: [-1.85, 0.42], forearm: -0.65,
 };
-const LAND_A = { dz: -0.14, spine: 0.25, thigh: -0.75, shin: 1.1, foot: -0.35, upperarm: [-0.5, 0.3], forearm: -0.5 };
-const LAND_B = { dz: -0.09, spine: 0.15, thigh: -0.6, shin: 0.9, foot: -0.3, upperarm: [-0.3, 0.25], forearm: -0.4 };
+// Landings are planted so FEET_PINNED IK confirms the FK soles instead of dragging them.
+const LAND_A = { ...planted(-0.06, -0.16, 0.22), spine: 0.15, chest: 0.05, head: -0.25, upperarm: [-0.55, 0.35], forearm: -0.55 };
+const LAND_B = { ...planted(-0.03, -0.09, 0.12), spine: 0.10, head: -0.15, upperarm: [-0.3, 0.25], forearm: -0.45 };
 const LAND_DEEP = {
-  dz: -0.56, spine: 0.9, chest: 0.4, neck: -0.4, head: -0.3, thigh: -1.75, shin: 2.25, foot: -0.5,
-  upperarm: [-1.9, 0.25], forearm: -0.3,
+  ...planted(-0.20, -0.43, 0.62), spine: 0.40, chest: 0.30, neck: -0.45, head: -0.40, upperarm: [-1.0, 0.40], forearm: -0.55,
 };
-const HANG = { dz: -0.1, spine: -0.05, head: -0.3, thigh: -0.15, shin: 0.3, foot: 0.4, upperarm: [-2.85, 0.15], forearm: -0.15 };
-const PULL = { dz: -0.1, spine: 0.2, head: -0.1, thigh: -0.7, shin: 1.0, foot: 0.2, upperarm: [-1.2, 0.35], forearm: -1.9 };
-const MANTLE = {
-  dz: -0.45, spine: 0.7, chest: 0.35, neck: -0.3, head: -0.3, thigh_l: -1.7, shin_l: 2.1, foot_l: -0.4,
-  thigh_r: -1.3, shin_r: 1.9, foot_r: -0.6, upperarm: [-1.0, 0.3], forearm: -0.4,
+const HANG = {
+  dx: 0.04, dz: -0.08, spine: -0.05, head: -0.3, thigh_l: -0.24, shin_l: 0.52, thigh_r: -0.12, shin_r: 0.40, foot: 0.4,
+  upperarm: [-2.85, 0.15], forearm: -0.15,
 };
+// Climb-up (player_sim lifts the root to the lip by 55 % with the hands pinned there, then slides it on):
+// an upright chin-up with the legs hanging clear of the wall, a mantle press with the torso folded over
+// nearly straight arms and the knees tucked (the shoulders stay within arm's reach of the lip whenever
+// hand IK is at full weight), the lead foot planted on the lip, then a rise into a planted low crouch.
+// Climb-down plays the same keys in reverse.
+const CHIN_UP = {
+  dx: -0.04, dz: -0.30, hips: 0.10, spine: 0.10, chest: 0.05, neck: -0.2, head: -0.35,
+  thigh: -0.25, shin_l: 1.0, foot_l: 0.5, shin_r: 0.9, foot_r: 0.6, upperarm: [-2.2, 0.35], forearm: -1.2,
+};
+const PRESS = {
+  dx: -0.14, dz: -0.55, hips: 0.95, spine: 0.45, chest: 0.25, neck: -0.5, head: -0.5,
+  ...legs(groundedLeg(-0.14, -0.55, 0.95, -0.12, 0.12, 0.3), groundedLeg(-0.14, -0.55, 0.95, -0.15, 0.15, 0.6)),
+  upperarm: [-0.55, 0.30], forearm: -0.15,
+};
+const KNEE_UP = {
+  dx: -0.04, dz: -0.47, hips: 0.55, spine: 0.45, chest: 0.25, neck: -0.45, head: -0.45,
+  ...legs(groundedLeg(-0.04, -0.47, 0.55, 0.24, 0.10), groundedLeg(-0.04, -0.47, 0.55, -0.10, 0.17, 0.6)),
+  upperarm: [-0.8, 0.35], forearm: -0.35,
+};
+const MANTLE = { ...planted(-0.10, -0.39, 0.50), spine: 0.35, chest: 0.20, neck: -0.40, head: -0.35, upperarm: [-0.9, 0.3], forearm: -0.5 };
 const SLUMP = {
   dz: -0.6, spine: 1.0, chest: 0.5, neck: 0.4, head: 0.5, thigh: -1.8, shin: 2.3, foot: -0.5,
   upperarm: [-0.1, 0.35], forearm: -0.1,
@@ -601,22 +716,22 @@ export function createProceduralPopClips(skeleton) {
   return {
     IDLE: clip('IDLE', [[0, IDLE_A], [1.2, IDLE_B]], 2.4),
     STEP: clip('STEP', [[0, IDLE_A], [0.12, STEP_MID], [0.25, IDLE_A]]),
-    RUN_START: clip('RUN_START', [[0, RUN_LEAN], [0.14, RUN_CONTACT]]),
-    RUN_LOOP: clip('RUN_LOOP', [[0, RUN_CONTACT], [0.13, RUN_PASS], [0.26, mirrorPose(RUN_CONTACT)], [0.39, mirrorPose(RUN_PASS)]], 0.52),
-    RUN_TURN: clip('RUN_TURN', [[0, SKID], [0.09, { ...SKID, hips: [0, 0, -1.3] }], [0.18, { ...LAND_B, hips: [0, 0, -Math.PI] }]]),
-    RUN_STOP: clip('RUN_STOP', [[0, RUN_CONTACT], [0.14, SKID]]),
-    CROUCH: clip('CROUCH', [[0, IDLE_A], [0.2, CROUCH_POSE]]),
-    CROUCH_WALK: clip('CROUCH_WALK', [[0, CRAWL], [0.38, mirrorPose(CRAWL)]], 0.76),
-    JUMP_STANDING: clip('JUMP_STANDING', [[0, JUMP_TAKEOFF], [0.3, JUMP_TUCK], [0.72, JUMP_REACH]]),
-    JUMP_RUNNING: clip('JUMP_RUNNING', [[0, RUN_CONTACT], [0.2, LEAP], [0.5, { ...LEAP, dz: 0 }], [0.75, JUMP_REACH]]),
-    FALL: clip('FALL', [[0, FALL_A], [0.4, { ...mirrorPose(FALL_A), upperarm: [-2.1, 0.55] }]], 0.8),
-    LAND_SOFT: clip('LAND_SOFT', [[0, LAND_A], [0.1, LAND_B]]),
-    LAND_HARD: clip('LAND_HARD', [[0, LAND_A], [0.1, LAND_DEEP], [0.25, LAND_DEEP], [0.35, LAND_A]]),
-    LEDGE_GRAB: clip('LEDGE_GRAB', [[0, JUMP_REACH], [0.12, HANG]]),
-    LEDGE_HANG: clip('LEDGE_HANG', [[0, HANG], [1.0, { ...HANG, spine: 0.03, thigh: -0.28, shin: 0.42 }]], 2.0),
-    LEDGE_CLIMB_UP: clip('LEDGE_CLIMB_UP', [[0, HANG], [0.23, PULL], [0.42, MANTLE]]),
+    RUN_START: clip('RUN_START', [[0, RUN_LEAN], [0.08, RUN_CONTACT]]),
+    RUN_LOOP: clip('RUN_LOOP', [...RUN_HALF, ...RUN_HALF.map(([t, p]) => [t + 0.24, mirrorPose(p)])], 0.48),
+    RUN_TURN: clip('RUN_TURN', [[0, SKID], [0.05, { ...SKID, hips: [0, 0, -1.3] }], [0.10, { ...LAND_B, hips: [LAND_B.hips, 0, -Math.PI] }]]),
+    RUN_STOP: clip('RUN_STOP', [[0, RUN_CONTACT], [0.09, SKID]]),
+    CROUCH: clip('CROUCH', [[0, CROUCH_GATHER], [0.12, CROUCH_A], [1.0, CROUCH_B]], 2.0),
+    CROUCH_WALK: clip('CROUCH_WALK', Array.from({ length: CRAWL.keys }, (_, i) => [i * CRAWL.duration / CRAWL.keys, crawlKey(i / CRAWL.keys)]), CRAWL.duration),
+    JUMP_STANDING: clip('JUMP_STANDING', [[0, JUMP_TAKEOFF], [0.28, JUMP_TUCK], [0.68, JUMP_REACH]]),
+    JUMP_RUNNING: clip('JUMP_RUNNING', [[0, RUN_CONTACT], [0.2, LEAP], [0.5, { ...LEAP, dz: 0 }], [0.74, JUMP_REACH]]),
+    FALL: clip('FALL', [[0, FALL_A], [0.36, { ...mirrorPose(FALL_A), upperarm: [-2.1, 0.55] }]], 0.72),
+    LAND_SOFT: clip('LAND_SOFT', [[0, LAND_A], [0.08, LAND_B]]),
+    LAND_HARD: clip('LAND_HARD', [[0, LAND_A], [0.06, LAND_DEEP], [0.15, LAND_DEEP], [0.22, LAND_B]]),
+    LEDGE_GRAB: clip('LEDGE_GRAB', [[0, JUMP_REACH], [0.08, HANG]]),
+    LEDGE_HANG: clip('LEDGE_HANG', [[0, HANG], [1.0, { ...HANG, spine: 0.03, thigh_l: -0.12, shin_l: 0.40, thigh_r: -0.24, shin_r: 0.52 }]], 2.0),
+    LEDGE_CLIMB_UP: clip('LEDGE_CLIMB_UP', [[0, HANG], [0.09, CHIN_UP], [0.18, PRESS], [0.28, KNEE_UP], [0.36, MANTLE]]),
     LEDGE_DROP: clip('LEDGE_DROP', [[0, HANG], [0.08, { ...FALL_A, upperarm: [-2.5, 0.3] }]]),
-    CLIMB_DOWN: clip('CLIMB_DOWN', [[0, MANTLE], [0.13, PULL], [0.3, HANG]]),
+    CLIMB_DOWN: clip('CLIMB_DOWN', [[0, MANTLE], [0.08, KNEE_UP], [0.15, PRESS], [0.225, CHIN_UP], [0.3, HANG]]),
     DEAD: clip('DEAD', [[0, LAND_A], [0.5, SLUMP]]),
   };
 }

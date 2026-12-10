@@ -14,6 +14,7 @@ import { createGameLoop, createInputRecorder, createInputReplayer } from '../../
 import { createInputManager } from '../../web/engine/input.js';
 import { createRoomSim } from '../../web/games/pop/room_sim.js';
 import { createPlayerSim, PLAYER_STATES, PLAYER_CONFIG } from '../../web/games/pop/player_sim.js';
+import { createAnimGraph, createHumanoidSkeleton, createProceduralPopClips, HUMANOID_IK_CHAINS } from '../../web/engine/anim_graph.js';
 
 const PRIORS_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/scene_priors.json', import.meta.url));
 const PRIORS_JSON = readFileSync(PRIORS_PATH, 'utf8');
@@ -280,6 +281,45 @@ describe('Room 0 — room_01_entry', () => {
     assert.equal(w.pose.state, 'IDLE', 'held up does not trigger a jump');
   });
 
+  test('climb up and down: both wrists stay on the lip while hand IK is at full weight (live pose through the anim graph)', () => {
+    const skeleton = createHumanoidSkeleton();
+    const clips = createProceduralPopClips(skeleton);
+    const wrists = [['lHand', 'hand_l'], ['rHand', 'hand_r']].map(([k, b]) => [k, skeleton.bones.findIndex((x) => x.name === b) * 3]);
+    // Settles `w` (and a fresh graph's cross-fade) for 30 ticks, then holds `held` until `state` is over,
+    // checking every full-weight hand-IK tick; returns how many were checked.
+    function wristsOnLip(w, state, ...held) {
+      const graph = createAnimGraph({ skeleton, clips, ikChains: HUMANOID_IK_CHAINS });
+      const joints = graph.getWorldBonePositions();
+      for (let i = 0; i < 30; i++) graph.evaluate(w.tick());
+      w.hold(...held);
+      let fullWeight = 0;
+      for (let i = 0; i < 80 && (i === 0 || w.pose.state === state); i++) {
+        const p = w.tick();
+        graph.evaluate(p);
+        if (p.state !== state || p.ikTargets.lHand.weight < 1) continue;
+        for (const [k, j] of wrists) {
+          const t = p.ikTargets[k];
+          const gap = Math.hypot(joints[j] - t.x, joints[j + 1] - t.y, joints[j + 2] - t.z);
+          assert.ok(gap < 0.01, `${state} ${k} wrist ${(gap * 100).toFixed(1)} cm off the lip at t=${p.stateTime.toFixed(3)} s with hand IK at 1`);
+        }
+        fullWeight++;
+      }
+      return fullWeight;
+    }
+
+    const up = createWorld();
+    hangOnTerrace(up);
+    const upTicks = wristsOnLip(up, 'LEDGE_CLIMB_UP', 'up', 'right');
+    assert.ok(upTicks >= 20, `${upTicks} full-weight climb-up ticks checked`);
+    assert.equal(up.pose.z, top, 'mantled onto the terrace');
+
+    const down = createWorld({ spawn: { x: terrace.max[0] - 0.4, z: top, facing: 1 } });
+    const downTicks = wristsOnLip(down, 'CLIMB_DOWN', 'down', 'careful');
+    assert.ok(downTicks >= 12, `${downTicks} full-weight climb-down ticks checked`);
+    assert.equal(down.pose.state, 'LEDGE_HANG', 'lowered into the hang');
+    assert.equal(down.pose.ledgeId, lipR.id);
+  });
+
   test('running off r0_terrace drops 2.0 m into LAND_SOFT and carries on into room_02_gate', () => {
     const w = createWorld({ spawn: { x: lipL.x - lipL.normalX * PLAYER_CONFIG.mantleInset, z: top, facing: 1 } });
     const m = w.mark();
@@ -528,7 +568,7 @@ describe('Room 1 — room_02_gate', () => {
     assert.equal(w.pose.facing, -1);
     assert.equal(w.pose.state, 'RUN_START');
     const skid = w.pose.x - x0;
-    assert.ok(skid > 0.3 && skid < 0.5, `weighty skid ${skid}`);
+    assert.ok(skid > 0.15 && skid < 0.32, `snappy skid ${skid}`);
     w.until((p) => p.state === 'RUN_LOOP', 60, 'running back');
     assert.equal(w.pose.vx, -PLAYER_CONFIG.runSpeed);
   });
@@ -654,6 +694,249 @@ describe('Room 2 — room_03_chasm', () => {
     w.tick();
     assert.equal(w.roomTick.dead, false);
     assert.equal(w.pose.state, 'IDLE');
+  });
+});
+
+// ───────────────────────────── Responsive controls (V3) ─────────────────────────────
+
+describe('Responsive modern controls', () => {
+  const terrace = solid('r0_terrace');
+  const top = terrace.max[2];
+  const lipL = ledge('ledge_r0_terrace_left');
+  const lintel = solid('r1_crouch_lintel');
+  const tile1 = solid('r2_loose_tile_1');
+  const nearLip = ledge('ledge_r2_chasm_near');
+  const C = PLAYER_CONFIG;
+  const maxZ = (w) => Math.max(...w.trace.map((t) => t[1]));
+
+  test('a run moves on its very first tick and reaches full speed within 0.10 s', () => {
+    const w = createWorld();
+    const x0 = w.pose.x;
+    w.hold('right');
+    w.tick();
+    assert.equal(w.pose.state, 'RUN_START');
+    close(w.pose.vx, C.runStartMinVx, 1e-12, 'tick-1 speed');
+    assert.ok(w.pose.x > x0, `moved on tick 1: ${fmt(w.pose)}`);
+    w.until((p) => p.state === 'RUN_LOOP', 11, 'RUN_LOOP');
+    assert.ok(w.ticks <= 12, `${w.ticks} ticks to RUN_LOOP`);
+    assert.equal(w.pose.vx, C.runSpeed);
+  });
+
+  test('RUN_TURN cancels into a turnaround jump; RUN_STOP takes run / jump input on the next tick', () => {
+    const toRunLoop = () => { const w = createWorld(); w.hold('right'); w.until((p) => p.state === 'RUN_LOOP', 60, 'RUN_LOOP'); return w; };
+    const t = toRunLoop();
+    t.hold('left');
+    t.tick(3);
+    assert.equal(t.pose.state, 'RUN_TURN');
+    assert.ok(t.pose.vx > 0, 'still skidding forward');
+    t.tap('jump', 'left');
+    assert.equal(t.pose.state, 'JUMP_STANDING', 'skid cancelled by jump');
+    assert.equal(t.pose.facing, -1, 'jumps the new way');
+    close(t.pose.vx, -C.jumpStandVx, 1e-12);
+
+    const s = toRunLoop();
+    s.hold();
+    s.tick();
+    assert.equal(s.pose.state, 'RUN_STOP');
+    s.hold('right');
+    s.tick();
+    assert.equal(s.pose.state, 'RUN_LOOP', 'forward resumes the run at once');
+    assert.equal(s.pose.vx, C.runSpeed);
+    s.hold();
+    s.tick();
+    assert.equal(s.pose.state, 'RUN_STOP');
+    s.tap('jump');
+    assert.equal(s.pose.state, 'JUMP_RUNNING', 'a jump out of a fast stop keeps the run');
+    const r = toRunLoop();
+    r.hold();
+    r.tick();
+    r.hold('left');
+    r.tick();
+    assert.equal(r.pose.state, 'RUN_TURN', 'reversing out of a fast stop skids');
+  });
+
+  test('variable jump height: a tapped standing jump is a short hop; running jumps are never trimmed', () => {
+    const standing = (holdTicks) => {
+      const w = createWorld();
+      w.hold('jump');
+      w.tick(holdTicks);
+      w.hold();
+      w.until((p) => p.grounded, 200, 'landing');
+      assert.equal(w.pose.state, 'LAND_SOFT');
+      return maxZ(w);
+    };
+    const tap = standing(1), full = standing(60);
+    assert.ok(tap > 0.55 && tap < 0.65, `short hop apex ${tap}`);
+    assert.ok(full > 1.10 && full < 1.18, `full jump apex ${full}`);
+    assert.ok(top + tap > C.hardLandDrop, 'a hop off the terrace still lands hard');
+
+    const w = createWorld({ spawn: { x: 0.5, z: 0, facing: 1 } });
+    w.hold('right');
+    w.until((p) => p.state === 'RUN_LOOP', 30, 'RUN_LOOP');
+    w.tap('jump', 'right');
+    assert.equal(w.pose.state, 'JUMP_RUNNING');
+    w.until((p) => p.grounded, 200, 'landing');
+    close(maxZ(w), (C.jumpRunVz * C.jumpRunVz) / (2 * C.gravity), 0.01, 'tapped running jump keeps its full arc');
+  });
+
+  test('mid-air steering nudges a vertical jump either way without turning the Prince', () => {
+    const x0 = 3.0;
+    const landX = (dir) => {
+      const w = createWorld({ spawn: { x: x0, z: 0, facing: 1 } });
+      w.hold('jump');
+      w.tick();
+      assert.equal(w.pose.state, 'JUMP_STANDING');
+      assert.equal(w.pose.vx, 0, 'vertical take-off');
+      w.hold('jump', ...(dir ? [dir] : []));
+      w.until((p) => { assert.equal(p.facing, 1, 'facing unchanged mid-air'); return p.grounded; }, 200, 'landing');
+      return w.pose.x;
+    };
+    const xR = landX('right'), xL = landX('left');
+    assert.ok(xR > x0 + 0.25 && xL < x0 - 0.25 && xR - xL > 0.5, `steered landings ${xL} .. ${xR}`);
+    assert.equal(landX(null), x0, 'no input: no drift');
+  });
+
+  test('LAND_SOFT cancels on the tick after touchdown: a held run keeps full speed, a buffered jump fires', () => {
+    const spawn = { x: terrace.max[0] - 1.5, z: top, facing: 1 };
+    const w = createWorld({ spawn });
+    w.hold('right');
+    w.until((p) => p.state === 'FALL', 300, 'run off the terrace');
+    w.until((p) => p.grounded, 120, 'landing');
+    assert.equal(w.pose.state, 'LAND_SOFT');
+    w.tick();
+    assert.equal(w.pose.state, 'RUN_LOOP', 'no landing stop');
+    assert.equal(w.pose.vx, C.runSpeed);
+
+    const b = createWorld({ spawn });
+    b.hold('right');
+    b.until((p) => p.state === 'FALL', 300, 'run off the terrace');
+    b.until((p) => p.z < 0.5, 120, 'near the floor');
+    b.tap('jump', 'right');
+    assert.equal(b.pose.state, 'FALL', 'too late for coyote: buffered');
+    b.until((p) => p.grounded, 60, 'landing');
+    assert.equal(b.pose.state, 'LAND_SOFT');
+    b.tick();
+    assert.equal(b.pose.state, 'JUMP_RUNNING', 'buffered jump fires on the next tick');
+  });
+
+  // Regression (V3R·a1): LAND_SOFT launched a buffered jump along the stale facing, so a running jump
+  // air-steered back to the left (vx < 0, facing still +1) bounced off the floor to the right.
+  test('a buffered landing jump after air-steering back launches along the held direction, never the stale facing', () => {
+    const landingJump = (...held) => {
+      const w = createWorld();
+      w.hold('right');
+      w.until((p) => p.state === 'RUN_LOOP', 120, 'full run');
+      w.tap('jump', 'right');
+      assert.equal(w.pose.state, 'JUMP_RUNNING');
+      w.hold('left');
+      w.until((p) => p.vz < 0 && p.z < 0.25, 200, 'descending near the floor');
+      assert.ok(w.pose.vx < -C.runJumpMinSpeedFrac * C.runSpeed && w.pose.facing === 1, `air-steered back, facing kept: ${fmt(w.pose)}`);
+      w.tap('jump', ...held);
+      w.until((p) => p.grounded, 60, 'landing');
+      assert.equal(w.pose.state, 'LAND_SOFT');
+      w.tick();
+      return w.pose;
+    };
+    for (const held of [['left'], []]) {
+      const p = landingJump(...held);
+      assert.equal(p.state, 'JUMP_RUNNING', `holding [${held}]`);
+      assert.equal(p.facing, -1, `holding [${held}]: turned to the signed velocity`);
+      assert.equal(p.vx, -C.jumpRunVx, `holding [${held}]: launched left`);
+    }
+    const against = landingJump('right');
+    assert.equal(against.state, 'JUMP_STANDING', 'input against the momentum: a standing jump');
+    assert.ok(against.facing === 1 && against.vx === C.jumpStandVx, `toward the held direction: ${fmt(against)}`);
+  });
+
+  // Regression (V3R·a1): a crouch-walk stop pinned the feet at full weight on tick 1 of the pose fade.
+  test('a crouch-walk stop eases the foot pins in with the pose fade; a landing pins at once', () => {
+    const w = createWorld({ spawn: { x: lintel.min[0] - 0.6, z: 0, facing: 1 } });
+    w.hold('down', 'right');
+    w.until((p) => p.state === 'CROUCH_WALK' && p.blendAlpha === 1, 120, 'steady crouch-walk');
+    w.tick(20);
+    assert.equal(w.pose.ikTargets.lFoot.weight, 0, 'a stride is free FK');
+    w.hold('down');
+    let prev = 0;
+    do {
+      const { state, blendAlpha, ikTargets: { lFoot, rFoot } } = w.tick();
+      assert.equal(state, 'CROUCH');
+      close(lFoot.weight, blendAlpha * blendAlpha, 1e-12, 'pins ease in as blendAlpha²');
+      assert.equal(rFoot.weight, lFoot.weight);
+      assert.ok(lFoot.weight >= prev && lFoot.weight - prev < 0.25, `weight step ${prev} → ${lFoot.weight}`);
+      prev = lFoot.weight;
+    } while (w.pose.blendAlpha < 1);
+    assert.equal(prev, 1);
+
+    const h = createWorld({ spawn: { x: 3.0, z: 0, facing: 1 } });
+    h.tap('jump');
+    h.until((p) => p.grounded, 200, 'landing');
+    assert.equal(h.pose.state, 'LAND_SOFT');
+    assert.equal(h.pose.ikTargets.lFoot.weight, 1, 'soles pin on touchdown');
+  });
+
+  test('crouch: emerging from under the lintel runs straight on; jump stands up only where it fits', () => {
+    const w = createWorld({ spawn: { x: lintel.min[0] - 0.6, z: 0, facing: 1 } });
+    w.hold('down', 'right');
+    w.until((p) => p.x > 0.5 * (lintel.min[0] + lintel.max[0]), 200, 'crawl under the lintel');
+    assert.equal(w.pose.state, 'CROUCH_WALK');
+    w.tap('jump', 'right');                  // down released and jump pressed with no headroom
+    assert.ok(w.pose.crouching && w.pose.state === 'CROUCH_WALK' && w.pose.z === 0, `stays crouched: ${fmt(w.pose)}`);
+    const seen = new Set();
+    w.until((p) => { seen.add(p.state); return !p.crouching; }, 300, 'stand up past the lintel');
+    assert.equal(w.pose.state, 'RUN_START', 'stands straight into a run');
+    assert.ok(w.pose.vx >= C.crouchWalkSpeed, `carries the crouch-walk speed: ${fmt(w.pose)}`);
+    assert.ok(!seen.has('IDLE') && !seen.has('JUMP_STANDING'), [...seen].join());
+
+    const o = createWorld({ spawn: { x: 3.0, z: 0, facing: 1 } });
+    o.hold('down');
+    o.tick();
+    assert.equal(o.pose.state, 'CROUCH');
+    o.tap('jump', 'down');
+    assert.equal(o.pose.state, 'JUMP_STANDING', 'open space: stands and jumps at once');
+    assert.equal(o.pose.crouching, false);
+    assert.equal(o.player.getBox().height, STAND);
+  });
+
+  test('holding forward through LEDGE_CLIMB_UP flows straight into a full-speed RUN_LOOP', () => {
+    const w = createWorld();
+    hangOnTerrace(w);
+    w.hold('up', 'right');
+    w.tick();
+    assert.equal(w.pose.state, 'LEDGE_CLIMB_UP');
+    w.until((p) => p.state !== 'LEDGE_CLIMB_UP', 80, 'climb end');
+    assert.equal(w.pose.state, 'RUN_LOOP');
+    assert.equal(w.pose.vx, C.runSpeed);
+    assert.equal(w.pose.z, top);
+    assert.equal(w.pose.grounded, true);
+    close(w.pose.x, lipL.x - lipL.normalX * C.mantleInset + C.runSpeed * DT, 1e-9, 'runs on from the mantle spot');
+  });
+
+  test('coyote time: a jump 0.11 s after running off an edge is a running jump, 0.13 s is too late', () => {
+    const jumpAfter = (seconds) => {
+      const w = createWorld({ spawn: { x: lipL.x + 1.0, z: top, facing: 1 } });
+      w.hold('right');
+      w.until((p) => p.state === 'FALL', 300, 'walk off');
+      w.until((p) => p.stateTime + DT >= seconds - 1e-9, 30, `${seconds} s of falling`);
+      w.tap('jump', 'right');
+      return w.pose.state;
+    };
+    assert.equal(jumpAfter(0.11), 'JUMP_RUNNING');
+    assert.equal(jumpAfter(0.13), 'FALL');
+  });
+
+  test('holding back toward the lip while a loose tile drops away catches ledge_r2_chasm_near', () => {
+    const fallFromTile = (...held) => {
+      const w = createWorld({ spawn: { x: tile1.min[0] + 0.4, z: 0, facing: 1 } });
+      w.until((p) => p.state === 'FALL', 120, 'tile drops away');
+      w.hold(...held);
+      w.until((p) => p.state === 'LEDGE_HANG' || p.state === 'DEAD', 240, 'catch or death');
+      return w.pose;
+    };
+    const caught = fallFromTile('left');
+    assert.equal(caught.state, 'LEDGE_HANG');
+    assert.equal(caught.ledgeId, nearLip.id);
+    assert.equal(caught.facing, -nearLip.normalX, 'turned to face the lip');
+    assert.equal(fallFromTile().state, 'DEAD', 'without input the Prince falls onto the spikes');
   });
 });
 

@@ -260,7 +260,7 @@ describe('3. cross-fade blending', () => {
 
   test('facing flip at a transition (RUN_TURN → RUN_START) keeps the world pose continuous', () => {
     const g = newGraph();
-    const before = snapshot(g, pose('RUN_TURN', 0.18, { x: 4 }));
+    const before = snapshot(g, pose('RUN_TURN', clips.RUN_TURN.duration, { x: 4 }));
     const after = snapshot(g, pose('RUN_START', 0, { x: 4, facing: -1, prevState: 'RUN_TURN', blendAlpha: 0 }));
     closeArr(after.pos, before.pos, 1e-5);
     closeArr(after.m, before.m, 1e-5);
@@ -454,7 +454,7 @@ describe('5. procedural PoP clips', () => {
       assert.ok(c.duration > 0 && c.duration <= 3, `${s} duration ${c.duration}`);
       assert.ok(Object.keys(c.tracks).length >= 8, `${s} animates the body`);
     }
-    for (const s of ['IDLE', 'RUN_LOOP', 'CROUCH_WALK', 'FALL', 'LEDGE_HANG']) assert.equal(clips[s].loop, true, s);
+    for (const s of ['IDLE', 'RUN_LOOP', 'CROUCH', 'CROUCH_WALK', 'FALL', 'LEDGE_HANG']) assert.equal(clips[s].loop, true, s);
     for (const s of ['STEP', 'JUMP_STANDING', 'LAND_HARD', 'LEDGE_CLIMB_UP']) assert.equal(clips[s].loop, false, s);
   });
 
@@ -490,6 +490,100 @@ describe('5. procedural PoP clips', () => {
     }
     const run = (t) => jointOf(at('RUN_LOOP', t), 'foot_l');
     assert.ok(dist(run(0), run(0.26)) > 0.3, 'run cycle swings the legs');
+  });
+
+  // player_sim FEET_PINNED soles (FOOT_FORWARD 0.08, FOOT_SPREAD 0.10) for a character at the origin.
+  const PINNED_SOLES = { lFoot: [0.08, 0.10, 0], rFoot: [-0.08, -0.10, 0] };
+  const pinnedSoles = (weight = 1) => ({ lFoot: target(PINNED_SOLES.lFoot, weight), rFoot: target(PINNED_SOLES.rFoot, weight) });
+  // Boot sole proxy rigid in the foot frame, fitted to the shipped prince.hskin boot: flat from heel to
+  // ball, toe tip sprung 2 cm. Its lowest point is the boot's floor clearance.
+  const BOOT_SOLE = [[-0.02, 0, -0.08], [0.11, 0, -0.08], [0.20, 0, -0.06]];
+  function soleClearance(m) {
+    let lo = Infinity;
+    for (const side of ['l', 'r']) {
+      const b = boneIndex.get(`foot_${side}`);
+      for (const o of BOOT_SOLE) lo = Math.min(lo, xform(m, b * 16, o.map((v, k) => REST_JOINTS[b * 3 + k] + v))[2]);
+    }
+    return lo;
+  }
+
+  test('CROUCH is a grounded athletic squat: low hips, head down, knees forward, soles on the pinned marks', () => {
+    for (const t of [0.12, 0.5, 1.0]) {               // planted from the end of the opening gather on
+      const g = newGraph(), m = g.evaluate(pose('CROUCH', t));
+      const hz = jointOf(g, 'hips')[2];
+      assert.ok(hz >= 0.45 && hz <= 0.53, `CROUCH@${t} hips z ${hz}`);
+      assert.ok(jointOf(g, 'head')[2] < 0.85, `CROUCH@${t} head z ${jointOf(g, 'head')[2]}`);
+      for (const side of ['l', 'r']) {
+        const hip = jointOf(g, `thigh_${side}`), knee = jointOf(g, `shin_${side}`);
+        assert.ok(knee[0] > hip[0] + 0.25 && knee[2] >= 0.18 && knee[2] <= 0.45, `CROUCH@${t} knee_${side} ${knee}`);
+        close(jointOf(g, `foot_${side}`)[2], 0.08, 0.005, `CROUCH@${t} ankle_${side}`);
+      }
+      for (const key of ['lFoot', 'rFoot']) {
+        assert.ok(dist(effectorOf(m, key), PINNED_SOLES[key]) < 0.005, `CROUCH@${t} FK ${key} sole off the pinned mark`);
+      }
+    }
+  });
+
+  test('CROUCH opens on a gathered key: boots lifted and flat in FK, invisible once the soles are pinned', () => {
+    const g = newGraph();
+    let m = g.evaluate(pose('CROUCH', 0));
+    for (const side of ['l', 'r']) assert.ok(jointOf(g, `foot_${side}`)[2] > 0.18, `FK gather lifts ankle_${side}`);
+    assert.ok(soleClearance(m) > 0.08, `FK gather sole clearance ${soleClearance(m)}`);
+    for (const t of [0, 0.03, 0.06, 0.09]) {
+      m = g.evaluate(pose('CROUCH', t, { ikTargets: pinnedSoles() }));
+      for (const key of ['lFoot', 'rFoot']) {
+        assert.ok(dist(effectorOf(m, key), PINNED_SOLES[key]) < 0.002, `pinned CROUCH@${t} ${key} off its mark`);
+      }
+      close(soleClearance(m), 0, 0.002, `pinned CROUCH@${t} soles flat on the floor`);
+    }
+  });
+
+  // Regression (V3R·a1): stopping a crouch-walk applied full foot IK on tick 1 of the fade, snapping the
+  // ankles 24–34 cm and driving a boot 15.7 cm through the floor. player_sim now eases the pins in as
+  // blendAlpha²; stop on every tick of a whole stride cycle (both halves) and follow the fade through.
+  test('no pop: stopping a crouch-walk on either half of the stride keeps the ankles continuous and the boots on the floor', () => {
+    const { duration } = clips.CROUCH_WALK, cycle = Math.round(duration * 120);
+    for (let stop = cycle; stop < 2 * cycle; stop++) {  // after one warm cycle, stop at each tick of the next
+      const g = newGraph();
+      let m, floor = Infinity;
+      for (let k = 0; k <= stop; k++) m = g.evaluate(pose('CROUCH_WALK', k / 120));
+      floor = Math.min(floor, soleClearance(m));
+      let ankles = [jointOf(g, 'foot_l'), jointOf(g, 'foot_r')];
+      for (let k = 1; k <= 24; k++) {                  // 0.2 s at 120 Hz; blendAlpha = stateTime / blendDuration
+        const t = k / 120, a = Math.min(1, t / 0.07);
+        m = g.evaluate(pose('CROUCH', t, { prevState: 'CROUCH_WALK', blendAlpha: a, ikTargets: pinnedSoles(a * a) }));
+        const at = `stop @${(stop / 120).toFixed(3)}s tick ${k}`;
+        assert.ok(jointOf(g, 'hips')[2] < 0.55, `${at} hips z ${jointOf(g, 'hips')[2]}`);
+        assert.ok(jointOf(g, 'head')[2] < 0.90, `${at} head z ${jointOf(g, 'head')[2]}`);
+        const next = [jointOf(g, 'foot_l'), jointOf(g, 'foot_r')];
+        for (const i of [0, 1]) assert.ok(dist(next[i], ankles[i]) < 0.08, `${at} ankle ${'lr'[i]} moved ${dist(next[i], ankles[i])} m`);
+        assert.ok(soleClearance(m) > -0.005, `${at} boot ${soleClearance(m)} m below the floor`);
+        ankles = next;
+      }
+      assert.ok(floor > -0.005, `crawl contact ${floor}`);
+      for (const key of ['lFoot', 'rFoot']) assert.ok(dist(effectorOf(m, key), PINNED_SOLES[key]) < 0.002, `${key} settles on its mark`);
+    }
+  });
+
+  test('CROUCH_WALK is a real grounded stride: long steps, hip bob, low head, counter-swinging arms', () => {
+    const { duration } = clips.CROUCH_WALK, g = newGraph();
+    const range = () => ({ lo: Infinity, hi: -Infinity });
+    const footX = range(), hipsZ = range(), handX = range();
+    let headMax = -Infinity, ankleMin = Infinity;
+    const grow = (r, v) => { r.lo = Math.min(r.lo, v); r.hi = Math.max(r.hi, v); };
+    for (let i = 0; i <= 208; i++) {
+      g.evaluate(pose('CROUCH_WALK', (i / 208) * duration));
+      grow(footX, jointOf(g, 'foot_l')[0]);
+      grow(hipsZ, jointOf(g, 'hips')[2]);
+      grow(handX, jointOf(g, 'hand_l')[0]);
+      headMax = Math.max(headMax, jointOf(g, 'head')[2]);
+      ankleMin = Math.min(ankleMin, jointOf(g, 'foot_l')[2], jointOf(g, 'foot_r')[2]);
+    }
+    assert.ok(footX.hi - footX.lo >= 0.25, `stride ${footX.hi - footX.lo}`);
+    assert.ok(hipsZ.hi - hipsZ.lo >= 0.015 && hipsZ.hi < 0.54, `hips z ${hipsZ.lo}..${hipsZ.hi}`);
+    assert.ok(headMax < 0.88, `head z ${headMax}`);
+    assert.ok(handX.hi - handX.lo >= 0.08, `arm swing ${handX.hi - handX.lo}`);
+    assert.ok(ankleMin >= 0.075, `ankle z ${ankleMin}`);
   });
 });
 

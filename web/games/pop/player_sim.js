@@ -25,7 +25,9 @@ export const PLAYER_STATES = Object.freeze({
 });
 const S = PLAYER_STATES;
 
-// Meters, seconds, m/s, m/s². Tuned against scenes/04-pop-dungeon/scene_priors.json (see T6 plan §2.2).
+// Meters, seconds, m/s, m/s². Tuned against scenes/04-pop-dungeon/scene_priors.json (T6 plan §2.2;
+// V3 plan §1.1 for the responsiveness timings). Geometry-coupled values (sizes, gravity, run / jump
+// speeds, hard-land drop, hang / mantle offsets) are what keep the 3 rooms solvable: change with care.
 export const PLAYER_CONFIG = Object.freeze({
   width: 0.50,
   standHeight: 1.75,
@@ -33,38 +35,42 @@ export const PLAYER_CONFIG = Object.freeze({
   gravity: 18.0,
   maxFallSpeed: 20.0,
   runSpeed: 4.6,
-  crouchWalkSpeed: 1.8,
+  crouchWalkSpeed: 2.2,
   stepDistance: 0.45,
   stepDuration: 0.25,
-  runStartDuration: 0.14,
-  runTurnDuration: 0.18,
-  runStopDuration: 0.14,
+  runStartDuration: 0.08,      // 0 → runSpeed ramp time (the ramp starts at runStartMinVx)
+  runStartMinVx: 1.6,          // a run moves on its very first tick
+  runTurnDuration: 0.10,
+  runStopDuration: 0.09,
   jumpStandVz: 6.4,
   jumpStandVx: 3.1,
   jumpRunVz: 6.7,
   jumpRunVx: 5.4,
+  jumpCutMultiplier: 0.70,     // releasing jump while a standing jump still rises scales vz once (short hop)
+  airAccel: 14.0,              // mid-air steering toward the held direction (never drags when released)
+  airMaxSpeedStand: 3.4,       // steering speed cap for standing jumps / falls; running jumps cap at jumpRunVx
   runJumpMinSpeedFrac: 0.75,   // |vx| >= frac * runSpeed makes a coyote / landing jump a running jump
-  coyoteTime: 0.10,
-  jumpBufferTime: 0.12,
+  coyoteTime: 0.12,
+  jumpBufferTime: 0.14,
   hardLandDrop: 2.5,
-  landSoftDuration: 0.10,
-  landSoftCancelTime: 0.06,
-  landHardDuration: 0.35,
-  ledgeReach: Object.freeze({ minForward: 0.10, maxForward: 0.55, minZ: 0.80, maxZ: 2.05 }),
-  ledgeGrabMinAirTime: 0.06,
+  landSoftDuration: 0.08,
+  landSoftCancelTime: 0.0,     // LAND_SOFT takes run / jump / crouch input from the tick after touchdown
+  landHardDuration: 0.22,
+  ledgeReach: Object.freeze({ minForward: 0.05, maxForward: 0.65, minZ: 0.70, maxZ: 2.15 }),
+  ledgeGrabMinAirTime: 0.04,
   hangWallOffset: 0.27,        // body center off the wall face while hanging (half width + 0.02)
   hangFeetOffset: 1.75,        // feet below the lip while hanging
   mantleInset: 0.45,           // climb-up lands this far onto the platform
-  ledgeGrabDuration: 0.12,
-  ledgeClimbDuration: 0.42,
+  ledgeGrabDuration: 0.08,
+  ledgeClimbDuration: 0.36,
   ledgeDropDuration: 0.08,
   regrabCooldown: 0.30,
   climbDownDuration: 0.30,
   climbDownReach: 0.60,        // CLIMB_DOWN finds an edge within ± this of the feet
   stepFootstepTime: 0.20,
-  runFootstepInterval: 0.26,
-  crouchFootstepInterval: 0.38,
-  blendDuration: 0.10,
+  runFootstepInterval: 0.24,   // RUN_LOOP half-cycle
+  crouchFootstepInterval: 0.26, // CROUCH_WALK half-cycle (0.56 m stride / 0.26 s ≈ crouchWalkSpeed)
+  blendDuration: 0.07,
 });
 
 const GROUNDED = new Set([S.IDLE, S.STEP, S.RUN_START, S.RUN_LOOP, S.RUN_TURN, S.RUN_STOP,
@@ -120,6 +126,8 @@ export function createPlayerSim(priors, configOverrides = {}) {
   let state = S.IDLE, prevState = S.IDLE, stateTime = 0;
   let grounded = true, crouching = false;
   let fallStartZ = 0, regrabTimer = 0, stepLeft = 0, footTimer = 0;
+  let jumpCutDone = false;                    // the current standing jump was already trimmed
+  let footPin = 1, footPinFrom = 1;           // shown FEET_PINNED IK weight; its value when the state began
   let ledge = null, ledgeX = 0, ledgeZ = 0;   // held ledge + effective lip point
   let hangX = 0, hangZ = 0, topX = 0, topZ = 0, fromX = 0, fromZ = 0;
   // Per-step context (set at the top of step()).
@@ -149,6 +157,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
   }
 
   function setState(next) {
+    footPinFrom = footPin;
     prevState = state;
     state = next;
     stateTime = 0;
@@ -180,7 +189,18 @@ export function createPlayerSim(priors, configOverrides = {}) {
     }
     fallStartZ = z;
     grounded = false;
+    jumpCutDone = false;
     events.push('jump');
+  }
+
+  // Jump out of carried momentum (landing, coyote): fast enough and not steered against, it is a running
+  // jump along the signed velocity, so air steering that reversed vx never launches back the stale way;
+  // otherwise a standing jump toward the held direction.
+  function jumpFromMomentum() {
+    const dir = Math.sign(vx);
+    if (Math.abs(vx) >= runJumpMinSpeed && moveDir !== -dir) { facing = dir; startJump(true); return; }
+    if (moveDir) facing = moveDir;
+    startJump(false);
   }
 
   function startFall() {
@@ -194,6 +214,34 @@ export function createPlayerSim(priors, configOverrides = {}) {
     vx = next === S.CROUCH_WALK ? facing * cfg.crouchWalkSpeed : 0;
     setState(next);
     events.push('crouch');
+  }
+
+  // down from a grounded move: crouch-walk on in the held direction, or settle into CROUCH.
+  function duck() {
+    if (moveDir) facing = moveDir;
+    enterCrouch(moveDir ? S.CROUCH_WALK : S.CROUCH);
+  }
+
+  // A run in `dir` that already moves on this tick, keeping any speed it carries that way.
+  function startRun(dir) {
+    facing = dir;
+    vx = dir * Math.max(cfg.runStartMinVx, dir * vx);
+    setState(S.RUN_START);
+  }
+
+  // Direction held while braking (RUN_STOP, LAND_SOFT): carry a fast run on at full speed, skid-turn
+  // out of one, or start a fresh run from low speed.
+  function steerRun(dir) {
+    const along = dir * vx;
+    if (along >= runJumpMinSpeed) {
+      facing = dir; vx = dir * cfg.runSpeed;
+      setState(S.RUN_LOOP);
+    } else if (-along >= runJumpMinSpeed && dir === -facing) {
+      setState(S.RUN_TURN);
+      events.push('turn_skid');
+    } else {
+      startRun(dir);
+    }
   }
 
   function land() {
@@ -298,7 +346,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
     facing = moveDir;
     if (blocked(facing)) return;
     if (!careful) {
-      setState(S.RUN_START);
+      startRun(facing);
     } else if (groundUnder(x + facing * (stepSpeed * dt + hw))) {
       stepLeft = cfg.stepDistance;
       setState(S.STEP);
@@ -306,41 +354,57 @@ export function createPlayerSim(priors, configOverrides = {}) {
   }
 
   function thinkRunStart() {
-    if (consumeJump()) { startJump(false); return; }
-    if (down) { enterCrouch(S.CROUCH_WALK); return; }
+    if (consumeJump()) { startJump(Math.abs(vx) >= runJumpMinSpeed); return; }
+    if (down) { duck(); return; }
     if (!moveDir) { setState(S.RUN_STOP); return; }
-    if (moveDir === -facing) { facing = moveDir; setState(S.RUN_START); }
+    if (moveDir === -facing) { startRun(moveDir); return; }
     vx = approach(vx, facing * cfg.runSpeed, runAccel * dt);
     if (vx === facing * cfg.runSpeed) setState(S.RUN_LOOP);
   }
 
   function thinkRunLoop() {
     if (consumeJump()) { startJump(true); return; }
-    if (down) { enterCrouch(S.CROUCH_WALK); return; }
+    if (down) { duck(); return; }
     if (moveDir === -facing) { setState(S.RUN_TURN); events.push('turn_skid'); return; }
     if (!moveDir || careful) { setState(S.RUN_STOP); return; }
     vx = facing * cfg.runSpeed;
     footsteps(cfg.runFootstepInterval);
   }
 
+  // The skid keeps facing until vx reaches 0; a jump or crouch cancels it in the held direction.
   function thinkRunTurn() {
+    if (consumeJump()) { if (moveDir) facing = moveDir; startJump(false); return; }
+    if (down) { duck(); return; }
     vx = approach(vx, 0, turnDecel * dt);
     if (vx !== 0) return;
     facing = -facing;
-    setState(moveDir === facing ? S.RUN_START : S.IDLE);
+    if (moveDir === facing && !careful && !blocked(facing)) startRun(facing);
+    else setState(S.IDLE);
   }
 
   function thinkRunStop() {
-    if (consumeJump()) { startJump(false); return; }
-    if (down) { enterCrouch(S.CROUCH); return; }
-    if (moveDir === facing && !careful) { vx = facing * cfg.runSpeed; setState(S.RUN_LOOP); return; }
-    if (moveDir === -facing) { setState(S.RUN_TURN); events.push('turn_skid'); return; }
+    if (consumeJump()) { startJump(Math.abs(vx) >= runJumpMinSpeed); return; }
+    if (down) { duck(); return; }
+    if (moveDir && !careful && !blocked(moveDir)) { steerRun(moveDir); return; }
     vx = approach(vx, 0, stopDecel * dt);
     if (vx === 0) setState(S.IDLE);
   }
 
   function thinkCrouch() {
-    if (!down && canStand()) { crouching = false; vx = 0; setState(S.IDLE); return; }
+    // Standing up (to jump, or because down was released) only happens where the standing box fits.
+    const roomToStand = canStand();
+    if (roomToStand && consumeJump()) {
+      crouching = false;
+      if (moveDir) facing = moveDir;
+      startJump(false);
+      return;
+    }
+    if (roomToStand && !down) {
+      crouching = false;
+      if (moveDir && !careful && !blocked(moveDir)) startRun(moveDir);
+      else { vx = 0; setState(S.IDLE); }
+      return;
+    }
     if (moveDir) facing = moveDir;
     if (state === S.CROUCH) {
       vx = 0;
@@ -355,17 +419,32 @@ export function createPlayerSim(priors, configOverrides = {}) {
   }
 
   function thinkLandSoft() {
-    if (stateTime >= cfg.landSoftCancelTime - TIME_EPS && consumeJump()) {
-      startJump(Math.abs(vx) >= runJumpMinSpeed);
-      return;
+    if (stateTime >= cfg.landSoftCancelTime - TIME_EPS) {
+      if (consumeJump()) { jumpFromMomentum(); return; }
+      if (down) { duck(); return; }
+      if (moveDir && !careful && !blocked(moveDir)) { steerRun(moveDir); return; }
     }
     vx = approach(vx, 0, stopDecel * dt);
-    if (!done(cfg.landSoftDuration)) return;
-    if (moveDir === facing && !careful) {
-      setState(S.RUN_START);
-    } else {
-      vx = 0;
-      setState(S.IDLE);
+    if (done(cfg.landSoftDuration)) { vx = 0; setState(S.IDLE); }
+  }
+
+  // Airborne decisions (JUMP_*, FALL, LEDGE_DROP). Runs before moveAir, so a take-off tick keeps the
+  // exact take-off velocity startJump set.
+  function thinkAir() {
+    if (state === S.FALL && coyote.isAvailable() && consumeJump()) {
+      jumpFromMomentum();
+      return;
+    }
+    if (state === S.LEDGE_DROP && done(cfg.ledgeDropDuration)) setState(S.FALL);
+    if (state === S.JUMP_STANDING && !jumpCutDone && vz > 0 && !input.isDown('jump') && !input.isDown('up')) {
+      vz *= cfg.jumpCutMultiplier;
+      jumpCutDone = true;
+    }
+    // Steering only accelerates toward the held direction (up to the cap), never drags a faster arc,
+    // and leaves facing alone so the forward ledge probe and the pose stay put.
+    if (moveDir) {
+      const maxSpeed = state === S.JUMP_RUNNING ? cfg.jumpRunVx : cfg.airMaxSpeedStand;
+      if (moveDir * vx < maxSpeed) vx = approach(vx, moveDir * maxSpeed, cfg.airAccel * dt);
     }
   }
 
@@ -384,12 +463,20 @@ export function createPlayerSim(priors, configOverrides = {}) {
     events.push('ledge_climb');
   }
 
+  // Lands on the platform flowing straight into what is held: crouch(-walk) under a low ceiling or with
+  // down, a full-speed run with forward, otherwise IDLE (up alone never chains into a jump).
   function finishClimbUp() {
     x = topX; z = topZ; vx = 0; vz = 0;
     ledge = null;
     grounded = true;
-    crouching = !canStand();
-    setState(crouching ? S.CROUCH : S.IDLE);
+    if (down || !canStand()) { duck(); return; }
+    crouching = false;
+    if (moveDir === facing && !careful && !blocked(facing)) {
+      vx = facing * cfg.runSpeed;
+      setState(S.RUN_LOOP);
+    } else {
+      setState(S.IDLE);
+    }
   }
 
   function think() {
@@ -410,12 +497,10 @@ export function createPlayerSim(priors, configOverrides = {}) {
         vx = 0;
         if (done(cfg.landHardDuration)) setState(S.IDLE);
         break;
+      case S.JUMP_STANDING:
+      case S.JUMP_RUNNING:
       case S.FALL:
-        if (coyote.isAvailable() && consumeJump()) startJump(Math.abs(vx) >= runJumpMinSpeed);
-        break;
-      case S.LEDGE_DROP:
-        if (done(cfg.ledgeDropDuration)) setState(S.FALL);
-        break;
+      case S.LEDGE_DROP: thinkAir(); break;
       case S.LEDGE_GRAB:
         if (holdLedge() && done(cfg.ledgeGrabDuration)) setState(S.LEDGE_HANG);
         break;
@@ -426,7 +511,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
       case S.CLIMB_DOWN:
         if (done(cfg.climbDownDuration)) setState(S.LEDGE_HANG);
         break;
-      default: break; // JUMP_*: committed arcs, nothing to decide mid-air
+      default: break;
     }
   }
 
@@ -475,7 +560,9 @@ export function createPlayerSim(priors, configOverrides = {}) {
     const canGrab = state === S.FALL ||
       ((state === S.JUMP_STANDING || state === S.JUMP_RUNNING) && stateTime >= cfg.ledgeGrabMinAirTime - TIME_EPS);
     if (!canGrab || regrabTimer > 0 || down) return;
-    const hit = priors.findLedgeGrab(x, z, facing, cfg.ledgeReach, dyn, ledgeHitA);
+    let hit = priors.findLedgeGrab(x, z, facing, cfg.ledgeReach, dyn, ledgeHitA);
+    // Falling past an edge while holding back toward it catches its lip (takeLedge turns to face it).
+    if (!hit && state === S.FALL && moveDir === -facing) hit = priors.findLedgeGrab(x, z, moveDir, cfg.ledgeReach, dyn, ledgeHitA);
     if (hit) {
       takeLedge(hit);
       setState(S.LEDGE_GRAB);
@@ -521,6 +608,20 @@ export function createPlayerSim(priors, configOverrides = {}) {
     }
   }
 
+  // Foot pins are continuous: each state eases the shown weight from its value when the state began
+  // toward the state's goal (1 pinned, 0 free) with the pose cross-fade, so nothing snaps on tick 1. A
+  // partial-weight IK slerp between far-apart leg poses sweeps the boots through the floor, so the weight
+  // spends little of the fade in between: pins ease in quadratically (the cross-fade first carries a
+  // stride's feet near their marks) and release cubically (the legs leave the marks within a few ticks).
+  // A landing pins at once: the soles touch down where they are.
+  function updateFootPin(blendAlpha) {
+    const goal = FEET_PINNED.has(state) ? 1 : 0;
+    if (goal && AIRBORNE.has(prevState)) return (footPin = 1);
+    const r = 1 - blendAlpha;
+    const s = goal > footPinFrom ? blendAlpha * blendAlpha : 1 - r * r * r;
+    return (footPin = footPinFrom + (goal - footPinFrom) * s);
+  }
+
   function writePose() {
     pose.x = x; pose.z = z; pose.facing = facing; pose.vx = vx; pose.vz = vz;
     pose.state = state; pose.stateTime = stateTime; pose.prevState = prevState;
@@ -533,7 +634,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
     const hx = ledge ? ledgeX : x, hz = ledge ? ledgeZ : z;
     setIk(t.lHand, hx, y + HAND_SPREAD * facing, hz, hand);
     setIk(t.rHand, hx, y - HAND_SPREAD * facing, hz, hand);
-    const foot = FEET_PINNED.has(state) ? 1 : 0;
+    const foot = updateFootPin(pose.blendAlpha);
     setIk(t.lFoot, x + FOOT_FORWARD * facing, y + FOOT_SPREAD * facing, z, foot);
     setIk(t.rFoot, x - FOOT_FORWARD * facing, y - FOOT_SPREAD * facing, z, foot);
     return pose;
@@ -586,9 +687,10 @@ export function createPlayerSim(priors, configOverrides = {}) {
   function reset(spawn = priors.spawn) {
     x = spawn.x; z = spawn.z; facing = spawn.facing === -1 ? -1 : 1;
     vx = 0; vz = 0;
-    state = S.IDLE; prevState = S.IDLE; stateTime = 0;
+    state = S.IDLE; prevState = S.IDLE; stateTime = 0; footPin = 1; footPinFrom = 1;
     grounded = true; crouching = false;
     fallStartZ = z; regrabTimer = 0; stepLeft = 0; footTimer = 0;
+    jumpCutDone = false;
     ledge = null; ledgeX = 0; ledgeZ = 0;
     hangX = 0; hangZ = 0; topX = 0; topZ = 0; fromX = 0; fromZ = 0;
     coyote.consume();
