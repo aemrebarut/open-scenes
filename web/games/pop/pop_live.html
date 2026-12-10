@@ -16,6 +16,7 @@
   .pill { padding: 1px 7px; border-radius: 3px; font-weight: 600; letter-spacing: 0.08em; }
   #mode { background: #2a2620; color: #e0b46a; }
   #mode.orbit { background: #1d2530; color: #7fb4e6; }
+  #mode.tilt { background: #222a1e; color: #a9cf8a; }
   #state { background: #1f1f22; color: #a8a39a; }
   #mute { pointer-events: auto; cursor: pointer; font: inherit; color: #a8a39a; background: #1f1f22;
           border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 3px; padding: 1px 7px; }
@@ -33,7 +34,7 @@
   <button id="mute" type="button">SOUND ON</button>
 </div>
 <div id="banner" hidden></div>
-<div id="hud-keys" class="hud">←/→ Run · Shift Careful Step · ↑/Space Jump/Climb · ↓ Crouch/Drop · C 3D Camera · O Ortho · R Reset Camera · M Mute · Enter Retry</div>
+<div id="hud-keys" class="hud">←/→ Run · Shift Careful Step · ↑/Space Jump/Climb · ↓ Crouch/Drop · C 2D/3D Tilt · Shift+C Orbit · Drag Tilt · O Ortho · R Reset Camera · M Mute · Enter Retry</div>
 <div id="loading">Loading dungeon…</div>
 
 <script type="module">
@@ -41,7 +42,7 @@ import { loadWorldPriors } from '../../engine/priors.js';
 import { createGameLoop } from '../../engine/game_loop.js';
 import { createInputManager, DEFAULT_BINDINGS } from '../../engine/input.js';
 import { createCameraRig } from '../../engine/camera_rig.js';
-import { createRenderer3D, buildUnitBoxMesh, HSKIN_STRIDE } from '../../engine/renderer_3d.js';
+import { createRenderer3D, buildUnitBoxMesh, platesFromManifest, HSKIN_STRIDE } from '../../engine/renderer_3d.js';
 import { createAnimGraph, createHumanoidSkeleton, createProceduralPopClips, HUMANOID_IK_CHAINS } from '../../engine/anim_graph.js';
 import { createRoomSim } from './room_sim.js';
 import { createPlayerSim } from './player_sim.js';
@@ -49,11 +50,18 @@ import { createPopAudio } from './pop_audio.js';
 
 // `npm run serve` roots at web/ (and maps /scenes/), the verify-live harness roots at the repo.
 // ?priors=<url> overrides both; soundscape.json is read from the same directory.
-const PRIORS_URL = new URL(new URLSearchParams(location.search).get('priors')
+// ?graybox=1 skips all art · ?plates=0 skips the NB3 room plates · ?plates=<url> overrides their manifest
+// · ?cam=room_2d|tilt_3d|free_orbit picks the starting camera (default tilt_3d).
+const QUERY = new URLSearchParams(location.search);
+const PRIORS_URL = new URL(QUERY.get('priors')
   ?? (location.pathname.startsWith('/web/') ? '../../../' : '../../') + 'scenes/04-pop-dungeon/scene_priors.json', location.href);
 const SOUNDSCAPE_URL = new URL('soundscape.json', PRIORS_URL);
 const BUNDLE_URL = new URL('bundle/', PRIORS_URL);
-const FORCE_GRAYBOX = new URLSearchParams(location.search).get('graybox') === '1';
+const FORCE_GRAYBOX = QUERY.get('graybox') === '1';
+const PLATES_PARAM = QUERY.get('plates');
+const PLATES_URL = PLATES_PARAM === '0' ? null : new URL(PLATES_PARAM || new URL('plates_manifest.json', BUNDLE_URL).href, location.href);
+const CAMERA_MODES = ['room_2d', 'tilt_3d', 'free_orbit'];
+const INITIAL_CAMERA = CAMERA_MODES.includes(QUERY.get('cam')) ? QUERY.get('cam') : 'tilt_3d';
 
 const BINDINGS = { ...DEFAULT_BINDINGS, ortho: ['KeyO'], mute: ['KeyM'], retry: ['Enter', 'Backspace'] };
 
@@ -127,6 +135,7 @@ async function tryLoadDungeonArt(renderer) {
       mesh: await renderer.loadHMesh(new URL(m.file, BUNDLE_URL).href),
       materialBG: matBGs[m.material] ?? null,
       cutaway: !!m.cutaway,
+      dynamic: !!m.dynamic,
       solidId: m.solidId ?? null,
     })));
     if (!entries.length) return false;
@@ -136,6 +145,25 @@ async function tryLoadDungeonArt(renderer) {
   } catch (err) {
     console.warn('[pop_live] dungeon art unavailable, using graybox:', err.message);
     return false;
+  }
+}
+
+// V1's camera-projected NB3 room plates (bundle/plates_manifest.json). Optional: an absent manifest is the
+// normal pre-V1 state (PBR only); a malformed one warns and also falls back to PBR. Returns rooms loaded.
+async function tryLoadRoomPlates(renderer, priors) {
+  if (FORCE_GRAYBOX || !PLATES_URL) return 0;
+  try {
+    const res = await fetch(PLATES_URL);
+    if (!res.ok) {
+      console.info(`[pop_live] no room plates (HTTP ${res.status} for ${PLATES_URL.pathname}); PBR only`);
+      return 0;
+    }
+    const { plates, skipped } = platesFromManifest(await res.json(), PLATES_URL.href, priors);
+    for (const s of skipped) console.warn(`[pop_live] plates manifest: skipped room '${s.roomId}' (${s.reason})`);
+    return plates.length ? await renderer.setRoomPlates(plates) : 0;
+  } catch (err) {
+    console.warn('[pop_live] room plates unavailable, PBR only:', err.message);
+    return 0;
   }
 }
 
@@ -174,12 +202,16 @@ async function main() {
   let gpuErrors = 0;
   const renderer = await createRenderer3D({ canvas, priors, onError: () => { gpuErrors++; } });
   const skeleton = createHumanoidSkeleton();
-  const [, hasPrinceArt] = await Promise.all([tryLoadDungeonArt(renderer), tryLoadPrinceArt(renderer)]);
+  // Plates project onto the Blender room meshes, so they load only once that art is in.
+  const [platesLoaded, hasPrinceArt] = await Promise.all([
+    tryLoadDungeonArt(renderer).then((hasArt) => (hasArt ? tryLoadRoomPlates(renderer, priors) : 0)),
+    tryLoadPrinceArt(renderer),
+  ]);
   if (!hasPrinceArt) await loadMannequin(renderer, skeleton.bones);
   const animGraph = createAnimGraph({ skeleton, clips: createProceduralPopClips(skeleton), ikChains: HUMANOID_IK_CHAINS });
   const skinMatrices = new Float32Array(animGraph.boneCount * 16);
 
-  const cameraRig = createCameraRig({ priors, aspect: innerWidth / Math.max(1, innerHeight) });
+  const cameraRig = createCameraRig({ priors, aspect: innerWidth / Math.max(1, innerHeight), initialMode: INITIAL_CAMERA });
   cameraRig.attachPointerControls(canvas);
   const input = createInputManager({ bindings: BINDINGS, target: window });
   const roomSim = createRoomSim(priors);
@@ -210,9 +242,14 @@ async function main() {
   function step(dt, tick) {
     const simTime = tick * dt;
     input.beginTick(simTime);
-    if (input.wasJustPressed('cameraToggle')) cameraRig.toggleFreeOrbit();
+    // C: 2D room ↔ 3D tilt · Shift+C: free orbit (and back) · R: spring the tilt home, or re-frame the room.
+    if (input.wasJustPressed('cameraToggle')) {
+      if (input.isDown('careful')) cameraRig.toggleFreeOrbit(); else cameraRig.toggleTilt3D();
+    }
     if (input.wasJustPressed('ortho')) cameraRig.setProjection2D(cameraRig.getState().projection2d === 'ortho' ? 'perspective' : 'ortho');
-    if (input.wasJustPressed('cameraReset')) cameraRig.resetToRoom(pose.roomId);
+    if (input.wasJustPressed('cameraReset')) {
+      if (cameraRig.getMode() === 'tilt_3d') cameraRig.resetTilt(); else cameraRig.resetToRoom(pose.roomId);
+    }
     if (input.wasJustPressed('mute')) toggleMute();
     if (input.wasJustPressed('retry') && (pose.state === 'DEAD' || levelComplete)) { reset(); return; }
 
@@ -234,9 +271,10 @@ async function main() {
 
   function updateHud(cam) {
     setText('room', hud.room, priors.getRoomById(cam.roomId)?.name ?? cam.roomId);
-    const orbit = cam.mode === 'free_orbit';
-    setText('mode', hud.mode, orbit ? '3D ORBIT' : cam.projection2d === 'ortho' ? '2D ORTHO' : '2D ROOM');
+    const orbit = cam.mode === 'free_orbit', tilt = cam.mode === 'tilt_3d';
+    setText('mode', hud.mode, orbit ? '3D ORBIT' : tilt ? '3D TILT' : cam.projection2d === 'ortho' ? '2D ORTHO' : '2D ROOM');
     hud.mode.classList.toggle('orbit', orbit);
+    hud.mode.classList.toggle('tilt', tilt);
     setText('state', hud.state, pose.state);
     setText('mute', hud.mute, audio.isMuted() ? 'MUTED' : 'SOUND ON');
     const banner = pose.state === 'DEAD' ? 'Fallen — Press Enter to Retry'
@@ -267,6 +305,10 @@ async function main() {
 
   const loop = createGameLoop({ onStep: step, onRender: draw });
   reset();
+  // Warm-up frame behind the loading screen: every pipeline, texture and plate upload is resident on
+  // the GPU before the first visible frame.
+  draw();
+  await renderer.device.queue.onSubmittedWorkDone();
   loop.start();
   canvas.focus();
 
@@ -292,7 +334,11 @@ async function main() {
           grounded: pose.grounded, crouching: pose.crouching, ledgeId: pose.ledgeId,
         },
         interactables: Object.fromEntries([...roomSim.getInteractableStates()].map(([id, s]) => [id, { ...s }])),
-        camera: { mode: c.mode, projection2d: c.projection2d, roomId: c.roomId, cutawayFrontWall: c.cutawayFrontWall, eye: [...c.eye], target: [...c.target] },
+        camera: {
+          mode: c.mode, projection2d: c.projection2d, roomId: c.roomId, cutawayFrontWall: c.cutawayFrontWall,
+          eye: [...c.eye], target: [...c.target], tiltYaw: c.tiltYaw, tiltPitch: c.tiltPitch,
+        },
+        platesLoaded,
         audio: { unlocked: audioUnlocked, muted: audio.isMuted() },
         stats: renderer.getStats(),
       };
