@@ -314,6 +314,55 @@ describe('6. tilt_3d parallax mode (V2 default interactive camera)', () => {
     assert.equal(s.mode, 'tilt_3d');
   });
 
+  test('a drag during resetTilt continues from the displayed angle and cancels the spring (no jump)', () => {
+    const rig = tiltRig();
+    rig.setTilt(TILT_LIMITS.maxYaw, 0);
+    rig.resetTilt();
+    const shown = rig.update(1 / 120, pose(2)).tiltYaw;           // one 120 Hz tick into the reset
+    close(shown, TILT_LIMITS.maxYaw * Math.exp(-TILT_LIMITS.springRate / 120), 1e-12);
+    close(shown * 180 / Math.PI, 23.0, 0.01);
+    const px = TILT_LIMITS.dragRadPerPx;
+    let s = rig.tiltBy(-px, 0);                                      // a one-pixel drag
+    close(s.tiltYaw, shown - px, 1e-12);
+    close(yawOf(s), shown - px, 1e-9);
+    s = settle(rig, 2, 0.5, 1 / 120);
+    close(s.tiltYaw, shown - px, 1e-12);                             // the spring target was synchronised
+  });
+
+  test('pointer takeover freezes the on-screen angle (spring + parallax) and drags relative to it', () => {
+    const rig = tiltRig();
+    const handlers = {};
+    const el = {
+      clientHeight: 100,
+      addEventListener: (type, fn) => { handlers[type] = fn; },
+      removeEventListener: (type) => { delete handlers[type]; },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    };
+    const detach = rig.attachPointerControls(el);
+    handlers.pointermove({ pointerId: 1, clientX: 100, clientY: 50 });   // hover at the right edge
+    rig.setTilt(0.3, 0.1);
+    rig.resetTilt();
+    settle(rig, 2, 0.1, 1 / 120);                                      // mid-reset, parallax easing in
+    const live = rig.getState();                                       // live object: snapshot it
+    const before = { tiltYaw: live.tiltYaw, tiltPitch: live.tiltPitch, eye: [...live.eye] };
+    assert.ok(before.tiltYaw > 0.05 && before.tiltYaw < 0.3, `mid-reset yaw ${before.tiltYaw}`);
+    handlers.pointerdown({ pointerId: 1, clientX: 100, clientY: 50, button: 0 });
+    let s = rig.getState();
+    close(s.tiltYaw, before.tiltYaw, 1e-12);
+    close(s.tiltPitch, before.tiltPitch, 1e-12);
+    closeVec(s.eye, before.eye, 1e-9);
+    s = settle(rig, 2, 0.5, 1 / 120);
+    close(s.tiltYaw, before.tiltYaw, 1e-12);                          // holding still keeps the camera still
+    handlers.pointermove({ pointerId: 1, clientX: 101, clientY: 51 });  // one pixel right and down
+    s = rig.getState();
+    close(s.tiltYaw, before.tiltYaw - TILT_LIMITS.dragRadPerPx, 1e-12);
+    close(s.tiltPitch, before.tiltPitch + TILT_LIMITS.dragRadPerPx, 1e-12);
+    handlers.pointerup({ pointerId: 1 });
+    detach();
+    assert.deepEqual(Object.keys(handlers), []);
+  });
+
   test('pointer parallax eases in, stays bounded, combines with drag tilt under the clamp, and recentres', () => {
     const rig = tiltRig();
     rig.setPointerParallax(5, -5);                 // out of range → clamped to [-1, 1]

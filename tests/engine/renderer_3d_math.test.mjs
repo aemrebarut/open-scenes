@@ -16,6 +16,7 @@ import {
   computeRoomShadowVP, packSceneUBO, packInstance, buildDummyParts, createRenderer3D,
   packPlateUBO, computePlateProjection, computeRoomFlicker, torchFlicker, platesFromManifest,
   srgbToLinear, linearToSrgb, acesFilm, invAcesFilm, computeBlurTaps,
+  plateRoomSpan, PLATE_FEATHER_TAPS, plateFeatherVisibility,
 } from '../../web/engine/renderer_3d.js';
 import { createCameraRig } from '../../web/engine/camera_rig.js';
 
@@ -381,6 +382,7 @@ function makeFakeGPU() {
   const stats = {
     deviceDestroyed: 0, unconfigured: 0, listeners: 0, lastInstances: null,
     creates: {}, textures: [], texDestroyed: 0, bitmapsClosed: 0, bitmapOpts: null,
+    passes: [], lastPlate: null, shaders: [],
   };
   const stub = (own = {}) => new Proxy(own, {
     get: (t, k) => (k in t ? t[k] : k === 'then' || typeof k === 'symbol' ? undefined : () => stub()),
@@ -394,20 +396,30 @@ function makeFakeGPU() {
       return (...args) => { stats.creates[k] = (stats.creates[k] ?? 0) + 1; return v(...args); };
     },
   });
+  // Render passes are recorded as { colors: [{ format, size }], depth } (views remember their texture).
+  const dims = (sz) => (Array.isArray(sz) ? [...sz] : [sz.width, sz.height ?? 1]);
+  const target = (a) => (a.view?.desc?.format ? { format: a.view.desc.format, size: dims(a.view.desc.size) } : 'swapchain');
   const device = counting({
     createTexture: (desc) => {
       stats.textures.push(desc);
-      return stub({ destroy: () => { stats.texDestroyed++; } });
+      return stub({ destroy: () => { stats.texDestroyed++; }, createView: () => stub({ desc }) });
     },
+    createCommandEncoder: () => stub({
+      beginRenderPass: (d) => {
+        stats.passes.push({ colors: (d.colorAttachments ?? []).map(target), depth: !!d.depthStencilAttachment });
+        return stub();
+      },
+    }),
     features: new Set(),
     limits: { maxTextureDimension2D: 8192 },
     lost: new Promise(() => {}),
-    queue: stub({   // keep a copy of the last per-frame instance upload (the only MAX_INSTANCES-sized write)
+    queue: stub({   // keep the last per-frame instance upload and PlateUBO (the only writes of those sizes)
       writeBuffer: (buf, off, data, dOff = 0, size) => {
         if (data.length === MAX_INSTANCES * 28) stats.lastInstances = data.slice(dOff, dOff + size);
+        if (data.length === PLATE_UBO_BYTES / 4) stats.lastPlate = data.slice();
       },
     }),
-    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
+    createShaderModule: ({ code }) => { stats.shaders.push(code); return { getCompilationInfo: async () => ({ messages: [] }) }; },
     popErrorScope: async () => null,
     addEventListener: () => { stats.listeners++; },
     removeEventListener: () => { stats.listeners--; },
@@ -575,17 +587,64 @@ describe('6. V2 plate math: projection, manifest, tone curves, bloom taps', () =
     const out = new Float32Array(48).fill(-7);
     packPlateUBO(out, {
       viewProj: PLATE_VP, eye: [1, 2, 3], torchGain: 4, right: [5, 6, 7], enabled: 1, up: [8, 9, 10], dynShadow: 0.5,
-      fwd: [11, 12, 13], microNormal: 0.25, roomMinX: -2, roomMaxX: 14, xFade: 0.5, princePos: [2, 0, 1], contact: 0.6,
+      fwd: [11, 12, 13], microNormal: 0.25, roomMinX: -2, roomMaxX: 14, xFade: 0.5, featherTexels: 9, princePos: [2, 0, 1], contact: 0.6,
       contactRx: 0.3, contactRy: 0.2, contactMaxH: 1.5, depthB: 0.1, depthTol: 0.03, depthSlope: 0.002, depthValid: 1,
     });
     assert.deepEqual([...out.subarray(0, 16)], PLATE_VP);
     assert.deepEqual([...out.subarray(16, 32)], [1, 2, 3, 4, 5, 6, 7, 1, 8, 9, 10, 0.5, 11, 12, 13, 0.25]);
-    assert.deepEqual([...out.subarray(32, 44)], [-2, 14, 0.5, 0, 2, 0, 1, Math.fround(0.6), Math.fround(0.3), Math.fround(0.2), 1.5, 0]);
+    assert.deepEqual([...out.subarray(32, 44)], [-2, 14, 0.5, 9, 2, 0, 1, Math.fround(0.6), Math.fround(0.3), Math.fround(0.2), 1.5, 0]);
     assert.deepEqual([...out.subarray(44, 48)], [Math.fround(0.1), Math.fround(0.03), Math.fround(0.002), 1]);
     assert.throws(() => packPlateUBO(new Float32Array(47), {}), /need 48 floats, got 47/);
     const off = packPlateUBO(new Float32Array(48), {});
     assert.equal(off[23], 0, 'defaults leave the plate disabled');
+    assert.equal(off[35], 0, 'no feather unless asked');
     assert.equal(off[47], 0);
+  });
+
+  // Mirror of static_fs's x fade (smoothstep in from each end of the plateRoomSpan span).
+  const smooth = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+  const xFadeAt = ([lo, hi], x, fade) => smooth(lo, lo + fade, x) * (1 - smooth(hi - fade, hi, x));
+
+  test('the plate x-span ends exactly at doorways (shared room bounds); only outer end walls are padded', () => {
+    const span = (id) => plateRoomSpan(world.getRoomById(id), world.rooms, 2);
+    assert.deepEqual(span('room_01_entry'), [-2, 12]);
+    assert.deepEqual(span('room_02_gate'), [12, 24]);
+    assert.deepEqual(span('room_03_chasm'), [24, 38]);
+    for (const room of world.rooms) {
+      const s = span(room.id);
+      for (const other of world.rooms.filter((o) => o !== room)) {   // the neighbour's geometry never gets this plate
+        for (let x = other.bounds.min[0]; x <= other.bounds.max[0]; x += 0.05) {
+          assert.equal(xFadeAt(s, x, 0.35), 0, `${room.id} plate at x=${x.toFixed(2)} (inside ${other.id})`);
+        }
+      }
+      const [lo, hi] = [room.bounds.min[0], room.bounds.max[0]];
+      for (let x = lo + 0.35; x <= hi - 0.35; x += 0.05) assert.equal(xFadeAt(s, x, 0.35), 1, `${room.id} interior x=${x}`);
+    }
+    assert.equal(xFadeAt(span('room_01_entry'), 0, 0.35), 1, 'end-wall faces on the outer boundary keep the plate');
+    assert.equal(xFadeAt(span('room_03_chasm'), 36, 0.35), 1);
+    assert.deepEqual(plateRoomSpan({ bounds: { min: [0, 0, 0], max: [5, 1, 1] } }, [], 1.5), [-1.5, 6.5], 'a lone room pads both ends');
+  });
+
+  test('feathered plate depth: occluded texels never show the plate, the visible side ramps over the radius', () => {
+    assert.equal(PLATE_FEATHER_TAPS.length, 12);
+    assert.deepEqual(PLATE_FEATHER_TAPS.map(([x, y]) => +Math.hypot(x, y).toFixed(9)).sort(), [...Array(6).fill(0.5), ...Array(6).fill(1)]);
+    const R = 14;
+    const edge = (x0) => (dx) => (x0 + dx >= 0 ? 1 : 0);   // depth step at x = 0: x < 0 shows an occluder in the plate
+    const vis = (x0, f, test = edge(x0)) => plateFeatherVisibility((dx, dy) => test(dx, dy), R, f);
+    for (const x0 of [-20, -3, -0.5, 0.5, 3, 20]) assert.equal(vis(x0, 0), x0 >= 0 ? 1 : 0, 'untilted: plain centre test (0° exact)');
+    for (const f of [0.25, 1]) {
+      for (const x0 of [-0.01, -1, -13, -40]) assert.equal(vis(x0, f), 0, `occluded centre x0=${x0} f=${f}`);
+      assert.equal(vis(0.5, f, (dx) => (Math.abs(dx) < 0.5 ? 0 : 1)), 0, 'a thin occluder under the centre still blocks');
+      assert.equal(vis(R, f), 1, 'a radius past the edge: full plate');
+    }
+    let prev = 0;
+    for (let x0 = 0.01; x0 <= R; x0 += 0.25) {
+      const v = vis(x0, 1);
+      assert.ok(v >= prev - 1e-12, `monotonic ramp at x0=${x0}`);
+      prev = v;
+    }
+    assert.ok(vis(0.01, 1) <= 0.25 && vis(1, 1) < 0.5, 'no hard 0 → 1 seam at the edge on the visible side');
+    close(vis(1, 0.5), 1 + 0.5 * (vis(1, 1) - 1), 1e-12);
   });
 
   test('computePlateProjection matches camera_rig room_2d at 16:9 for every room', () => {
@@ -733,15 +792,18 @@ describe('7. V2 frame graph on a fake WebGPU device (plates, VFX, bloom, zero al
     Object.defineProperty(globalThis.navigator, 'gpu', { value: fake.gpu, configurable: true });
     return createRenderer3D({ canvas: fake.canvas, priors: world });
   };
-  // Plate I/O: fetch → blob → createImageBitmap (64×36). `fail(url)` → HTTP 404; `hang` never resolves.
-  const mockPlateIO = (t, { fail = () => false, hang = false } = {}) => {
+  // Plate I/O: fetch → blob → createImageBitmap (64×36). `fail(url)` → HTTP 404; `hang` never resolves;
+  // `gate` (an array) holds each decode until the test calls the release function pushed onto it.
+  const mockPlateIO = (t, { fail = () => false, hang = false, gate = null } = {}) => {
     t.mock.method(globalThis, 'fetch', (url) => (hang ? new Promise(() => {})
       : Promise.resolve(fail(String(url)) ? { ok: false, status: 404 } : { ok: true, status: 200, blob: async () => ({}) })));
-    globalThis.createImageBitmap = async (blob, opts) => {
+    globalThis.createImageBitmap = (blob, opts) => {
       fake.stats.bitmapOpts = opts;
-      return { width: 64, height: 36, close: () => { fake.stats.bitmapsClosed++; } };
+      const bmp = { width: 64, height: 36, close: () => { fake.stats.bitmapsClosed++; } };
+      return gate ? new Promise((resolve) => gate.push(() => resolve(bmp))) : Promise.resolve(bmp);
     };
   };
+  const flushIO = () => new Promise((resolve) => setImmediate(resolve));
   const plates = () => platesFromManifest(MANIFEST, MANIFEST_URL, world).plates;
   const mesh = { vb: {}, ib: {}, nIdx: 36 };
   const at = (x) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
@@ -842,6 +904,96 @@ describe('7. V2 frame graph on a fake WebGPU device (plates, VFX, bloom, zero al
     r.destroy();
     await assert.rejects(pending, /renderer_3d: destroyed/);
     await assert.rejects(r.setRoomPlates(plates()), /renderer_3d: destroyed/);
+  });
+
+  test('bitmaps that finish decoding after destroy() are closed by the decode, never uploaded', { timeout: 2000 }, async (t) => {
+    const r = await boot();
+    const gate = [];
+    mockPlateIO(t, { gate });
+    const pending = r.setRoomPlates(plates());
+    for (let i = 0; i < 50 && gate.length < 6; i++) await flushIO();
+    assert.equal(gate.length, 6, '3 base + 2 torch + 1 normal decodes in flight');
+    for (const release of gate.splice(0, 2)) release();   // two decodes land before teardown
+    await flushIO();
+    const tex0 = fake.stats.textures.length;
+    r.destroy();
+    await assert.rejects(pending, /renderer_3d: destroyed/);
+    assert.equal(fake.stats.bitmapsClosed, 0, 'teardown won the race with 4 decodes still running');
+    for (const release of gate.splice(0)) release();      // the rest finish after destroy()
+    await flushIO();
+    assert.equal(fake.stats.bitmapsClosed, 6, 'every late bitmap was closed');
+    assert.equal(fake.stats.textures.length, tex0, 'nothing was uploaded after destroy()');
+  });
+
+  test('the plate UBO carries the doorway-exact span and feather radius of the active room', async (t) => {
+    const r = await boot();
+    mockPlateIO(t);
+    r.setRoomMeshes([{ mesh }]);
+    r.setGrayboxVisible(false);
+    await r.setRoomPlates(plates());
+    const cs = createCameraRig({ priors: world }).getState();
+    const spans = {};
+    for (const roomId of ['room_01_entry', 'room_02_gate', 'room_03_chasm']) {
+      r.render({ cameraState: { ...cs, roomId }, playerPose: pose });
+      spans[roomId] = [...fake.stats.lastPlate.subarray(32, 36)].map((v) => +v.toFixed(4));
+    }
+    assert.deepEqual(spans, {
+      room_01_entry: [-2, 12, 0.35, 14], room_02_gate: [12, 24, 0.35, 14], room_03_chasm: [24, 38, 0.35, 14],
+    });
+    r.destroy();
+  });
+
+  test('plate ↔ PBR gain calibration renders only on room / asset change, before the main pass', async (t) => {
+    const r = await boot();
+    mockPlateIO(t);
+    const hdrTargets = () => fake.stats.textures
+      .filter((d) => d.format === 'rgba16float' && (d.usage & GPUTextureUsage.RENDER_ATTACHMENT)).map((d) => d.size.join('x'));
+    const targets0 = hdrTargets();
+    r.setRoomMeshes([{ mesh }, { mesh, dynamic: true }]);
+    r.setGrayboxVisible(false);
+    await r.setRoomPlates(plates());
+    const cs = createCameraRig({ priors: world }).getState();
+    const frame = (roomId) => {
+      fake.stats.passes.length = 0;
+      r.render({ cameraState: { ...cs, roomId }, playerPose: pose });
+      const passes = fake.stats.passes, i = passes.findIndex((p) => p.colors.length === 2);
+      return { passes, i, main: passes.findIndex((p) => p.depth && p.colors.length === 1) };
+    };
+    const first = frame('room_01_entry');
+    assert.ok(first.i >= 0, 'calibrates on the first frame in a plated room');
+    const [calib, reduce, global] = first.passes.slice(first.i, first.i + 3);
+    const [W, H] = calib.colors[0].size, [gw, gh] = reduce.colors[0].size;
+    assert.equal(calib.depth, true, 'calibration is depth-tested (nearest plate receiver wins)');
+    assert.deepEqual(calib.colors, [{ format: 'rgba16float', size: [W, H] }, { format: 'rgba16float', size: [W, H] }]);
+    assert.ok(W / gw === H / gh && Number.isInteger(W / gw) && W / gw > 1, `block reduce ${W}x${H} → ${gw}x${gh}`);
+    assert.deepEqual(reduce, { colors: [{ format: 'rgba16float', size: [gw, gh] }, { format: 'rgba16float', size: [gw, gh] }], depth: false });
+    assert.deepEqual(global, { colors: [{ format: 'rgba16float', size: [1, 1] }, { format: 'rgba16float', size: [1, 1] }], depth: false });
+    assert.ok(first.main > first.i + 2, 'gains are ready before the main pass samples them');
+
+    const calibrations = (roomId) => frame(roomId).passes.filter((p) => p.colors.length === 2).length;
+    assert.equal(calibrations('room_01_entry'), 0, 'static geometry: no recalibration per frame');
+    assert.equal(calibrations('room_02_gate'), 3, 'room change');
+    assert.equal(calibrations('room_02_gate'), 0);
+    r.setRoomMeshes([{ mesh }]);
+    assert.equal(calibrations('room_02_gate'), 3, 'mesh change');
+    await r.setRoomPlates(plates());
+    assert.equal(calibrations('room_02_gate'), 3, 'plate change');
+    assert.equal(calibrations('room_02_gate'), 0);
+    assert.deepEqual(hdrTargets(), targets0, 'calibration targets are allocated once, at init');
+    assert.deepEqual(targets0.filter((s) => [`${W}x${H}`, `${gw}x${gh}`, '1x1'].includes(s)).sort(),
+      [`${W}x${H}`, `${W}x${H}`, `${gw}x${gh}`, `${gw}x${gh}`, '1x1', '1x1'].sort());
+    r.destroy();
+  });
+
+  test('the plate shader embeds the CPU feather taps and matches the fallback PBR before the plate blend', async () => {
+    const r = await boot();
+    const plateWGSL = fake.stats.shaders.find((c) => c.includes('fn plateDepthVis'));
+    assert.ok(plateWGSL, 'plate shader compiled');
+    for (const [x, y] of PLATE_FEATHER_TAPS) assert.ok(plateWGSL.includes(`vec2<f32>(${x.toFixed(8)}, ${y.toFixed(8)})`), `tap ${x},${y}`);
+    const body = plateWGSL.slice(plateWGSL.indexOf('fn static_fs'));
+    const match = body.indexOf('plateMatch(col'), blend = body.indexOf('mix(col, plate, w)');
+    assert.ok(match > 0 && blend > match, 'fallback is matched to the plate before the plate is blended over it');
+    r.destroy();
   });
 
   test('resize keeps half-res bloom targets ≥ 1×1 and sizes HDR targets to the canvas', async () => {

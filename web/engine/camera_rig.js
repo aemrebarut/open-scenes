@@ -184,12 +184,24 @@ export function createCameraRig({
     return recompute();
   }
 
-  // Drag tilt: applied immediately (current and target move together), clamped to the limits.
-  function tiltBy(dYaw, dPitch) {
+  // Holds the drag tilt at (yaw, pitch), clamped: current and target move together, so a hold taking
+  // over mid-spring (e.g. a drag during resetTilt) cancels the spring instead of jumping to its target.
+  function holdTilt(yaw, pitch) {
     if (mode !== 'tilt_3d') return state;
-    tilt.yaw = tilt.targetYaw = clamp(tilt.targetYaw + dYaw, -TILT_LIMITS.maxYaw, TILT_LIMITS.maxYaw);
-    tilt.pitch = tilt.targetPitch = clamp(tilt.targetPitch + dPitch, -TILT_LIMITS.maxPitch, TILT_LIMITS.maxPitch);
+    tilt.yaw = tilt.targetYaw = clamp(yaw, -TILT_LIMITS.maxYaw, TILT_LIMITS.maxYaw);
+    tilt.pitch = tilt.targetPitch = clamp(pitch, -TILT_LIMITS.maxPitch, TILT_LIMITS.maxPitch);
     return recompute();
+  }
+
+  // Drag tilt: relative to the angle currently shown (not the spring target), applied immediately.
+  const tiltBy = (dYaw, dPitch) => holdTilt(tilt.yaw + dYaw, tilt.pitch + dPitch);
+
+  // Pointer takeover: freeze the angle on screen (drag spring + cursor parallax) and stop both springs,
+  // so grabbing mid-reset or mid-parallax never moves the camera.
+  function grabTilt() {
+    const yaw = tilt.yaw + tilt.pYaw, pitch = tilt.pitch + tilt.pPitch;
+    tilt.pYaw = tilt.pPitch = tilt.pTargetYaw = tilt.pTargetPitch = 0;
+    return holdTilt(yaw, pitch);
   }
 
   // Passive cursor parallax target, nx/ny ∈ [-1, 1] (screen right / down); update() eases toward it.
@@ -244,12 +256,7 @@ export function createCameraRig({
     tiltBy,
 
     // Sets drag tilt immediately (deterministic captures / tests); clamped. No-op outside tilt_3d.
-    setTilt(yaw, pitch) {
-      if (mode !== 'tilt_3d') return state;
-      tilt.yaw = tilt.targetYaw = clamp(yaw, -TILT_LIMITS.maxYaw, TILT_LIMITS.maxYaw);
-      tilt.pitch = tilt.targetPitch = clamp(pitch, -TILT_LIMITS.maxPitch, TILT_LIMITS.maxPitch);
-      return recompute();
-    },
+    setTilt: holdTilt,
 
     setPointerParallax,
 
@@ -307,6 +314,7 @@ export function createCameraRig({
       const onDown = (e) => {
         if (mode !== 'free_orbit' && mode !== 'tilt_3d') return;
         drag = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: mode === 'free_orbit' && (e.button === 2 || e.altKey) };
+        if (mode === 'tilt_3d') grabTilt();
         element.setPointerCapture?.(e.pointerId);
       };
       const onMove = (e) => {
@@ -322,7 +330,6 @@ export function createCameraRig({
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         drag.x = e.clientX; drag.y = e.clientY;
         if (mode === 'tilt_3d') {
-          setPointerParallax(0, 0);
           tiltBy(-dx * TILT_LIMITS.dragRadPerPx, dy * TILT_LIMITS.dragRadPerPx);
         } else if (drag.pan) {
           const h = element.clientHeight || 1;

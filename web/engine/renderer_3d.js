@@ -544,7 +544,7 @@ export function platesFromManifest(manifest, manifestUrl, priors) {
  */
 export function packPlateUBO(outF32, {
   viewProj = IDENTITY, eye = ZERO3, torchGain = 0, right = ZERO3, enabled = 0, up = ZERO3, dynShadow = 0,
-  fwd = ZERO3, microNormal = 0, roomMinX = 0, roomMaxX = 0, xFade = 1,
+  fwd = ZERO3, microNormal = 0, roomMinX = 0, roomMaxX = 0, xFade = 1, featherTexels = 0,
   princePos = ZERO3, contact = 0, contactRx = 0.34, contactRy = 0.24, contactMaxH = 1.8,
   depthB = 0, depthTol = 0, depthSlope = 0, depthValid = 0,
 }) {
@@ -554,12 +554,58 @@ export function packPlateUBO(outF32, {
   put3(outF32, 20, right); outF32[23] = enabled;
   put3(outF32, 24, up); outF32[27] = dynShadow;
   put3(outF32, 28, fwd); outF32[31] = microNormal;
-  outF32[32] = roomMinX; outF32[33] = roomMaxX; outF32[34] = xFade; outF32[35] = 0;
+  outF32[32] = roomMinX; outF32[33] = roomMaxX; outF32[34] = xFade; outF32[35] = featherTexels;
   put3(outF32, 36, princePos); outF32[39] = contact;
   outF32[40] = contactRx; outF32[41] = contactRy; outF32[42] = contactMaxH; outF32[43] = 0;
   outF32[44] = depthB; outF32[45] = depthTol; outF32[46] = depthSlope; outF32[47] = depthValid;
   return outF32;
 }
+
+/**
+ * x-span [minX, maxX] (m) of `room` that shows its plate. The shader fades the plate to 0 exactly at
+ * both ends (over the fade width, inside the span), so at a doorway — an end another room adjoins —
+ * the plate never reaches the neighbour's geometry. Outer ends (the dungeon's end walls) are padded
+ * by `pad` m, so wall faces lying on the boundary keep the plate.
+ */
+export function plateRoomSpan(room, rooms, pad) {
+  const EPS = 1e-3;
+  const lo = room.bounds.min[0], hi = room.bounds.max[0];
+  const adjoined = (x) => rooms.some((o) => o !== room && o.bounds.min[0] - EPS <= x && x <= o.bounds.max[0] + EPS);
+  return [adjoined(lo) ? lo : lo - pad, adjoined(hi) ? hi : hi + pad];
+}
+
+// Plate-depth feather taps (unit radius, two staggered hexagonal rings), scaled per fragment by the
+// parallax-dependent feather radius in plate texels. Shared verbatim by the WGSL and the CPU mirror.
+export const PLATE_FEATHER_TAPS = Object.freeze([0, 1, 2, 3, 4, 5].flatMap((k) => {
+  const a = (k * Math.PI) / 3;
+  return [Object.freeze([Math.cos(a), Math.sin(a)]), Object.freeze([0.5 * Math.cos(a + Math.PI / 6), 0.5 * Math.sin(a + Math.PI / 6)])];
+}));
+
+/**
+ * CPU mirror of the shader's feathered plate-depth visibility. `depthVis(dx, dy)` is the 2×2 PCF depth
+ * test at a texel offset, `radius` the feather radius (texels) and `strength` ∈ [0, 1] the parallax
+ * weight: 0 (untilted) returns the plain centre test, so the plate stays exact at 0°. The centre tap
+ * gates the result, so a texel the plate camera could not see never shows the plate.
+ */
+export function plateFeatherVisibility(depthVis, radius, strength) {
+  const c = depthVis(0, 0);
+  if (strength <= 0 || c <= 0) return c;
+  let sum = c;
+  for (const [x, y] of PLATE_FEATHER_TAPS) sum += depthVis(x * radius, y * radius);
+  const ramp = Math.min(Math.max((2 * sum) / (PLATE_FEATHER_TAPS.length + 1) - 1, 0), 1);
+  return c * (1 + strength * (ramp - 1));
+}
+
+// Plate blend. xFade: fade (m) inside a doorway end of the room span (plateRoomSpan); featherTexels /
+// featherFullAngle: visible-side disocclusion feather radius, reached once the live and plate rays
+// differ by featherFullAngle (rad); gainMin/Max clamp the PBR-fallback → plate luminance match.
+const PLATE = Object.freeze({
+  dynShadow: 0.58, microNormal: 0.35, xPad: 2.0, xFade: 0.35, depthTol: 0.03, depthTexels: 2.5, contact: 0.68,
+  featherTexels: 14, featherFullAngle: 0.15, gainMin: 0.25, gainMax: 4.0,
+});
+// Gain calibration: plate-camera MRT render (GAIN_GRID × GAIN_BLOCK px) block-summed into GAIN_GRID.
+const GAIN_GRID = Object.freeze([32, 18]), GAIN_BLOCK = 16;
+const CALIB_SIZE = Object.freeze(GAIN_GRID.map((n) => n * GAIN_BLOCK));
 
 // ───────────────────────────── WGSL ─────────────────────────────
 
@@ -819,10 +865,10 @@ struct PlateUBO {
   rightOn      : vec4<f32>,   // xyz plate camera right, w = plate enabled (0 / 1)
   upShadow     : vec4<f32>,   // xyz plate camera up, w = dynamic-shadow strength on the plate
   fwdMicro     : vec4<f32>,   // xyz plate camera forward, w = micro-normal strength (0 = no normal map)
-  roomX        : vec4<f32>,   // x = min x, y = max x (padded room span showing this plate), z = fade width
+  roomX        : vec4<f32>,   // x = min x, y = max x (plateRoomSpan), z = fade width (m), w = feather radius (texels)
   prince       : vec4<f32>,   // xyz Prince feet (m), w = contact-shadow intensity
   princeParams : vec4<f32>,   // x = rx, y = ry (m), z = max height above the receiver (m)
-  depth        : vec4<f32>,   // x = near·far/(far−near), y = tolerance (m), z = tolerance per m depth, w = depth valid
+  depth        : vec4<f32>,   // x = near·far/(far−near), y = tolerance (m), z = plate-depth texel angle (rad), w = depth valid
 };
 @group(2) @binding(0) var<uniform> P : PlateUBO;
 @group(2) @binding(1) var tPlateBase : texture_2d<f32>;   // rgba8unorm-srgb: hardware IEC decode → linear
@@ -831,6 +877,83 @@ struct PlateUBO {
 @group(2) @binding(4) var sampPlate : sampler;
 @group(2) @binding(5) var tDynShadow : texture_depth_2d;  // key shadow of dynamic casters only
 @group(2) @binding(6) var tPlateDepth : texture_depth_2d; // static depth seen by the plate camera
+@group(2) @binding(7) var tGainPlate : texture_2d<f32>;   // GAIN_GRID block means of (w·plate radiance, w) (calibration)
+@group(2) @binding(8) var tGainPbr : texture_2d<f32>;     // GAIN_GRID block means of (w·PBR radiance, w)
+@group(2) @binding(9) var tGainPlateAll : texture_2d<f32>; // 1×1 room-wide means of the same
+@group(2) @binding(10) var tGainPbrAll : texture_2d<f32>;
+
+// Plate-camera projection through the fixed calibrated camera2d (WebGPU NDC y up, texture v = 0 at the top).
+struct PlateProj { uv : vec2<f32>, ndc : vec3<f32>, w : f32 };
+fn plateProject(p : vec3<f32>) -> PlateProj {
+  let c = P.viewProj * vec4<f32>(p, 1.0);
+  var o : PlateProj;
+  o.w = max(c.w, 1e-4);
+  o.ndc = c.xyz / o.w;
+  o.uv = vec2<f32>(o.ndc.x * 0.5 + 0.5, 0.5 - o.ndc.y * 0.5);
+  return o;
+}
+
+// Exact open-scenes light-layer reconstruction, linear(base) + flicker · torchGain · linear(torch),
+// bridged into scene-linear HDR so the composite's aces(hdr · exposure) returns the plate pixel.
+fn plateRadiance(base : vec3<f32>, torch : vec3<f32>) -> vec3<f32> {
+  return invAces(base + P.eyeGain.w * torch) / U.hazeColExp.w;
+}
+
+// Flames are baked into the plate but have no geometry: each one occludes the plate ray to p as a small
+// ellipsoid, so its image never smears onto the wall behind it (the live flame is drawn on top).
+fn flameVis(p : vec3<f32>) -> f32 {
+  let seg = p - P.eyeGain.xyz;
+  let segLen = length(seg);
+  var vis = 1.0;
+  let nF = min(u32(U.lightMeta.x), ${MAX_LIGHTS}u);
+  for (var i = 0u; i < nF; i++) {
+    let c = U.lights[i].posRadius.xyz + vec3<f32>(0.0, 0.0, 0.10) - P.eyeGain.xyz;
+    let along = dot(c, seg) / segLen;
+    let d = (c - seg * (along / segLen)) * vec3<f32>(1.0, 1.0, 0.5);
+    vis *= select(1.0, smoothstep(0.07, 0.14, length(d)), along < segLen - 0.05);
+  }
+  return vis;
+}
+
+// NDC depth of the point moved tol m toward the plate camera (the static-depth comparison reference).
+fn plateZ(pp : PlateProj, tol : f32) -> f32 {
+  return pp.ndc.z - P.depth.x * tol / (pp.w * max(pp.w - tol, 1e-3));
+}
+
+// Disocclusion against the plate camera's static depth, slope-aware for grazing floors. With parallax
+// strength f > 0 the plate also fades out over f · roomX.w texels on the *visible* side of every depth
+// edge (staggered-ring average remapped so the ramp starts at the edge), so a surface revealed by tilt
+// never meets the plate at a one-texel seam. The centre tap gates the result: texels the plate camera
+// could not see never contribute. f = 0 (untilted) is the plain test, keeping 0° pixel-exact.
+// Returns (visibility, centre test). CPU mirror: plateFeatherVisibility().
+fn plateDepthVis(pp : PlateProj, fPlate : f32, f : f32) -> vec2<f32> {
+  let perTexel = P.depth.z * pp.w / max(fPlate, 0.05);   // m of depth change per texel on this surface
+  let tol = P.depth.y + ${f8(PLATE.depthTexels)} * perTexel;
+  let c = textureSampleCompareLevel(tPlateDepth, sampShadow, pp.uv, plateZ(pp, tol));
+  if (f <= 0.0 || c <= 0.0) { return vec2<f32>(c); }
+  let r = P.roomX.w * f;
+  let du = r / vec2<f32>(textureDimensions(tPlateDepth));
+  var sum = c;
+${PLATE_FEATHER_TAPS.map(([x, y]) => `  sum += textureSampleCompareLevel(tPlateDepth, sampShadow, pp.uv + vec2<f32>(${f8(x)}, ${f8(y)}) * du, plateZ(pp, tol + ${f8(Math.hypot(x, y))} * r * perTexel));`).join('\n')}
+  return vec2<f32>(c * mix(1.0, saturate(2.0 * sum / ${f8(PLATE_FEATHER_TAPS.length + 1)} - 1.0), f), c);
+}
+
+// PBR fallback matched to the plate's illumination and warmth: the PBR luminance (keeps its texture
+// and lighting detail) scaled by the plate / PBR luminance ratio and tinted with the plate chroma, from
+// the plate-camera calibration. Surfaces the plate camera saw use the local block means (divided after
+// bilinear filtering, so blocks the plate never saw borrow from their neighbours); surfaces it could
+// not see (occluded = 1: the plate shows their occluder there) use the room-wide means. With no
+// calibration signal at all, plain PBR remains.
+fn plateMatch(pbr : vec3<f32>, uv : vec2<f32>, occluded : f32) -> vec3<f32> {
+  let q = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
+  let a = mix(textureSampleLevel(tGainPlate, sampPlate, q, 0.0), textureLoad(tGainPlateAll, vec2<u32>(0u), 0), occluded);
+  let b = mix(textureSampleLevel(tGainPbr, sampPlate, q, 0.0), textureLoad(tGainPbrAll, vec2<u32>(0u), 0), occluded);
+  let L = vec3<f32>(0.2126, 0.7152, 0.0722);
+  let yA = dot(a.rgb, L);
+  let gain = clamp((yA + 1e-3) / (dot(b.rgb, L) + 1e-3), ${f8(PLATE.gainMin)}, ${f8(PLATE.gainMax)});
+  let matched = dot(pbr, L) * gain * a.rgb / max(yA, 1e-6);
+  return mix(pbr, matched, smoothstep(0.0, 0.05, a.a));
+}
 
 fn ggxSpec(N : vec3<f32>, V : vec3<f32>, L : vec3<f32>) -> f32 {
   let H = normalize(V + L);
@@ -861,15 +984,11 @@ struct SVIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @locat
 }
 ` + WGSL_SHADE_PBR + /* wgsl */`
 @fragment fn static_fs(in : VSOut, @builtin(front_facing) ff : bool) -> @location(0) vec4<f32> {
-  // World → plate uv through the fixed calibrated camera2d (WebGPU NDC y up, texture v = 0 at the top).
   // Implicit-derivative samples stay in uniform control flow, before any branch.
-  let pc = P.viewProj * vec4<f32>(in.wPos, 1.0);
-  let pw = max(pc.w, 1e-4);
-  let ndc = pc.xyz / pw;
-  let puv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  let pBase = textureSample(tPlateBase, sampPlate, puv).rgb;
-  let pTorch = textureSample(tPlateTorch, sampPlate, puv).rgb;
-  let pNrm = textureSample(tPlateNrm, sampPlate, puv).xyz;
+  let pp = plateProject(in.wPos);
+  let pBase = textureSample(tPlateBase, sampPlate, pp.uv).rgb;
+  let pTorch = textureSample(tPlateTorch, sampPlate, pp.uv).rgb;
+  let pNrm = textureSample(tPlateNrm, sampPlate, pp.uv).xyz;
   let S = shadePBR(in, ff);
   var col = S.col;
 
@@ -877,56 +996,46 @@ struct SVIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @locat
   if (plateMix > 0.0) {
     // Show the plate only where the reference camera saw this surface well: facing it, not more
     // foreshortened than in the live view (no smeared texels on slivers revealed by tilt), inside
-    // the plate frame, inside this room's span, and not hidden behind other static geometry.
+    // the plate frame, inside this room (fading out before each doorway), and not hidden behind
+    // other static geometry. Everywhere else the PBR fallback is matched to the plate's lighting.
     let Vref = normalize(P.eyeGain.xyz - in.wPos);
     let fPlate = dot(S.Ng, Vref);
     let fView = max(dot(S.Ng, S.V), 1e-3);
     let facing = smoothstep(0.0, 0.06, fPlate) * smoothstep(0.3, 0.6, fPlate / fView);
-    let edge = min(min(puv.x, puv.y), min(1.0 - puv.x, 1.0 - puv.y));
-    let inFrustum = select(0.0, 1.0, pc.w > 1e-4 && ndc.z >= 0.0 && ndc.z <= 1.0);
+    let edge = min(min(pp.uv.x, pp.uv.y), min(1.0 - pp.uv.x, 1.0 - pp.uv.y));
+    let inFrustum = select(0.0, 1.0, pp.w > 1e-4 && pp.ndc.z >= 0.0 && pp.ndc.z <= 1.0);
     let uvFade = smoothstep(0.0, 0.006, edge) * inFrustum;
     let xFade = smoothstep(P.roomX.x, P.roomX.x + P.roomX.z, in.wPos.x)
               * (1.0 - smoothstep(P.roomX.y - P.roomX.z, P.roomX.y, in.wPos.x));
-    // Disocclusion: compare with the plate camera's static depth, slope-aware tolerance (grazing floors).
-    let tol = P.depth.y + P.depth.z * pw / max(fPlate, 0.05);
-    let zTest = ndc.z - P.depth.x * tol / (pw * max(pw - tol, 1e-3));
-    var vis = mix(1.0, textureSampleCompareLevel(tPlateDepth, sampShadow, puv, zTest), P.depth.w);
-    // Flames are baked into the plate but have no geometry: each one occludes the plate ray as a small
-    // ellipsoid, so its image never smears onto the wall behind it (the live flame is drawn on top).
-    let seg = in.wPos - P.eyeGain.xyz;
-    let segLen = length(seg);
-    let nF = min(u32(U.lightMeta.x), ${MAX_LIGHTS}u);
-    for (var i = 0u; i < nF; i++) {
-      let c = U.lights[i].posRadius.xyz + vec3<f32>(0.0, 0.0, 0.10) - P.eyeGain.xyz;
-      let along = dot(c, seg) / segLen;
-      let d = (c - seg * (along / segLen)) * vec3<f32>(1.0, 1.0, 0.5);
-      vis *= select(1.0, smoothstep(0.07, 0.14, length(d)), along < segLen - 0.05);
-    }
-    let w = plateMix * facing * uvFade * xFade * vis;
+    var w = plateMix * facing * uvFade * xFade * flameVis(in.wPos);
+    let parallax = select(0.0, saturate(length(S.V - Vref) * ${f8(1 / PLATE.featherFullAngle)}), w > 0.0);
+    let dv = mix(vec2<f32>(1.0), plateDepthVis(pp, fPlate, parallax), P.depth.w);
+    w *= dv.x;
 
-    // Exact open-scenes light-layer reconstruction: linear(base) + flicker · torchGain · linear(torch),
-    // bridged into scene-linear HDR so the composite's aces(hdr · exposure) returns the plate pixel.
-    var plate = invAces(pBase + P.eyeGain.w * pTorch) / U.hazeColExp.w;
-    // NB3 micro-normal sparkle: live-view minus plate-view torch specular (exactly 0 when V == Vref).
-    if (P.fwdMicro.w > 0.0) {
-      let nc = normalize(pNrm * 2.0 - 1.0);
-      let nP = normalize(P.rightOn.xyz * nc.x + P.upShadow.xyz * nc.y - P.fwdMicro.xyz * nc.z);
-      let Nm = normalize(mix(S.Ng, nP, P.fwdMicro.w));
-      var dSpec = vec3<f32>(0.0);
-      let nL = min(u32(U.lightMeta.x), ${MAX_LIGHTS}u);
-      for (var i = 0u; i < nL; i++) {
-        let Lt = U.lights[i];
-        let Lv = Lt.posRadius.xyz - in.wPos;
-        let d2 = max(dot(Lv, Lv), 1e-6);
-        let L = Lv * inverseSqrt(d2);
-        dSpec += (ggxSpec(Nm, S.V, L) - ggxSpec(Nm, Vref, L)) * Lt.colInt.rgb * (Lt.colInt.w * lightAtten(d2, Lt.posRadius.w));
+    col = plateMatch(col, pp.uv, 1.0 - dv.y);
+    if (w > 0.0) {
+      var plate = plateRadiance(pBase, pTorch);
+      // NB3 micro-normal sparkle: live-view minus plate-view torch specular (exactly 0 when V == Vref).
+      if (P.fwdMicro.w > 0.0) {
+        let nc = normalize(pNrm * 2.0 - 1.0);
+        let nP = normalize(P.rightOn.xyz * nc.x + P.upShadow.xyz * nc.y - P.fwdMicro.xyz * nc.z);
+        let Nm = normalize(mix(S.Ng, nP, P.fwdMicro.w));
+        var dSpec = vec3<f32>(0.0);
+        let nL = min(u32(U.lightMeta.x), ${MAX_LIGHTS}u);
+        for (var i = 0u; i < nL; i++) {
+          let Lt = U.lights[i];
+          let Lv = Lt.posRadius.xyz - in.wPos;
+          let d2 = max(dot(Lv, Lv), 1e-6);
+          let L = Lv * inverseSqrt(d2);
+          dSpec += (ggxSpec(Nm, S.V, L) - ggxSpec(Nm, Vref, L)) * Lt.colInt.rgb * (Lt.colInt.w * lightAtten(d2, Lt.posRadius.w));
+        }
+        plate = max(plate + dSpec, plate * 0.7);   // NB3 highlights are not physical: never dig holes
       }
-      plate = max(plate + dSpec, plate * 0.7);   // NB3 highlights are not physical: never dig holes
+      // Dynamic-only key shadow (Prince, gate, tiles): static shadows are already baked into the plate.
+      let dyn = mix(1.0, pcf5(tDynShadow, S.suv, S.zRef), S.sFade);
+      plate *= mix(1.0, dyn, P.upShadow.w);
+      col = mix(col, plate, w);
     }
-    // Dynamic-only key shadow (Prince, gate, tiles): static shadows are already baked into the plate.
-    let dyn = mix(1.0, pcf5(tDynShadow, S.suv, S.zRef), S.sFade);
-    plate *= mix(1.0, dyn, P.upShadow.w);
-    col = mix(col, plate, w);
   }
 
   // Grounded soft elliptical contact shadow under the Prince on upward-facing receivers below his feet
@@ -938,6 +1047,23 @@ struct SVIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @locat
     col *= 1.0 - P.prince.w * exp(-h * 1.45) * exp(-dot(q, q));
   }
   return vec4<f32>(col, 1.0);
+}
+
+// Gain calibration, rendered from the plate camera only on room / asset change: plate and PBR radiance
+// of every static receiver the plate camera sees frontally (baked flames excluded), weighted by that
+// validity; gain_reduce_fs block-averages both into the GAIN_GRID grids plateMatch() reads.
+struct CalibOut { @location(0) plate : vec4<f32>, @location(1) pbr : vec4<f32> };
+@vertex fn calib_vs(in : SVIn, @builtin(instance_index) ii : u32) -> VSOut {
+  var o = makeVSOut(instances[ii].modelMat, in.pos, in.nrm, in.uv, ii);
+  o.clip = P.viewProj * vec4<f32>(o.wPos, 1.0);
+  return o;
+}
+@fragment fn calib_fs(in : VSOut, @builtin(front_facing) ff : bool) -> CalibOut {
+  let pp = plateProject(in.wPos);
+  let plate = plateRadiance(textureSample(tPlateBase, sampPlate, pp.uv).rgb, textureSample(tPlateTorch, sampPlate, pp.uv).rgb);
+  let S = shadePBR(in, ff);
+  let w = instances[in.inst].emissive.w * smoothstep(0.0, 0.06, dot(S.Ng, normalize(P.eyeGain.xyz - in.wPos))) * flameVis(in.wPos);
+  return CalibOut(vec4<f32>(plate * w, w), vec4<f32>(S.col * w, w));
 }
 `;
 
@@ -979,6 +1105,41 @@ const WGSL_PLATE_DEPTH = WGSL_STRUCTS + /* wgsl */`
 @group(0) @binding(1) var<storage, read> instances : array<InstanceData>;
 @vertex fn plate_depth_vs(@location(0) pos : vec3<f32>, @builtin(instance_index) ii : u32) -> @builtin(position) vec4<f32> {
   return plateViewProj * (instances[ii].modelMat * vec4<f32>(pos, 1.0));
+}
+`;
+
+// Calibration reduce: each GAIN_GRID texel is the mean of its GAIN_BLOCK² calibration texels (pass 1),
+// then the room-wide 1×1 mean of those (pass 2). Both read their source through group 0.
+const WGSL_GAIN = /* wgsl */`
+@group(0) @binding(0) var tCalPlate : texture_2d<f32>;
+@group(0) @binding(1) var tCalPbr : texture_2d<f32>;
+struct GainOut { @location(0) plate : vec4<f32>, @location(1) pbr : vec4<f32> };
+@vertex fn gain_vs(@builtin(vertex_index) vi : u32) -> @builtin(position) vec4<f32> {
+  return vec4<f32>(f32((vi << 1u) & 2u) * 2.0 - 1.0, 1.0 - f32(vi & 2u) * 2.0, 0.0, 1.0);
+}
+@fragment fn gain_reduce_fs(@builtin(position) pos : vec4<f32>) -> GainOut {
+  let o = vec2<u32>(pos.xy) * ${GAIN_BLOCK}u;
+  var a = vec4<f32>(0.0);
+  var b = vec4<f32>(0.0);
+  for (var y = 0u; y < ${GAIN_BLOCK}u; y++) {
+    for (var x = 0u; x < ${GAIN_BLOCK}u; x++) {
+      a += textureLoad(tCalPlate, o + vec2<u32>(x, y), 0);
+      b += textureLoad(tCalPbr, o + vec2<u32>(x, y), 0);
+    }
+  }
+  return GainOut(a * ${f8(1 / (GAIN_BLOCK * GAIN_BLOCK))}, b * ${f8(1 / (GAIN_BLOCK * GAIN_BLOCK))});
+}
+// Room-wide means (1×1) of the GAIN_GRID block means (equal-sized blocks: the mean of means is exact).
+@fragment fn gain_global_fs() -> GainOut {
+  var a = vec4<f32>(0.0);
+  var b = vec4<f32>(0.0);
+  for (var y = 0u; y < ${GAIN_GRID[1]}u; y++) {
+    for (var x = 0u; x < ${GAIN_GRID[0]}u; x++) {
+      a += textureLoad(tCalPlate, vec2<u32>(x, y), 0);
+      b += textureLoad(tCalPbr, vec2<u32>(x, y), 0);
+    }
+  }
+  return GainOut(a * ${f8(1 / (GAIN_GRID[0] * GAIN_GRID[1]))}, b * ${f8(1 / (GAIN_GRID[0] * GAIN_GRID[1]))});
 }
 `;
 
@@ -1248,9 +1409,6 @@ const POST = Object.freeze({
   grainStrength: 0.012, vignetteStrength: 0.18,
 });
 // Plate blend constants (V2_plan §1.3–1.6; tolerance in meters).
-const PLATE = Object.freeze({
-  dynShadow: 0.58, microNormal: 0.35, xPad: 2.0, xFade: 0.5, depthTol: 0.03, depthTexels: 2.5, contact: 0.68,
-});
 const DUST_BOX = Object.freeze({ inset: 0.4, minY: -2.0, maxY: 2.2, minZ: 0.15, maxZ: 4.9 });
 const VFX_TIME_WRAP = 3600;   // s; keeps procedural noise inputs small in f32
 const SMOKE_PER_TORCH = 8, FIRE_PER_TORCH = 7;
@@ -1347,10 +1505,10 @@ export async function createRenderer3D({
     if (errs.length) failInit(`${label} WGSL errors:\n${errs.map((m) => `  ${m.lineNum}:${m.linePos} ${m.message}`).join('\n')}`);
     return module;
   }
-  const [staticMod, skinMod, plateDepthMod, vfxMod, postMod] = await Promise.all([
+  const [staticMod, skinMod, plateDepthMod, gainMod, vfxMod, postMod] = await Promise.all([
     compile(WGSL_STATIC, 'renderer_3d.static'), compile(WGSL_SKIN, 'renderer_3d.skin'),
-    compile(WGSL_PLATE_DEPTH, 'renderer_3d.plate_depth'), compile(WGSL_VFX, 'renderer_3d.vfx'),
-    compile(WGSL_POST, 'renderer_3d.post'),
+    compile(WGSL_PLATE_DEPTH, 'renderer_3d.plate_depth'), compile(WGSL_GAIN, 'renderer_3d.gain'),
+    compile(WGSL_VFX, 'renderer_3d.vfx'), compile(WGSL_POST, 'renderer_3d.post'),
   ]);
 
   device.pushErrorScope('validation');
@@ -1382,6 +1540,11 @@ export async function createRenderer3D({
     black: solidTexture([0, 0, 0, 255], 'rgba8unorm-srgb').createView(),
     depth: depthTarget([1, 1]).createView(),
   };
+  // Plate gain calibration targets (fixed size, shared by every room; zero-initialised → gain 1).
+  const calibTarget = (size) => device.createTexture({ size, format: HDR_FORMAT, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+  const [calibPlateView, calibPbrView, gainPlateView, gainPbrView, gainPlateAllView, gainPbrAllView] =
+    [CALIB_SIZE, CALIB_SIZE, GAIN_GRID, GAIN_GRID, [1, 1], [1, 1]].map((size) => calibTarget(size).createView());
+  const calibDepthView = device.createTexture({ size: CALIB_SIZE, format: 'depth24plus', usage: TU.RENDER_ATTACHMENT }).createView();
 
   const graybox = buildPriorsGraybox(priors);
   const grayMesh = uploadMesh(graybox.vertices, graybox.indices);
@@ -1406,10 +1569,15 @@ export async function createRenderer3D({
     { binding: 0, visibility: VIS_V, buffer: { type: 'read-only-storage' } }, ...texEntries(1),
   ] });
   const plateBGL = device.createBindGroupLayout({ entries: [
-    { binding: 0, visibility: VIS_F, buffer: { type: 'uniform' } },
+    { binding: 0, visibility: VIS_V | VIS_F, buffer: { type: 'uniform' } },   // calib_vs projects with the plate camera
     ...texEntries(1),
     { binding: 5, visibility: VIS_F, texture: { sampleType: 'depth' } },
     { binding: 6, visibility: VIS_F, texture: { sampleType: 'depth' } },
+    ...[7, 8, 9, 10].map((binding) => ({ binding, visibility: VIS_F, texture: { sampleType: 'float' } })),
+  ] });
+  const gainBGL = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: VIS_F, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 1, visibility: VIS_F, texture: { sampleType: 'unfilterable-float' } },
   ] });
   const plateDepthBGL = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: VIS_V, buffer: { type: 'uniform' } },
@@ -1444,6 +1612,10 @@ export async function createRenderer3D({
   const vfxBG = device.createBindGroup({ layout: vfxBGL, entries: [
     { binding: 0, resource: { buffer: sceneUBO } }, { binding: 1, resource: { buffer: vfxUBO } },
   ] });
+  const gainSrcBG = (plateView, pbrView) => device.createBindGroup({ layout: gainBGL, entries: [
+    { binding: 0, resource: plateView }, { binding: 1, resource: pbrView },
+  ] });
+  const gainBG = gainSrcBG(calibPlateView, calibPbrView), gainGlobalBG = gainSrcBG(gainPlateView, gainPbrView);
 
   // Material views are remembered per bind group so setCharacterMesh can rebuild them for skinBGL.
   const materialViews = new WeakMap();
@@ -1459,14 +1631,16 @@ export async function createRenderer3D({
     { binding: 0, resource: { buffer: boneBuf } }, { binding: 1, resource: views.alb },
     { binding: 2, resource: views.nrm }, { binding: 3, resource: views.orm }, { binding: 4, resource: matSampler },
   ] });
-  const makePlateBG = (base, torch, nrm, plateDepth) => device.createBindGroup({ layout: plateBGL, entries: [
+  const gainViews = [gainPlateView, gainPbrView, gainPlateAllView, gainPbrAllView];
+  const makePlateBG = (base, torch, nrm, plateDepth, gains = gainViews) => device.createBindGroup({ layout: plateBGL, entries: [
     { binding: 0, resource: { buffer: plateUBO } }, { binding: 1, resource: base }, { binding: 2, resource: torch },
     { binding: 3, resource: nrm }, { binding: 4, resource: clampSampler },
     { binding: 5, resource: dynShadowView }, { binding: 6, resource: plateDepth },
+    ...gains.map((resource, i) => ({ binding: 7 + i, resource })),
   ] });
   const defaultMatBG = makeMaterialBG(fallback);
   const defaultSkinBG = makeSkinBG(fallback);
-  const defaultPlateBG = makePlateBG(fallback.black, fallback.black, fallback.nrm, fallback.depth);
+  const defaultPlateBG = makePlateBG(fallback.black, fallback.black, fallback.nrm, fallback.depth, gainViews.map(() => fallback.black));
 
   // ── Pipelines (async: compiled before the first frame, so nothing JITs mid-game)
   const attr = (shaderLocation, offset, fmt) => ({ shaderLocation, offset, format: fmt });
@@ -1494,6 +1668,11 @@ export async function createRenderer3D({
     layout: layout([vfxBGL]), vertex: { module: vfxMod, entryPoint: vs }, fragment: { module: vfxMod, entryPoint: fs, targets: [{ format: HDR_FORMAT, blend }] },
     primitive: tri('none'), depthStencil: vfxDepth, multisample: { count: msaa },
   });
+  const gainPipe = (fs) => device.createRenderPipelineAsync({
+    layout: layout([gainBGL]), vertex: { module: gainMod, entryPoint: 'gain_vs' },
+    fragment: { module: gainMod, entryPoint: fs, targets: [{ format: HDR_FORMAT }, { format: HDR_FORMAT }] },
+    primitive: tri('none'),
+  });
   const postPipe = (fs, bgl, target) => device.createRenderPipelineAsync({
     layout: layout([bgl]), vertex: { module: postMod, entryPoint: 'fullscreen_vs' }, fragment: { module: postMod, entryPoint: fs, targets: [{ format: target }] },
     primitive: tri('none'),
@@ -1507,6 +1686,14 @@ export async function createRenderer3D({
       mainPipe(skinMod, 'skin_vs', 'skin_fs', skinVBL, [mainSceneBGL, skinBGL], 'none'),
       depthPipe(plateDepthMod, 'plate_depth_vs', [{ arrayStride: HMESH_STRIDE, attributes: [attr(0, 0, 'float32x3')] }],
         [plateDepthBGL], 'back', { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }),
+      device.createRenderPipelineAsync({
+        layout: layout([mainSceneBGL, materialBGL, plateBGL]),
+        vertex: { module: staticMod, entryPoint: 'calib_vs', buffers: staticVBL },
+        fragment: { module: staticMod, entryPoint: 'calib_fs', targets: [{ format: HDR_FORMAT }, { format: HDR_FORMAT }] },
+        primitive: tri('back'), depthStencil: mainDepth,
+      }),
+      gainPipe('gain_reduce_fs'),
+      gainPipe('gain_global_fs'),
       vfxPipe('smoke_vs', 'smoke_fs', OVER),
       vfxPipe('fire_vs', 'fire_fs', ADD),
       vfxPipe('dust_vs', 'dust_fs', ADD),
@@ -1519,7 +1706,7 @@ export async function createRenderer3D({
     await device.popErrorScope().catch(() => null);
     failInit(`pipeline creation failed: ${err?.message ?? err}`);
   }
-  const [staticShadowPipe, skinShadowPipe, staticMainPipe, skinMainPipe, plateDepthPipe,
+  const [staticShadowPipe, skinShadowPipe, staticMainPipe, skinMainPipe, plateDepthPipe, calibPipe, gainReducePipe, gainGlobalPipe,
     smokePipe, firePipe, dustPipe, brightPipe, blurHPipe, blurVPipe, compositePipe] = pipes;
 
   const initErr = await device.popErrorScope();
@@ -1541,6 +1728,7 @@ export async function createRenderer3D({
   let shadowRoomId = null, frameIndex = 0;
 
   const roomById = new Map(priors.rooms.map((r) => [r.id, r]));
+  const roomSpans = new Map(priors.rooms.map((r) => [r.id, plateRoomSpan(r, priors.rooms, PLATE.xPad)]));
   const solidParams = graybox.solids.map((s) => {
     const m = MATERIAL_PALETTE[s.material] ?? MATERIAL_PALETTE.default;
     return { modelMat: new Float32Array(16), baseColor: m.baseColor, roughness: m.roughness, metallic: m.metallic, texMix: 0, styleId: m.styleId, emissive: ZERO3 };
@@ -1559,7 +1747,7 @@ export async function createRenderer3D({
   const princePos = [0, 0, 0];
   const plateParams = {
     viewProj: IDENTITY, eye: ZERO3, torchGain: 0, right: ZERO3, enabled: 0, up: ZERO3, dynShadow: PLATE.dynShadow,
-    fwd: ZERO3, microNormal: 0, roomMinX: 0, roomMaxX: 0, xFade: PLATE.xFade, princePos, contact: 0,
+    fwd: ZERO3, microNormal: 0, roomMinX: 0, roomMaxX: 0, xFade: PLATE.xFade, featherTexels: PLATE.featherTexels, princePos, contact: 0,
     depthB: 0, depthTol: PLATE.depthTol, depthSlope: 0, depthValid: 0,
   };
   const WHITE = [1, 1, 1];
@@ -1612,6 +1800,13 @@ export async function createRenderer3D({
   const shadowPassDesc = depthPass(shadowView);
   const dynShadowPassDesc = depthPass(dynShadowView);
   const plateDepthPassDesc = depthPass(null);
+  const calibClear = (view) => ({ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } });
+  const calibPassDesc = {
+    colorAttachments: [calibClear(calibPlateView), calibClear(calibPbrView)],
+    depthStencilAttachment: { view: calibDepthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+  };
+  const gainPassDesc = { colorAttachments: [calibClear(gainPlateView), calibClear(gainPbrView)] };
+  const gainGlobalPassDesc = { colorAttachments: [calibClear(gainPlateAllView), calibClear(gainPbrAllView)] };
   const screenPass = () => ({ colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
   const brightPassDesc = screenPass(), blurHPassDesc = screenPass(), blurVPassDesc = screenPass(), compositePassDesc = screenPass();
 
@@ -1659,15 +1854,16 @@ export async function createRenderer3D({
   }
   resize(canvas.width, canvas.height);
 
-  // mask 0: main pass (all draws, material bind groups); otherwise depth-only draws carrying `mask`.
-  function drawList(pass, mask) {
+  // mask 0: every draw, else only draws carrying `mask`; `materials` binds each draw's material group
+  // (main and calibration passes; depth-only passes skip it).
+  function drawList(pass, mask, materials = !mask) {
     let vb = null, ib = null, bg = null;
     for (let i = 0; i < drawCount; i++) {
       const d = draws[i];
       if (mask && !(d.flags & mask)) continue;
       if (d.vb !== vb) { vb = d.vb; pass.setVertexBuffer(0, vb); }
       if (d.ib !== ib) { ib = d.ib; pass.setIndexBuffer(ib, 'uint32'); }
-      if (!mask && d.bg !== bg) { bg = d.bg; pass.setBindGroup(1, bg); }
+      if (materials && d.bg !== bg) { bg = d.bg; pass.setBindGroup(1, bg); }
       pass.drawIndexed(d.indexCount, d.instanceCount, d.firstIndex, 0, d.firstInstance);
       drawCalls++;
     }
@@ -1699,14 +1895,14 @@ export async function createRenderer3D({
       pp.torchGain = plate.torchGain * computeRoomFlicker(torches, roomId, simTime);
       pp.microNormal = plate.micro;
       pp.depthB = plate.depthB;
-      pp.depthSlope = PLATE.depthTexels * plate.texelAngle;
+      pp.depthSlope = plate.texelAngle;
       pp.depthValid = 1;
     } else {
       pp.viewProj = IDENTITY; pp.eye = ZERO3; pp.right = ZERO3; pp.up = ZERO3; pp.fwd = ZERO3;
       pp.enabled = 0; pp.torchGain = 0; pp.microNormal = 0; pp.depthB = 0; pp.depthSlope = 0; pp.depthValid = 0;
     }
-    pp.roomMinX = room.bounds.min[0] - PLATE.xPad;
-    pp.roomMaxX = room.bounds.max[0] + PLATE.xPad;
+    const span = roomSpans.get(room.id);   // indexed, not destructured: no per-frame iterator garbage
+    pp.roomMinX = span[0]; pp.roomMaxX = span[1];
     if (playerPose) {
       princePos[0] = playerPose.x; princePos[1] = playerPose.y ?? 0; princePos[2] = playerPose.z;
       pp.contact = PLATE.contact;
@@ -1854,13 +2050,22 @@ export async function createRenderer3D({
       drawList(dp, DYN);
       if (charSlot >= 0) drawCharacter(dp, skinShadowPipe, charSlot);
       dp.end();
-      // Static depth from the plate camera: static geometry never moves, so only on room / asset change.
+      // Static depth from the plate camera and the plate ↔ PBR gain calibration: static geometry never
+      // moves, so only on room / asset change.
       if (plateDepthRoomId !== roomId) {
         const pd = enc.beginRenderPass(plateDepthPassDesc);
         pd.setPipeline(plateDepthPipe);
         pd.setBindGroup(0, plateDepthBG);
         drawList(pd, PLATE_RX);
         pd.end();
+        const cp = enc.beginRenderPass(calibPassDesc);
+        cp.setPipeline(calibPipe);
+        cp.setBindGroup(0, mainSceneBG);
+        cp.setBindGroup(2, plate.bg);
+        drawList(cp, PLATE_RX, true);
+        cp.end();
+        fullscreen(enc, gainPassDesc, gainReducePipe, gainBG);
+        fullscreen(enc, gainGlobalPassDesc, gainGlobalPipe, gainGlobalBG);
         plateDepthRoomId = roomId;
       }
     }
@@ -2027,8 +2232,13 @@ export async function createRenderer3D({
         if (!d || !roomById.has(d.roomId)) throw new Error(`renderer_3d: setRoomPlates unknown room '${d?.roomId}'`);
         if (!d.baseUrl) throw new Error(`renderer_3d: setRoomPlates room '${d.roomId}' needs baseUrl`);
       }
-      const decoded = await untilTeardown(Promise.all(descs.map(decodeRoomPlate))).catch((err) => {
-        throw destroyed ? new Error('renderer_3d: destroyed') : err;
+      // decodeRoomPlate never rejects, so `decoding` always settles with every bitmap it produced: if
+      // teardown wins the race, the decode keeps ownership and closes its late results itself.
+      const decoding = Promise.all(descs.map(decodeRoomPlate));
+      const decoded = await untilTeardown(decoding).catch((err) => {
+        if (!destroyed) throw err;
+        decoding.then(closeBitmaps);
+        throw new Error('renderer_3d: destroyed');
       });
       if (destroyed || gen !== plateGen) {
         closeBitmaps(decoded);
