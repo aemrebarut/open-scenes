@@ -382,7 +382,7 @@ function makeFakeGPU() {
   const stats = {
     deviceDestroyed: 0, unconfigured: 0, listeners: 0, lastInstances: null,
     creates: {}, textures: [], texDestroyed: 0, bitmapsClosed: 0, bitmapOpts: null,
-    passes: [], lastPlate: null, shaders: [],
+    passes: [], lastPlate: null, shaders: [], pipelines: [],
   };
   const stub = (own = {}) => new Proxy(own, {
     get: (t, k) => (k in t ? t[k] : k === 'then' || typeof k === 'symbol' ? undefined : () => stub()),
@@ -419,6 +419,7 @@ function makeFakeGPU() {
         if (data.length === PLATE_UBO_BYTES / 4) stats.lastPlate = data.slice();
       },
     }),
+    createRenderPipelineAsync: async (desc) => { stats.pipelines.push(desc); return stub(); },
     createShaderModule: ({ code }) => { stats.shaders.push(code); return { getCompilationInfo: async () => ({ messages: [] }) }; },
     popErrorScope: async () => null,
     addEventListener: () => { stats.listeners++; },
@@ -824,6 +825,26 @@ describe('7. V2 frame graph on a fake WebGPU device (plates, VFX, bloom, zero al
     const inst = fake.stats.lastInstances, mix = {};
     for (let o = 0; o < inst.length; o += 28) mix[inst[o + 12]] = inst[o + 27];
     assert.deepEqual([mix[100], mix[101], mix[102], mix[103]], [1, 0, 0, 0]);
+    r.destroy();
+  });
+
+  test('V2A lookdev: hero light only on the Prince, premultiplied flames, contact shadow wider than the boots', async () => {
+    const r = await boot();
+    r.setRoomMeshes([{ mesh }, { mesh, dynamic: true }]);
+    r.setGrayboxVisible(false);
+    r.setCharacterMesh({ vb: {}, ib: {}, nIdx: 36, nv: 24, nt: 12, nBones: 2 });
+    const cs = createCameraRig({ priors: world }).getState();
+    r.render({ cameraState: cs, playerPose: pose, skinMatrices: new Float32Array(32) });
+    const inst = fake.stats.lastInstances, styles = [];
+    for (let o = 0; o < inst.length; o += 28) styles.push(inst[o + 23]);
+    assert.deepEqual(styles.map((s) => s === 9), [false, false, true], 'only the character instance carries HERO_STYLE');
+    const skinWGSL = fake.stats.shaders.find((c) => c.includes('fn skin_fs'));
+    assert.match(skinWGSL, /if \(u32\(I\.pbrParam\.w \+ 0\.5\) == 9u\)/, 'hero light gated per draw by styleId');
+    const fire = fake.stats.pipelines.find((d) => d.fragment?.entryPoint === 'fire_fs');
+    assert.deepEqual([fire.fragment.targets[0].blend.color.srcFactor, fire.fragment.targets[0].blend.color.dstFactor],
+      ['one', 'one-minus-src-alpha'], 'flames blend premultiplied-over (embers keep alpha 0 → additive)');
+    const plate = fake.stats.lastPlate;
+    assert.ok(plate[39] > 0.7 && plate[40] >= 0.4 && plate[41] >= 0.28, `contact ${plate[39]}, rx ${plate[40]}, ry ${plate[41]}`);
     r.destroy();
   });
 

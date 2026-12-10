@@ -600,9 +600,19 @@ export function plateFeatherVisibility(depthVis, radius, strength) {
 // featherFullAngle: visible-side disocclusion feather radius, reached once the live and plate rays
 // differ by featherFullAngle (rad); gainMin/Max clamp the PBR-fallback → plate luminance match.
 const PLATE = Object.freeze({
-  dynShadow: 0.58, microNormal: 0.35, xPad: 2.0, xFade: 0.35, depthTol: 0.03, depthTexels: 2.5, contact: 0.68,
+  dynShadow: 0.58, microNormal: 0.35, xPad: 2.0, xFade: 0.35, depthTol: 0.03, depthTexels: 2.5,
+  contact: 0.82, contactRx: 0.42, contactRy: 0.30,   // grounded contact shadow: wider than the boots, peak 82 %
   featherTexels: 14, featherFullAngle: 0.15, gainMin: 0.25, gainMax: 4.0,
 });
+// V2A lookdev. Hero light (the Prince only, styleId HERO_STYLE): a warm fill from just above the lens
+// plus a torch-side rim, so the white tunic and crimson sash read against the darker stone in every room.
+const HERO_STYLE = 9;
+const HERO = Object.freeze({ fillColor: [1.0, 0.86, 0.70], fillIntensity: 0.75, fillLift: 0.45, rimGain: 2.2, rimPower: 3.0 });
+const FLAME_COVER = 0.6;   // how much of the wall behind a torch flame its body hides (premultiplied alpha)
+// Split-tone grade (display-linear, luminance-preserving): deep shadows lean slate/indigo, torch-lit
+// highlights lean amber — the classic PoP warm-vs-cool balance instead of uniformly muddy brown.
+const GRADE = Object.freeze({ shadowTint: [0.82, 0.98, 1.24], highlightTint: [1.05, 0.99, 0.90], lo: 0.015, hi: 0.30, strength: 0.55 });
+const lumaNorm = (c) => { const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; return c.map((v) => v / y); };
 // Gain calibration: plate-camera MRT render (GAIN_GRID × GAIN_BLOCK px) block-summed into GAIN_GRID.
 const GAIN_GRID = Object.freeze([32, 18]), GAIN_BLOCK = 16;
 const CALIB_SIZE = Object.freeze(GAIN_GRID.map((n) => n * GAIN_BLOCK));
@@ -845,6 +855,20 @@ fn shadePBR(in : VSOut, ff : bool) -> Shade {
   col += hemi * (alb * (1.0 - metal) + F0 * 0.25) * ao;
   col += U.ambientSky.rgb * pow(1.0 - NdV, 4.0) * 0.6;   // cool rim
   col += I.emissive.rgb;
+
+  // Hero light (the Prince): warm lens-side fill + torch rim on the silhouette (uniform per draw).
+  if (u32(I.pbrParam.w + 0.5) == ${HERO_STYLE}u) {
+    let Lf = normalize(V + vec3<f32>(0.0, 0.0, ${f8(HERO.fillLift)}));
+    col += brdf(N, V, Lf, alb, F0, rough, metal) * vec3<f32>(${HERO.fillColor.map(f8).join(', ')}) * ${f8(HERO.fillIntensity)};
+    let rimMask = pow(1.0 - NdV, ${f8(HERO.rimPower)}) * ${f8(HERO.rimGain)};
+    for (var i = 0u; i < nL; i++) {
+      let Lt = U.lights[i];
+      let Lv = Lt.posRadius.xyz - in.wPos;
+      let d2 = max(dot(Lv, Lv), 1e-6);
+      let wrap = saturate(dot(N, Lv * inverseSqrt(d2)) * 0.5 + 0.5);
+      col += alb * Lt.colInt.rgb * (Lt.colInt.w * lightAtten(d2, Lt.posRadius.w) * rimMask * wrap * wrap);
+    }
+  }
 
   // Exponential haze, denser in low pits (chasm mist) and thinner toward the ceiling.
   let hF = exp(-max(in.wPos.z + 1.5, 0.0) * U.ambientGnd.w);
@@ -1242,7 +1266,7 @@ fn flameBase(i : u32) -> vec3<f32> { return U.lights[i].posRadius.xyz + vec3<f32
   let x = u - sway;
   // Teardrop profile: round belly low, tapering tip; height breathes with the torch flicker.
   let vv = clamp(v / (0.82 + 0.18 * fl), 0.0, 1.0);
-  let prof = 0.95 * pow(clamp(vv * 1.2, 0.0, 1.0), 0.45) * pow(1.0 - vv, 0.9);
+  let prof = 1.2 * pow(clamp(vv * 1.2, 0.0, 1.0), 0.45) * pow(1.0 - vv, 0.9);
   var dens = 1.0 - smoothstep(0.25, 1.0, abs(x) / max(prof, 1e-3));
   dens *= smoothstep(0.25, 0.7, n2 * 1.15 + (1.0 - vv) * 0.85 - 0.25);
   dens = clamp(dens * smoothstep(0.0, 0.06, v), 0.0, 1.0);
@@ -1251,7 +1275,9 @@ fn flameBase(i : u32) -> vec3<f32> { return U.lights[i].posRadius.xyz + vec3<f32
   var c = mix(vec3<f32>(0.75, 0.10, 0.015), vec3<f32>(1.7, 0.50, 0.07), smoothstep(0.15, 0.7, dens));
   c = mix(c, vec3<f32>(3.2, 2.0, 0.75), core);
   let border = (1.0 - smoothstep(0.85, 1.0, abs(u))) * (1.0 - smoothstep(0.9, 1.0, v));
-  return vec4<f32>(c * (dens * border * fl), 0.0);
+  // Premultiplied: the flame body partly covers the lit wall behind it (alpha), so it keeps its amber
+  // instead of summing to white over the bright plate; embers (alpha 0) stay purely additive.
+  return vec4<f32>(c * (dens * border * fl), ${f8(FLAME_COVER)} * dens * border);
 }
 
 // ── Smoke: 8 staggered puffs per torch, rising 0.18 → 1.55 m and growing 0.14 → 0.48 m (alpha blend).
@@ -1377,15 +1403,18 @@ ${WGSL_BLUR_BODY}
   return vec4<f32>(blur(in.uv, vec2<f32>(0.0, Q.p0.y * Q.p0.z)), 1.0);
 }
 
-// Composite: hdr·exposure + bloom, radial vignette, ACES, IEC sRGB, scalar-Y grain (wiki/camera.md:
+// Composite: hdr·exposure + bloom, radial vignette, ACES, split-tone grade, IEC sRGB, scalar-Y grain (wiki/camera.md:
 // shot + read noise in linear light, mapped through d(sRGB)/d(lin), identical on R/G/B → no chroma speckle).
 @fragment fn composite_fs(in : FSIn) -> @location(0) vec4<f32> {
   let hdr = textureSampleLevel(tSrc, sLin, in.uv, 0.0).rgb * Q.p1.x;
   let bloom = textureSampleLevel(tBloom, sLin, in.uv, 0.0).rgb;
   let uvC = in.uv * 2.0 - 1.0;
   let vig = 1.0 - smoothstep(0.45, 1.35, dot(uvC, uvC)) * Q.p1.w;
-  let lin = aces((hdr + bloom * Q.p1.y) * vig);
-  let Y = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let toned = aces((hdr + bloom * Q.p1.y) * vig);
+  let Y = dot(toned, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let tint = mix(vec3<f32>(${lumaNorm(GRADE.shadowTint).map(f8).join(', ')}), vec3<f32>(${lumaNorm(GRADE.highlightTint).map(f8).join(', ')}),
+                 smoothstep(${f8(GRADE.lo)}, ${f8(GRADE.hi)}, Y));
+  let lin = toned * mix(vec3<f32>(1.0), tint, ${f8(GRADE.strength)});
   let px = vec2<u32>(in.pos.xy);
   let f = u32(Q.p0.w);
   let seed = hashu(px.x ^ hashu(px.y ^ hashu(f)));
@@ -1398,12 +1427,16 @@ ${WGSL_BLUR_BODY}
 
 // ───────────────────────────── WebGPU renderer ─────────────────────────────
 
-// Classic dungeon mood: cool angled key (ceiling-safe, §4.2), cool hemisphere fill, low cool haze.
+// Torchlit dungeon mood, matched to the NB3 plates (V2A): everything the plate does not cover (Prince,
+// gate, plate, loose tiles, rooms seen through a doorway, the plates=0 fallback) is lit by this rig.
+// Dim warm torch-bounce key (angled, ceiling-safe, §4.2: it also casts the dynamic shadows), indigo
+// sky / warm floor-bounce hemisphere so recesses fall off cool, and a thin near-neutral haze (the
+// plates carry their own atmosphere; a thick cool veil greys out the Prince).
 const KEY_DIR = (() => { const v = [0.22, -0.78, 0.58], l = Math.hypot(...v); return Object.freeze(v.map((c) => c / l)); })();
 const LIGHTING = Object.freeze({
-  keyIntensity: 1.1, keyColor: [0.55, 0.63, 0.82], shadowBias: 0.0015,
-  ambientSky: [0.060, 0.075, 0.110], ambientGnd: [0.035, 0.030, 0.028],
-  hazeDensity: 0.035, hazeHeightFalloff: 0.35, hazeColor: [0.045, 0.055, 0.080], exposure: 1.5,
+  keyIntensity: 0.55, keyColor: [1.0, 0.76, 0.52], shadowBias: 0.0015,
+  ambientSky: [0.026, 0.030, 0.050], ambientGnd: [0.050, 0.034, 0.020],
+  hazeDensity: 0.012, hazeHeightFalloff: 0.35, hazeColor: [0.032, 0.028, 0.034], exposure: 1.5,
 });
 // Filmic post (exposed linear units). Grain σ ≈ 1.5 LSB: a clean cinema look that also dithers banding.
 const POST = Object.freeze({
@@ -1657,6 +1690,7 @@ export async function createRenderer3D({
   const vfxDepth = { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less' };
   const ADD = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } };
   const OVER = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } };
+  const PREMUL = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } };
   const layout = (bgls) => device.createPipelineLayout({ bindGroupLayouts: bgls });
   const tri = (cullMode) => ({ topology: 'triangle-list', frontFace: 'ccw', cullMode });
   const depthPipe = (module, entryPoint, buffers, bgls, cullMode, depthStencil = shadowDepth) => device.createRenderPipelineAsync({
@@ -1697,7 +1731,7 @@ export async function createRenderer3D({
       gainPipe('gain_reduce_fs'),
       gainPipe('gain_global_fs'),
       vfxPipe('smoke_vs', 'smoke_fs', OVER),
-      vfxPipe('fire_vs', 'fire_fs', ADD),
+      vfxPipe('fire_vs', 'fire_fs', PREMUL),
       vfxPipe('dust_vs', 'dust_fs', ADD),
       postPipe('bloom_bright_fs', postBGL, HDR_FORMAT),
       postPipe('bloom_blur_h_fs', postBGL, HDR_FORMAT),
@@ -1750,6 +1784,7 @@ export async function createRenderer3D({
   const plateParams = {
     viewProj: IDENTITY, eye: ZERO3, torchGain: 0, right: ZERO3, enabled: 0, up: ZERO3, dynShadow: PLATE.dynShadow,
     fwd: ZERO3, microNormal: 0, roomMinX: 0, roomMaxX: 0, xFade: PLATE.xFade, featherTexels: PLATE.featherTexels, princePos, contact: 0,
+    contactRx: PLATE.contactRx, contactRy: PLATE.contactRy,
     depthB: 0, depthTol: PLATE.depthTol, depthSlope: 0, depthValid: 0,
   };
   const WHITE = [1, 1, 1];
@@ -2009,7 +2044,9 @@ export async function createRenderer3D({
         meshParams.modelMat.set(IDENTITY);
         meshParams.baseColor = character.textured ? WHITE : MATERIAL_PALETTE.default.baseColor;
         meshParams.roughness = 0.7; meshParams.metallic = 0; meshParams.texMix = character.textured ? 1 : 0;
+        meshParams.styleId = HERO_STYLE;
         packInstance(instF32, charSlot, meshParams);
+        meshParams.styleId = 0;
       }
     } else if (playerPose) {
       const parts = buildDummyParts(playerPose, simTime, dummyParts);
