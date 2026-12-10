@@ -925,25 +925,25 @@ fn plateZ(pp : PlateProj, tol : f32) -> f32 {
 // edge (staggered-ring average remapped so the ramp starts at the edge), so a surface revealed by tilt
 // never meets the plate at a one-texel seam. The centre tap gates the result: texels the plate camera
 // could not see never contribute. f = 0 (untilted) is the plain test, keeping 0° pixel-exact.
-// Returns (visibility, centre test). CPU mirror: plateFeatherVisibility().
-fn plateDepthVis(pp : PlateProj, fPlate : f32, f : f32) -> vec2<f32> {
+// CPU mirror: plateFeatherVisibility().
+fn plateDepthVis(pp : PlateProj, fPlate : f32, f : f32) -> f32 {
   let perTexel = P.depth.z * pp.w / max(fPlate, 0.05);   // m of depth change per texel on this surface
   let tol = P.depth.y + ${f8(PLATE.depthTexels)} * perTexel;
   let c = textureSampleCompareLevel(tPlateDepth, sampShadow, pp.uv, plateZ(pp, tol));
-  if (f <= 0.0 || c <= 0.0) { return vec2<f32>(c); }
+  if (f <= 0.0 || c <= 0.0) { return c; }
   let r = P.roomX.w * f;
   let du = r / vec2<f32>(textureDimensions(tPlateDepth));
   var sum = c;
 ${PLATE_FEATHER_TAPS.map(([x, y]) => `  sum += textureSampleCompareLevel(tPlateDepth, sampShadow, pp.uv + vec2<f32>(${f8(x)}, ${f8(y)}) * du, plateZ(pp, tol + ${f8(Math.hypot(x, y))} * r * perTexel));`).join('\n')}
-  return vec2<f32>(c * mix(1.0, saturate(2.0 * sum / ${f8(PLATE_FEATHER_TAPS.length + 1)} - 1.0), f), c);
+  return c * mix(1.0, saturate(2.0 * sum / ${f8(PLATE_FEATHER_TAPS.length + 1)} - 1.0), f);
 }
 
 // PBR fallback matched to the plate's illumination and warmth: the PBR luminance (keeps its texture
 // and lighting detail) scaled by the plate / PBR luminance ratio and tinted with the plate chroma, from
 // the plate-camera calibration. Surfaces the plate camera saw use the local block means (divided after
 // bilinear filtering, so blocks the plate never saw borrow from their neighbours); surfaces it could
-// not see (occluded = 1: the plate shows their occluder there) use the room-wide means. With no
-// calibration signal at all, plain PBR remains.
+// not see (occluded = 1: the plate shows their occluder there) use the room-wide means, blended
+// continuously across the visible-side feather. With no calibration signal, plain PBR remains.
 fn plateMatch(pbr : vec3<f32>, uv : vec2<f32>, occluded : f32) -> vec3<f32> {
   let q = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
   let a = mix(textureSampleLevel(tGainPlate, sampPlate, q, 0.0), textureLoad(tGainPlateAll, vec2<u32>(0u), 0), occluded);
@@ -1008,11 +1008,13 @@ struct SVIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @locat
     let xFade = smoothstep(P.roomX.x, P.roomX.x + P.roomX.z, in.wPos.x)
               * (1.0 - smoothstep(P.roomX.y - P.roomX.z, P.roomX.y, in.wPos.x));
     var w = plateMix * facing * uvFade * xFade * flameVis(in.wPos);
-    let parallax = select(0.0, saturate(length(S.V - Vref) * ${f8(1 / PLATE.featherFullAngle)}), w > 0.0);
-    let dv = mix(vec2<f32>(1.0), plateDepthVis(pp, fPlate, parallax), P.depth.w);
-    w *= dv.x;
+    // Feathered wherever plate-derived light lands (inside the room), not only where the plate shows,
+    // so the matched gain below is as continuous across a disocclusion edge as the plate itself.
+    let parallax = select(0.0, saturate(length(S.V - Vref) * ${f8(1 / PLATE.featherFullAngle)}), xFade > 0.0);
+    let vis = mix(1.0, plateDepthVis(pp, fPlate, parallax), P.depth.w);
+    w *= vis;   // the centre-depth test inside vis keeps occluded plate texels out
 
-    col = plateMatch(col, pp.uv, 1.0 - dv.y);
+    col = mix(col, plateMatch(col, pp.uv, 1.0 - vis), xFade);   // no plate-derived light past a doorway
     if (w > 0.0) {
       var plate = plateRadiance(pBase, pTorch);
       // NB3 micro-normal sparkle: live-view minus plate-view torch specular (exactly 0 when V == Vref).

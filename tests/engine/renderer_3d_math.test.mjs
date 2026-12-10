@@ -985,14 +985,23 @@ describe('7. V2 frame graph on a fake WebGPU device (plates, VFX, bloom, zero al
     r.destroy();
   });
 
-  test('the plate shader embeds the CPU feather taps and matches the fallback PBR before the plate blend', async () => {
+  test('plate shader: CPU feather taps; matched fallback gated by the room fade and feathered like the plate', async () => {
     const r = await boot();
     const plateWGSL = fake.stats.shaders.find((c) => c.includes('fn plateDepthVis'));
     assert.ok(plateWGSL, 'plate shader compiled');
     for (const [x, y] of PLATE_FEATHER_TAPS) assert.ok(plateWGSL.includes(`vec2<f32>(${x.toFixed(8)}, ${y.toFixed(8)})`), `tap ${x},${y}`);
-    const body = plateWGSL.slice(plateWGSL.indexOf('fn static_fs'));
-    const match = body.indexOf('plateMatch(col'), blend = body.indexOf('mix(col, plate, w)');
-    assert.ok(match > 0 && blend > match, 'fallback is matched to the plate before the plate is blended over it');
+    const body = plateWGSL.slice(plateWGSL.indexOf('fn static_fs'), plateWGSL.indexOf('fn calib_vs'));
+    const visLine = body.match(/let (\w+) = mix\(1\.0, plateDepthVis\(pp, fPlate, (\w+)\), P\.depth\.w\);/);
+    assert.ok(visLine, 'one feathered plate-depth visibility');
+    const [, vis, strength] = visLine;
+    assert.match(body, new RegExp(`let ${strength} = select\\(0\\.0, [^;]+, xFade > 0\\.0\\);`),
+      'feathered wherever plate-derived light lands (inside the room), not only where the plate shows');
+    assert.match(body, new RegExp(`w \\*= ${vis};`), 'direct plate: same visibility, centre-gated (occluded texels stay out)');
+    const match = body.match(/col = mix\(col, plateMatch\(col, pp\.uv, ([^)]+)\), (\w+)\);/);
+    assert.ok(match, 'fallback match is blended in by a weight');
+    assert.equal(match[2], 'xFade', 'no plate-derived gain past a doorway (xFade == 0)');
+    assert.equal(match[1].replace(/\s/g, ''), `1.0-${vis}`, 'local → room-wide gain follows the feathered visibility, not the bare centre test');
+    assert.ok(body.indexOf(match[0]) < body.indexOf('mix(col, plate, w)'), 'matched before the plate is blended over it');
     r.destroy();
   });
 
