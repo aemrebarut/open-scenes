@@ -7,6 +7,7 @@
   "priors": "scene_priors.json",
   "priorsSha256": "3513532bf03fb0aaf84ec40d9d48a43b6205a09a901f39f017ca2fd4f5adadc1",
   "artManifestSha256": "fd0c0d47a35d60afd308859df9dc97cd237250118a72ca45f96a8f32e85b5485",
+  "staticInputsSha256": "6cb22355a7442ce14355126b9424970c69f36f6ce57e82b1bd40142b39b37c53",
   "format": {
     "base": "sRGB JPEG, upright top-row-first (v=0 top), torches-OFF energy-conserving base plate",
     "torch": "sRGB JPEG, upright top-row-first, additive linear-HDR torch layer scaled by torchGain: lin(lit) = lin(base) + flicker * torchGain * lin(torch)",
@@ -22,6 +23,11 @@
       "base": "plates/room_01_entry_base.jpg",
       "torch": "plates/room_01_entry_torch.jpg",
       "nrm": "plates/room_01_entry_nrm.jpg",
+      "sha256": {
+        "base": "f32fd82887a0f8fe5e49d187efdff53165abc29e59f062cdb1fcd829235ba484",
+        "torch": "4014129639f8bef34588487d576de8cf29478c166a96e93b0b2f65c457fbf41f",
+        "nrm": "2e3041178c8104b0af2ca7747ae65d780f9f7b5b36aa0410eb0535bf2d8cbd89"
+      },
       "torchGain": 0.678548,
       "camera2d": {
         "eye": [
@@ -90,10 +96,24 @@
           "lit": 0.000108,
           "base": 0.0,
           "nrm": 0.0
+        },
+        "sconceAnchorScore": {
+          "lit": {
+            "torch_r0_1": 0.983,
+            "torch_r0_2": 0.968
+          },
+          "base": {
+            "torch_r0_1": 0.99,
+            "torch_r0_2": 0.984
+          },
+          "nrm": {
+            "torch_r0_1": 0.975,
+            "torch_r0_2": 1.0
+          }
         }
       },
       "sources": {
-        "guide": "6f4ccda85cb36c68",
+        "guide": "64cdff593efe7c67",
         "lit": "920c2a26b7a22070",
         "base": "1e6c198b71807ae9",
         "nrm": "f9a250d19ae709be"
@@ -106,6 +126,11 @@
       "base": "plates/room_02_gate_base.jpg",
       "torch": "plates/room_02_gate_torch.jpg",
       "nrm": "plates/room_02_gate_nrm.jpg",
+      "sha256": {
+        "base": "164141a1ecbc23da2682d784503b64a3ed967a1752c65f5a3f451a0792c0f842",
+        "torch": "69f6138461a595ed6b77919b3428f7cc1ac318c351000b511c56083aeb343c76",
+        "nrm": "4d672659ba75a67115511cdb3f327d31f4d73fba0d3b3a487d97f61ded4e89a2"
+      },
       "torchGain": 0.912967,
       "camera2d": {
         "eye": [
@@ -174,10 +199,24 @@
           "lit": 0.000429,
           "base": 0.002368,
           "nrm": 0.0
+        },
+        "sconceAnchorScore": {
+          "lit": {
+            "torch_r1_1": 0.945,
+            "torch_r1_2": 0.964
+          },
+          "base": {
+            "torch_r1_1": 0.964,
+            "torch_r1_2": 0.969
+          },
+          "nrm": {
+            "torch_r1_1": 0.94,
+            "torch_r1_2": 1.0
+          }
         }
       },
       "sources": {
-        "guide": "6f4ccda85cb36c68",
+        "guide": "64cdff593efe7c67",
         "lit": "f5fbeba8acd0641f",
         "base": "a73e307a4c77a3aa",
         "nrm": "4d1d4693ba184211"
@@ -190,7 +229,12 @@
       "base": "plates/room_03_chasm_base.jpg",
       "torch": "plates/room_03_chasm_torch.jpg",
       "nrm": "plates/room_03_chasm_nrm.jpg",
-      "torchGain": 0.991977,
+      "sha256": {
+        "base": "afa400b7dc680e5de0a483f154835eea3a8a3d89ac95a9dcfdc5dd6f7a88c88a",
+        "torch": "f67e581c5c3191d520c896c7926ea61544b9964d4d12ea9286081b6079fddac1",
+        "nrm": "5ee34f184ac3c1c9c7495bda0c12777ef7cf8c124b73eb11388a3960057098c1"
+      },
+      "torchGain": 0.995609,
       "camera2d": {
         "eye": [
           30.0,
@@ -246,25 +290,39 @@
         ]
       },
       "stats": {
-        "reconstructRmseLinear": 0.003414,
-        "torchMeanLinear": 0.024351,
-        "torchMaxLinear": 0.991977,
+        "reconstructRmseLinear": 0.003365,
+        "torchMeanLinear": 0.023994,
+        "torchMaxLinear": 0.995609,
         "lockShiftPx": {
           "lit": 0,
           "base": 0,
           "nrm": 1
         },
         "voidLeak": {
-          "lit": 3.3e-05,
-          "base": 0.000171,
+          "lit": 2.4e-05,
+          "base": 0.000241,
           "nrm": 0.0
+        },
+        "sconceAnchorScore": {
+          "lit": {
+            "torch_r2_1": 0.981,
+            "torch_r2_2": 0.959
+          },
+          "base": {
+            "torch_r2_1": 0.999,
+            "torch_r2_2": 0.989
+          },
+          "nrm": {
+            "torch_r2_1": 0.901,
+            "torch_r2_2": 0.958
+          }
         }
       },
       "sources": {
-        "guide": "6f4ccda85cb36c68",
-        "lit": "9305046735adc79f",
-        "base": "2375916286ec3a2b",
-        "nrm": "27c3d945b53d9251"
+        "guide": "64cdff593efe7c67",
+        "lit": "bf3a7523f6df9be3",
+        "base": "af6c2184b23e02e4",
+        "nrm": "91db1760b8f9e440"
       }
     }
   }

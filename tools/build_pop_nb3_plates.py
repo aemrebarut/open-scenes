@@ -3,7 +3,7 @@
     /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/build_pop_nb3_plates.py -- \
         --priors scenes/04-pop-dungeon/scene_priors.json --bundle scenes/04-pop-dungeon/bundle \
         [--out <bundle>/plates] [--cache <scene>/assets/nb3_cache] [--width 2048 --height 1152] \
-        [--rooms room_01_entry,room_02_gate,room_03_chasm] [--skip-nb3] [--force-guides] [--force-nb3] [--env-dir DIR]
+        [--rooms room_01_entry,...] [--skip-nb3] [--force-guides] [--force-nb3 [room_03_chasm,...]] [--env-dir DIR]
 
 Per room of scene_priors.json (wiki/live_world_v2.md §1 — no room coordinate is typed here):
 
@@ -16,18 +16,30 @@ Per room of scene_priors.json (wiki/live_world_v2.md §1 — no room coordinate 
                   plate is a uniform downscale (+ centred crop if the canvas is wider), exact by camera math.
        macro_nrm  world normals at plate size (alpha = geometry mask), rotated into camera space with the
                   camera2d basis.
+       sconce_mask the visible torch-sconce silhouettes at plate size (sconce meshes, everything else a holdout).
      Built-in checks: room bounds projected through Blender's camera match the manifest viewProj (< 1e-5),
      and the macro normals face the camera with the floor below the ceiling (no axis or row flips).
-  2. Three cached Nano Banana 3 passes per room (content-addressed; reruns cost $0):
+     The renders are cached under a fingerprint of the priors, the art manifest, the bytes of every static mesh and
+     PBR map they read, the plate/canvas size and the guide settings, so any geometry edit re-renders them.
+  2. Three cached Nano Banana 3 passes per room (content-addressed by model, prompt and input bytes; reruns cost $0):
        lit ← guide (photoreal, torch-lit)   base ← lit (torches off)   nrm ← base (camera-space normals)
-     Each pass is phase-correlated against its input in three horizontal windows (lockShiftPx) and checked for
-     geometry it painted black although its input was not (voidLeak); either failing aborts the build.
+     Each pass is checked as soon as it returns, before the next one is paid for: frame lock against its input in
+     three horizontal windows (lockShiftPx), no geometry painted void (voidLeak), and every sconce still on its
+     projected torch anchor where the live flame is drawn (sconceAnchorScore: the sconce silhouette matched against
+     dark iron in lit/base and normal relief in nrm, locally, because a moved cup leaves the masonry locked; nrm is
+     scored relative to the same score on the Cycles macro normals, where a column edge in the search window can
+     already outscore a small sconce).
+     A rejected pass aborts the build with nothing published; re-roll it with --force-nb3 <roomId>.
   3. Linear-HDR split (IEC sRGB): torch = smoothstep-gated max(0, lin(lit) − lin(base)), base = lin(lit) − torch,
      so lin(base.jpg) + flicker · torchGain · lin(torch.jpg) reconstructs lit at flicker 1 (checked after the
      JPEG round trip).
   4. Macro-anchored RNM fusion (harness/lib/nano_banana_3.py) of NB3's micro-normals onto the macro normals,
      written as standard OpenGL camera-space RGB (+X camRight, +Y camUp, +Z camBack).
-  5. plates_manifest.json (tracked). plates/*.jpg and the cache are gitignored.
+  5. Publishing: every room's JPEGs are written to <cache>/staging and validated (split RMSE after the JPEG round
+     trip, size) first; only when all built rooms pass are they renamed into <bundle>/plates together with
+     plates_manifest.json (tracked), whose entries carry each JPEG's sha256. A --rooms build keeps the other rooms'
+     entries, and is refused unless they were built from the same guide fingerprint. plates/*.jpg and the cache are
+     gitignored.
 
 Orientation: Blender pixel buffers are bottom-row-first and plates are saved from them unflipped, so every JPEG
 is upright (file row 0 = top of frame = plateUV.v 0, plateUV = (ndc.x/2 + 0.5, 0.5 − ndc.y/2)). The art
@@ -45,6 +57,7 @@ import importlib
 import json
 import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -72,6 +85,11 @@ BLACK = 0.03                        # sRGB max-channel level counted as void bla
 VOID_LEAK_MAX = 0.01                # max share of geometry pixels a pass may paint black ...
 LEAK_OPEN_PX = 3                    # ... in regions wider than 2 * 3 + 1 px
 RECON_MAX_RMSE = 0.008              # linear, after the JPEG round trip
+SCONCE_MATERIAL = 'iron_gate'       # tools/build_priors_blender.py IRON: the forged-iron set every torch sconce is built from
+CUP_DROP_M = 0.13                   # sconce cup rim sits this far below torch.pos (build_priors_blender.py build_sconces)
+FLANK_TOL_M = 0.12                  # a torch this close to a column's side edge hangs on the column's flank
+ANCHOR_MIN_SCORE = 0.65             # sconce silhouette score at its projected anchor / best score within the search
+ANCHOR_SEARCH_PX = 64               # ± search radius around each projected sconce (plate px at 1152 px plate height)
 JPEG_Q_COLOR, JPEG_Q_NRM = 93, 94
 
 # Guide look. Hashed into the guide cache key, so any change re-renders the guides (and re-runs NB3).
@@ -243,7 +261,8 @@ def call_nb3(key, data, prompt, aspect):
 
 
 class NB3Cache:
-    """Content-addressed raw NB3 outputs: <cache>/<roomId>_<pass>_<key>.{png,jpg} + .meta.json (never the API key)."""
+    """Content-addressed raw NB3 outputs: <cache>/<roomId>_<pass>_<key>.{png,jpg} + .meta.json (never the API key).
+    force: True (re-roll every pass) or a set of room ids to re-roll."""
 
     def __init__(self, root, force, env_dir, aspect):
         self.root, self.force, self.env_dir, self.aspect = root, force, env_dir, aspect
@@ -254,7 +273,7 @@ class NB3Cache:
         key = sha256(f'{NB3.MODEL}|{pass_name}|{prompt}|{sha256(src)}')[:16]
         stem = f'{room_id}_{pass_name}_{key}'
         hits = sorted(p for p in self.root.glob(stem + '.*') if p.suffix in ('.png', '.jpg'))
-        if hits and not self.force:
+        if hits and not (self.force is True or room_id in self.force):
             log(f'{room_id} {pass_name}: cache hit {hits[0].name}')
             return hits[0], key
         if self.key is None:
@@ -299,8 +318,31 @@ def room_anchor(priors, room):
                     'planks or bridge across the gap)')
     if 'exit_door' in kinds:
         bits.append('a studded wooden exit door in a pointed stone portal on the back wall')
+    bits.extend(flank_sconces(priors, rid, solids))
     bits.append('pointed Persian archways, fluted columns and forged-iron wall sconces')
     return '; '.join(bits)
+
+
+def flank_sconces(priors, rid, solids):
+    """A torch on a column's side edge gets its sconce cup centred on that edge (build_priors_blender.py casts the
+    sconce onto the column face it touches), so the guide shows only the half of the cup that peeks out past the
+    column. NB3 tends to complete it into a full sconce out on the open wall, off the live flame at torch.pos, so
+    such sconces are called out explicitly."""
+    ordinal = ('first', 'second', 'third', 'fourth', 'fifth', 'sixth')
+    columns = [s for s in solids if s['material'] == 'stone_pillar']
+    torches = sorted((t for t in priors.get('torches', []) if t['roomId'] == rid), key=lambda t: t['pos'][0])
+    out = []
+    for i, t in enumerate(torches):
+        x, y = t['pos'][0], t['pos'][1]
+        for s in columns:
+            for side, edge in (('left', s['min'][0]), ('right', s['max'][0])):
+                if s['min'][1] <= y <= s['max'][1] and abs(x - edge) <= FLANK_TOL_M:
+                    out.append(f'the {ordinal[i]} wall sconce from the left is half hidden behind the column beside '
+                               f'it: its small unlit iron cup is centred on the column\'s {side} edge, so only the '
+                               f'{side} half of the cup peeks out past that edge, exactly as in the guide (keep it half '
+                               f'hidden at that exact pixel position: do not complete it into a full cup, add an arm '
+                               f'or move it out onto the open wall)')
+    return out
 
 
 # ───────────────────────────── Blender scene ─────────────────────────────
@@ -404,6 +446,20 @@ def place(ob, eye, target):
     ob.matrix_world = Matrix([[s[i], u[i], -f[i], eye[i]] for i in range(3)] + [[0, 0, 0, 1]])
 
 
+def static_meshes(art):
+    """The art meshes a plate may show: never dynamic (gate, loose tiles, plate) nor cutaway (front walls)."""
+    return [m for m in art['meshes'] if not m['dynamic'] and not m['cutaway']]
+
+
+def static_inputs_sha(art, bundle):
+    """sha256 over every bundle file the guide, macro and sconce renders read (static meshes + their PBR maps), so a
+    geometry or texture edit that keeps art_manifest.json unchanged still invalidates the guides and the NB3 chain."""
+    statics = static_meshes(art)
+    files = sorted({m['file'] for m in statics} |
+                   {art['materials'][m['material']][k] for m in statics for k in ('alb', 'orm', 'nrm')})
+    return sha256(''.join(f'{f}\0{sha256((bundle / f).read_bytes())}\n' for f in files))
+
+
 def build_scene(priors, art, bundle):
     scene = bpy.context.scene
     for ob in list(bpy.data.objects):
@@ -414,7 +470,7 @@ def build_scene(priors, art, bundle):
     bg.inputs['Strength'].default_value = 0.0
     scene.world = world
 
-    statics = [m for m in art['meshes'] if not m['dynamic'] and not m['cutaway']]
+    statics = static_meshes(art)
     mats = {}
     for m in statics:
         if m['material'] not in mats:
@@ -428,7 +484,9 @@ def build_scene(priors, art, bundle):
         me.shade_smooth()
         me.normals_split_custom_set_from_vertices(V[:, 3:6].tolist())
         me.materials.append(mats[m['material']])
-        scene.collection.objects.link(bpy.data.objects.new(m['id'], me))
+        ob = bpy.data.objects.new(m['id'], me)
+        ob['art_material'] = m['material']
+        scene.collection.objects.link(ob)
     log(f'loaded {len(statics)} static meshes: {", ".join(m["id"] for m in statics)} '
         f'(excluded: {", ".join(m["id"] for m in art["meshes"] if m["dynamic"] or m["cutaway"])})')
 
@@ -521,7 +579,9 @@ def render_guide(scene, fill, room, canvas_wh, path):
     log(f'{room["id"]}: guide {canvas_wh[0]}x{canvas_wh[1]} rendered in {time.time() - t0:.0f} s')
 
 
-def render_macro(scene, macro_mat, room, plate_wh, path):
+def render_macro(scene, macro_mat, room, plate_wh, path, sconce_mask=False):
+    """Plate-size flat render, alpha = coverage: the camera-space macro normals (32-bit EXR), or with sconce_mask the
+    visible sconce silhouettes (8-bit PNG: sconce meshes only, every other mesh a holdout so occlusion is kept)."""
     r, cy = scene.render, scene.cycles
     r.engine = 'CYCLES'
     cy.device = 'CPU'
@@ -533,13 +593,21 @@ def render_macro(scene, macro_mat, room, plate_wh, path):
     r.resolution_percentage = 100
     r.film_transparent = True
     scene.view_layers[0].material_override = macro_mat
+    meshes = [ob for ob in scene.objects if ob.type == 'MESH']
+    for ob in meshes:
+        ob.is_holdout = sconce_mask and ob.get('art_material') != SCONCE_MATERIAL
     im = r.image_settings
-    im.file_format, im.color_mode, im.color_depth, im.exr_codec = 'OPEN_EXR', 'RGBA', '32', 'ZIP'
+    if sconce_mask:
+        im.file_format, im.color_mode, im.color_depth, im.compression = 'PNG', 'RGBA', '8', 15
+    else:
+        im.file_format, im.color_mode, im.color_depth, im.exr_codec = 'OPEN_EXR', 'RGBA', '32', 'ZIP'
     try:
         render(scene, path)
     finally:
         scene.view_layers[0].material_override = None
-    log(f'{room["id"]}: macro normals rendered')
+        for ob in meshes:
+            ob.is_holdout = False
+    log(f'{room["id"]}: {"sconce mask" if sconce_mask else "macro normals"} rendered')
 
 
 # ───────────────────────────── image math ─────────────────────────────
@@ -638,6 +706,72 @@ def lock_shift(ref_rgb, out_rgb):
     return max(max(abs(dx), abs(dy)) for dx, dy in shifts), shifts
 
 
+def box_mean(a, r):
+    """Mean over a (2r+1)² window (edge-padded integral image)."""
+    k = 2 * r + 1
+    p = np.pad(np.pad(a.astype(np.float64), r, mode='edge'), ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    return (p[k:, k:] - p[:-k, k:] - p[k:, :-k] + p[:-k, :-k]) / (k * k)
+
+
+def iron_darkness(rgb):
+    """How much darker each pixel is than its 31 px neighbourhood: forged iron against torch-lit stone → ~1."""
+    L = luma(srgb_to_linear(rgb)).astype(np.float64)
+    return np.clip(1.0 - L / (box_mean(L, 15) + 1e-4), 0.0, 1.0)
+
+
+def decode_nb3_normals(nrm_rgb):
+    """NB3 normal-pass RGB → unit vectors (inverted-R prompt contract of harness/lib/nano_banana_3.py)."""
+    n = np.stack([1.0 - 2.0 * nrm_rgb[..., 0], 2.0 * nrm_rgb[..., 1] - 1.0, 2.0 * nrm_rgb[..., 2] - 1.0], axis=-1)
+    return n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
+
+
+def normal_relief(nrm_rgb):
+    """NB3 normal-pass RGB → relief (see relief)."""
+    return relief(decode_nb3_normals(nrm_rgb))
+
+
+def relief(n):
+    """1 − cos between each unit normal and its 31 px neighbourhood mean: fixtures standing off the wall → high."""
+    mu = np.stack([box_mean(n[..., i], 15) for i in range(3)], axis=-1)
+    mu /= np.maximum(np.linalg.norm(mu, axis=-1, keepdims=True), 1e-6)
+    return np.clip(1.0 - (n * mu).sum(axis=-1), 0.0, 1.0)
+
+
+def sconce_anchors(priors, room, vp, plate_wh):
+    """(torchId, x, y) of each room torch's sconce cup rim in top-first plate pixels, through the manifest viewProj."""
+    W, H = plate_wh
+    out = []
+    for t in priors.get('torches', []):
+        if t['roomId'] == room['id']:
+            x, y, z = t['pos']
+            clip = vp @ np.array([x, y, z - CUP_DROP_M, 1.0])
+            ndc = clip[:3] / clip[3]
+            out.append((t['id'], (ndc[0] * 0.5 + 0.5) * W, (0.5 - ndc[1] * 0.5) * H))
+    return out
+
+
+def anchor_scores(sconces, feature, anchors):
+    """Per torch: mean feature over its projected sconce silhouette (the rendered sconce mask in a box hanging from the
+    cup rim) as a fraction of the best mean over shifts within ±ANCHOR_SEARCH_PX, and that best shift. ≈1 when the
+    painted sconce sits on the silhouette; ≪1 when NB3 moved it, even if the surrounding masonry stayed locked.
+    Both maps are top-first."""
+    H = sconces.shape[0]
+    sr, bx, up, down = (int(round(v * H / 1152)) for v in (ANCHOR_SEARCH_PX, 48, 24, 72))
+    f = np.pad(feature.astype(np.float32), sr)
+    sh = np.arange(-sr, sr + 1)
+    out = {}
+    for tid, x, y in anchors:
+        x0, y0 = max(int(round(x)) - bx, 0), max(int(round(y)) - up, 0)
+        ys, xs = np.nonzero(sconces[y0:int(round(y)) + down, x0:int(round(x)) + bx])
+        if len(ys) < 20:
+            raise RuntimeError(f'{tid}: no sconce visible at its projected cup ({x:.0f}, {y:.0f}) — check art/priors')
+        ys, xs = ys + y0 + sr, xs + x0 + sr
+        vals = np.array([f[ys[None, :] + dy, xs[None, :] + sh[:, None]].mean(axis=1) for dy in sh])
+        iy, ix = np.unravel_index(int(np.argmax(vals)), vals.shape)
+        out[tid] = (float(vals[sr, sr] / max(float(vals.max()), 1e-6)), (int(sh[ix]), int(sh[iy])))
+    return out
+
+
 def split_torch(lit, base_raw):
     """Energy-conserving linear-HDR split: lin(lit) == L_base + L_torch exactly before encoding."""
     L_lit, L_off = srgb_to_linear(lit), srgb_to_linear(base_raw)
@@ -676,8 +810,7 @@ def check_macro(room_id, n_cam, n_world, geom):
 
 def fuse_normals(n_cam, geom, nrm_rgb):
     """NB3 normals (inverted-R prompt contract) fused onto the macro normals → OpenGL RGB (+X right, +Y up, +Z back)."""
-    n_nb3 = np.stack([1.0 - 2.0 * nrm_rgb[..., 0], 2.0 * nrm_rgb[..., 1] - 1.0, 2.0 * nrm_rgb[..., 2] - 1.0], axis=-1)
-    n_nb3 /= np.maximum(np.linalg.norm(n_nb3, axis=-1, keepdims=True), 1e-6)
+    n_nb3 = decode_nb3_normals(nrm_rgb)
     valid = (nrm_rgb.max(axis=-1) > 0.03) & geom
     fused = NB3.fuse_macro_with_nb3_normals(n_cam, n_nb3, valid_mask=valid, detail_sigma_px=12.0, detail_gain=1.0,
                                             auto_flip_x=True, camera_space_z_floor=0.05)
@@ -687,7 +820,35 @@ def fuse_normals(n_cam, geom, nrm_rgb):
 
 # ───────────────────────────── per room ─────────────────────────────
 
+def validate_pass(rid, name, ref, out, geom, sconces, anchors, feature, truth=None):
+    """Run right after each NB3 pass, before the next one is paid for: the frame stays locked to the pass input
+    (three-window phase correlation), no geometry turns void, and every sconce stays on its projected torch anchor,
+    where the live flame is drawn (a local check: a moved cup does not shift the surrounding masonry). truth: the
+    per-torch scores of the same feature on perfectly registered ground truth, which the scores are taken relative
+    to (capped at 1)."""
+    lock, shifts = lock_shift(ref, out)
+    blacked = geom & (out.max(axis=-1) < BLACK) & (ref.max(axis=-1) >= BLACK)
+    # the opening drops thin dark lines (mortar joints, crevices), which are legitimate photographic detail
+    blacked = geom & dilate(~dilate(~blacked, LEAK_OPEN_PX), LEAK_OPEN_PX)
+    leak = round(float(blacked.sum() / geom.sum()), 6)
+    anchor = anchor_scores(sconces, feature(out)[::-1], anchors)
+    if truth:
+        anchor = {t: (min(sc / max(truth[t], 1e-3), 1.0), d) for t, (sc, d) in anchor.items()}
+    log(f'{rid}: {name} pixel-lock shifts (left, centre, right) {shifts}, geometry painted black {leak:.2%}, sconce '
+        'registration ' + ', '.join(f'{t} {sc:.2f} (best shift {d})' for t, (sc, d) in anchor.items()))
+    errors = [f'frame shift {lock} px > {LOCK_MAX_SHIFT_PX}'] if lock > LOCK_MAX_SHIFT_PX else []
+    errors += [f'blackened geometry {leak:.2%} > {VOID_LEAK_MAX:.0%}'] if leak > VOID_LEAK_MAX else []
+    errors += [f'{t} sconce off its torch anchor (score {sc:.2f} < {ANCHOR_MIN_SCORE}, best shift {d} px)'
+               for t, (sc, d) in anchor.items() if sc < ANCHOR_MIN_SCORE]
+    if errors:
+        raise RuntimeError(f'{rid}: NB3 {name} pass rejected: {"; ".join(errors)}. Nothing was published; re-roll it '
+                           f'with --force-nb3 {rid}')
+    return lock, leak, {t: round(sc, 3) for t, (sc, _) in anchor.items()}
+
+
 def process_room(ctx, room):
+    """Renders, NB3 passes and checks for one room; writes its JPEGs to the staging dir only.
+    Returns (manifest entry, [(staged JPEG, live JPEG)])."""
     rid, c = room['id'], room['camera2d']
     scene, cam = ctx['scene'], ctx['cam']
     (W, H), canvas = ctx['plate'], ctx['canvas']
@@ -699,49 +860,46 @@ def process_room(ctx, room):
 
     guides = ctx['cache'] / 'guides'
     guides.mkdir(parents=True, exist_ok=True)
-    guide_path = guides / f'{rid}_guide_{ctx["guide_key"]}.png'
-    macro_path = guides / f'{rid}_macro_nrm_{ctx["guide_key"]}.exr'
+    guide_path, macro_path, mask_path = (guides / f'{rid}_{kind}_{ctx["guide_key"]}.{ext}' for kind, ext in
+                                         (('guide', 'png'), ('macro_nrm', 'exr'), ('sconce_mask', 'png')))
     if ctx['force_guides'] or not guide_path.exists():
         render_guide(scene, ctx['fill'], room, canvas, guide_path)
     if ctx['force_guides'] or not macro_path.exists():
         render_macro(scene, ctx['macro_mat'], room, (W, H), macro_path)
+    if ctx['force_guides'] or not mask_path.exists():
+        render_macro(scene, ctx['macro_mat'], room, (W, H), mask_path, sconce_mask=True)
     n_cam, geom, n_world = camera_normals(read_rgba(macro_path), s, u, f)
     check_macro(rid, n_cam, n_world, geom)
+    sconces = read_rgba(mask_path)[..., 3][::-1] > 0.5
+    anchors = sconce_anchors(ctx['priors'], room, vp, (W, H))
     if ctx['skip_nb3']:
         return None
 
-    nb3 = ctx['nb3']
-    lit_path, k_lit = nb3.run(rid, 'lit', LIT_PROMPT.format(style=SHARED_STYLE, anchor=room_anchor(ctx['priors'], room)),
-                              guide_path.read_bytes())
-    base_path, k_base = nb3.run(rid, 'base', BASE_PROMPT, lit_path.read_bytes())
-    nrm_path, k_nrm = nb3.run(rid, 'nrm', NB3.NORMALS_PROMPT_BASE + NRM_HINT, base_path.read_bytes())
+    stats = {}
+
+    def nb3_pass(name, prompt, src_path, ref, feature, truth=None):
+        path, key = ctx['nb3'].run(rid, name, prompt, src_path.read_bytes())
+        out = to_plate(path, canvas, (W, H))[..., :3]
+        stats[name] = validate_pass(rid, name, ref, out, geom, sconces, anchors, feature, truth)
+        return path, key, out
 
     guide = to_plate(guide_path, canvas, (W, H))[..., :3]
-    lit = to_plate(lit_path, canvas, (W, H))[..., :3]
-    base_raw = to_plate(base_path, canvas, (W, H))[..., :3]
-    nrm_rgb = to_plate(nrm_path, canvas, (W, H))[..., :3]
-    lock, leak = {}, {}
-    for name, ref, out in (('lit', guide, lit), ('base', lit, base_raw), ('nrm', base_raw, nrm_rgb)):
-        lock[name], shifts = lock_shift(ref, out)
-        # geometry the pass painted black although its input was not (void growing into the room); the opening
-        # drops thin dark lines (mortar joints, crevices) that are legitimate photographic detail
-        blacked = geom & (out.max(axis=-1) < BLACK) & (ref.max(axis=-1) >= BLACK)
-        blacked = geom & dilate(~dilate(~blacked, LEAK_OPEN_PX), LEAK_OPEN_PX)
-        leak[name] = round(float(blacked.sum() / geom.sum()), 6)
-        log(f'{rid}: {name} pixel-lock shifts (left, centre, right) {shifts}, geometry painted black {leak[name]:.2%}')
-        if lock[name] > LOCK_MAX_SHIFT_PX or leak[name] > VOID_LEAK_MAX:
-            raise RuntimeError(f'{rid}: NB3 {name} pass broke the pixel lock (shift {lock[name]} px > {LOCK_MAX_SHIFT_PX} '
-                               f'or blackened geometry {leak[name]:.2%} > {VOID_LEAK_MAX:.0%})')
+    lit_prompt = LIT_PROMPT.format(style=SHARED_STYLE, anchor=room_anchor(ctx['priors'], room))
+    lit_path, k_lit, lit = nb3_pass('lit', lit_prompt, guide_path, guide, iron_darkness)
+    base_path, k_base, base_raw = nb3_pass('base', BASE_PROMPT, lit_path, lit, iron_darkness)
+    # the Cycles macro normals are the perfectly registered ground truth for the nrm score (flipped to top-first)
+    macro_relief = {t: sc for t, (sc, _) in anchor_scores(sconces, relief(n_cam)[::-1], anchors).items()}
+    _, k_nrm, nrm_rgb = nb3_pass('nrm', NB3.NORMALS_PROMPT_BASE + NRM_HINT, base_path, base_raw, normal_relief,
+                                 macro_relief)
 
     keep = dilate(geom, 2)[..., None]
     L_lit, L_base, L_torch = split_torch(lit * keep, base_raw * keep)
     gain = round(float(max(L_torch.max(), 1e-4)), 6)
-    out = ctx['out']
-    paths = {k: out / f'{rid}_{k}.jpg' for k in ('base', 'torch', 'nrm')}
-    write_jpeg(paths['base'], linear_to_srgb(L_base), JPEG_Q_COLOR)
-    write_jpeg(paths['torch'], linear_to_srgb(np.clip(L_torch / gain, 0.0, 1.0)), JPEG_Q_COLOR)
+    staged = {k: ctx['stage'] / f'{rid}_{k}.jpg' for k in ('base', 'torch', 'nrm')}
+    write_jpeg(staged['base'], linear_to_srgb(L_base), JPEG_Q_COLOR)
+    write_jpeg(staged['torch'], linear_to_srgb(np.clip(L_torch / gain, 0.0, 1.0)), JPEG_Q_COLOR)
 
-    rec = srgb_to_linear(read_rgba(paths['base'])[..., :3]) + gain * srgb_to_linear(read_rgba(paths['torch'])[..., :3])
+    rec = srgb_to_linear(read_rgba(staged['base'])[..., :3]) + gain * srgb_to_linear(read_rgba(staged['torch'])[..., :3])
     rmse = float(np.sqrt(np.mean((rec[geom] - L_lit[geom]) ** 2)))
     torch_mean = float(L_torch[geom].mean())
     log(f'{rid}: torchGain {gain}, torch mean {torch_mean:.4f}, reconstruction RMSE {rmse:.5f} (linear)')
@@ -749,22 +907,62 @@ def process_room(ctx, room):
         raise RuntimeError(f'{rid}: HDR split check failed (RMSE {rmse:.5f}, torch mean {torch_mean:.5f})')
 
     nrm_out, nb3_cover = fuse_normals(n_cam, geom, nrm_rgb)
-    write_jpeg(paths['nrm'], nrm_out, JPEG_Q_NRM)
+    write_jpeg(staged['nrm'], nrm_out, JPEG_Q_NRM)
     log(f'{rid}: fused normals (NB3 detail on {nb3_cover:.1%} of geometry)')
+    for k, p in staged.items():
+        if image_info(p.read_bytes())[2:] != (W, H):
+            raise RuntimeError(f'{rid}: staged {k} plate is not {W}x{H}')
 
+    live = {k: ctx['out'] / f'{rid}_{k}.jpg' for k in staged}
     r6 = lambda v: [round(float(x), 6) + 0.0 for x in v]   # + 0.0 folds −0.0
     rel = lambda p: Path(os.path.relpath(p, ctx['bundle'])).as_posix()
-    return dict(
+    entry = dict(
         roomId=rid, width=W, height=H,
-        base=rel(paths['base']), torch=rel(paths['torch']), nrm=rel(paths['nrm']),
+        base=rel(live['base']), torch=rel(live['torch']), nrm=rel(live['nrm']),
+        sha256={k: sha256(p.read_bytes()) for k, p in staged.items()},
         torchGain=gain,
         camera2d=dict(eye=r6(c['pos']), target=r6(c['target']), up=r6(WORLD_UP), fovDeg=float(c['fovDeg']),
                       aspect=W / H, near=NEAR, far=FAR, camRight=r6(s), camUp=r6(u), camBack=r6(-f),
                       viewProj=[round(float(x), 9) + 0.0 for x in vp.T.ravel()]),
         stats=dict(reconstructRmseLinear=round(rmse, 6), torchMeanLinear=round(torch_mean, 6),
-                   torchMaxLinear=round(float(L_torch.max()), 6), lockShiftPx=lock, voidLeak=leak),
+                   torchMaxLinear=round(float(L_torch.max()), 6),
+                   lockShiftPx={k: v[0] for k, v in stats.items()}, voidLeak={k: v[1] for k, v in stats.items()},
+                   sconceAnchorScore={k: v[2] for k, v in stats.items()}),
         sources=dict(guide=ctx['guide_key'], lit=k_lit, base=k_base, nrm=k_nrm),
     )
+    return entry, [(staged[k], live[k]) for k in staged]
+
+
+def guide_cache_key(priors_sha, art_sha, static_sha, plate_wh, canvas_wh):
+    """Fingerprint of everything the guide / macro / sconce-mask renders depend on (names their cache files)."""
+    return sha256(json.dumps(dict(priors=priors_sha, art=art_sha, static=static_sha, plate=list(plate_wh),
+                                  canvas=list(canvas_wh), guide=GUIDE, macroSamples=MACRO_SAMPLES,
+                                  sconce=SCONCE_MATERIAL), sort_keys=True))[:16]
+
+
+def previous_rooms(path, guide_key):
+    """Live manifest entries a --rooms build may keep: only if every one was built from this exact guide fingerprint
+    (same priors, art manifest, static mesh/texture bytes, plate size and guide settings)."""
+    try:
+        old = json.loads(path.read_text())
+    except FileNotFoundError:
+        raise SystemExit(f'--rooms needs an existing {path.name}; run a full build first') from None
+    stale = sorted(rid for rid, e in old.get('rooms', {}).items() if e.get('sources', {}).get('guide') != guide_key)
+    if old.get('schemaVersion') != 1 or old.get('model') != NB3.MODEL or stale:
+        raise SystemExit(f'{path.name} was built from other inputs (rooms {stale}); run a full build')
+    return old['rooms']
+
+
+def publish(files, manifest, path):
+    """All rooms passed validation in staging: copy each JPEG beside its live name and rename it into place, then swap
+    in the manifest describing exactly those files (per-file atomic renames; JPEG sha256s are in the manifest)."""
+    for src, dst in files:
+        tmp = dst.with_name(dst.name + '.part')
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+    tmp = path.with_name(path.name + '.part')
+    tmp.write_text(json.dumps(manifest, indent=2) + '\n')
+    os.replace(tmp, path)
 
 
 def main(argv):
@@ -779,7 +977,8 @@ def main(argv):
     ap.add_argument('--rooms', default=None, help='comma-separated room ids (default: all)')
     ap.add_argument('--skip-nb3', action='store_true', help='render and check guides only; no API calls')
     ap.add_argument('--force-guides', action='store_true')
-    ap.add_argument('--force-nb3', action='store_true')
+    ap.add_argument('--force-nb3', nargs='?', const='all', default=None, metavar='ROOMS',
+                    help='re-roll the NB3 passes of every built room, or only of these comma-separated room ids')
     ap.add_argument('--env-dir', default=None, help='directory holding the .env with GEMINI_API_KEY')
     args = ap.parse_args(argv)
 
@@ -799,31 +998,35 @@ def main(argv):
     priors_sha, art_sha = sha256(priors_raw), sha256(art_raw)
     if art.get('priorsSha256') != priors_sha:
         raise SystemExit('art_manifest.json was built from another scene_priors.json — rerun tools/build_priors_blender.py')
-    rooms = priors['rooms']
-    if args.rooms:
-        wanted = args.rooms.split(',')
-        unknown = set(wanted) - {r['id'] for r in rooms}
-        if unknown:
-            raise SystemExit(f'unknown room ids: {sorted(unknown)}')
-        rooms = [r for r in rooms if r['id'] in wanted]
+    room_ids = [r['id'] for r in priors['rooms']]
+
+    def room_list(arg, flag):
+        ids = arg.split(',')
+        if set(ids) - set(room_ids):
+            raise SystemExit(f'{flag}: unknown room ids {sorted(set(ids) - set(room_ids))}')
+        return ids
+    rooms = [r for r in priors['rooms'] if not args.rooms or r['id'] in room_list(args.rooms, '--rooms')]
+    force_nb3 = True if args.force_nb3 == 'all' else set(room_list(args.force_nb3, '--force-nb3') if args.force_nb3 else [])
+    static_sha = static_inputs_sha(art, bundle)
+    guide_key = guide_cache_key(priors_sha, art_sha, static_sha, (W, H), (Wc, Hc))
+    manifest_path = bundle / 'plates_manifest.json'
+    previous = previous_rooms(manifest_path, guide_key) if len(rooms) < len(room_ids) and not args.skip_nb3 else {}
     out.mkdir(parents=True, exist_ok=True)
-    cache.mkdir(parents=True, exist_ok=True)
+    stage = cache / 'staging'                      # outside the live bundle; published only after every check passed
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
 
     scene = bpy.context.scene
     cam, fill, macro_mat = build_scene(priors, art, bundle)
-    guide_key = sha256(json.dumps(dict(priors=priors_sha, art=art_sha, plate=[W, H], canvas=[Wc, Hc], guide=GUIDE,
-                                       macroSamples=MACRO_SAMPLES), sort_keys=True))[:16]
     ctx = dict(scene=scene, cam=cam, fill=fill, macro_mat=macro_mat, priors=priors, bundle=bundle, out=out,
-               cache=cache, plate=(W, H), canvas=(Wc, Hc), guide_key=guide_key, skip_nb3=args.skip_nb3,
-               force_guides=args.force_guides, nb3=NB3Cache(cache, args.force_nb3, args.env_dir, f'{W // g}:{H // g}'))
-    entries = {r['id']: process_room(ctx, r) for r in rooms}
+               cache=cache, stage=stage, plate=(W, H), canvas=(Wc, Hc), guide_key=guide_key, skip_nb3=args.skip_nb3,
+               force_guides=args.force_guides, nb3=NB3Cache(cache, force_nb3, args.env_dir, f'{W // g}:{H // g}'))
+    built = {r['id']: process_room(ctx, r) for r in rooms}
     log(f'NB3 API calls this run: {ctx["nb3"].calls}')
     if args.skip_nb3:
         log(f'guides ready in {cache / "guides"} (--skip-nb3: no plates or manifest written)')
         return
-    if len(rooms) != len(priors['rooms']):
-        log('subset of rooms processed: plates written, plates_manifest.json left unchanged')
-        return
+    entries = {rid: built[rid][0] if rid in built else previous[rid] for rid in room_ids}
     manifest = dict(
         schemaVersion=1,
         sceneId=priors.get('id'),
@@ -833,6 +1036,7 @@ def main(argv):
         priors=priors_path.name,
         priorsSha256=priors_sha,
         artManifestSha256=art_sha,
+        staticInputsSha256=static_sha,
         format=dict(
             base='sRGB JPEG, upright top-row-first (v=0 top), torches-OFF energy-conserving base plate',
             torch='sRGB JPEG, upright top-row-first, additive linear-HDR torch layer scaled by torchGain: '
@@ -845,9 +1049,9 @@ def main(argv):
         ),
         rooms=entries,
     )
-    path = bundle / 'plates_manifest.json'
-    path.write_text(json.dumps(manifest, indent=2) + '\n')
-    log(f'wrote {path.name} ({len(entries)} rooms) and {3 * len(entries)} plates in {out}')
+    publish([f for rid in built for f in built[rid][1]], manifest, manifest_path)
+    shutil.rmtree(stage)
+    log(f'published {3 * len(built)} plates ({", ".join(built)}) and {manifest_path.name} ({len(entries)} rooms)')
 
 
 if __name__ == '__main__':

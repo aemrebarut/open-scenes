@@ -2,8 +2,9 @@
 //
 // Validates the Nano Banana 3 room plates written by tools/build_pop_nb3_plates.py: the tracked
 // plates_manifest.json always (schema, freshness hashes, camera2d pixel lock recomputed with camera_rig.js,
-// HDR split stats), the gitignored plate JPEGs and NB3 cache when present. Binary suites skip only when NO
-// generated file is on disk (fresh checkout); if any exists, the full set must exist.
+// HDR split, frame-lock and sconce-anchor stats), and when present the static art inputs (fingerprint), the
+// gitignored plate JPEGs (published together with their manifest entry: sha256 match) and the NB3 cache. Binary
+// suites skip only when NO such file is on disk (fresh checkout); if any exists, the full set must exist.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
@@ -25,9 +26,12 @@ const rooms = Object.values(manifest.rooms);
 const DEG = Math.PI / 180;
 const KINDS = ['base', 'torch', 'nrm'];
 const PASSES = ['lit', 'base', 'nrm'];
-const LOCK_MAX_SHIFT_PX = 3;   // tools/build_pop_nb3_plates.py LOCK_MAX_SHIFT_PX / VOID_LEAK_MAX
+const LOCK_MAX_SHIFT_PX = 3;   // tools/build_pop_nb3_plates.py LOCK_MAX_SHIFT_PX / VOID_LEAK_MAX / ANCHOR_MIN_SCORE
 const VOID_LEAK_MAX = 0.01;
+const ANCHOR_MIN_SCORE = 0.65;
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+const HEX64 = /^[0-9a-f]{64}$/;
+const art = JSON.parse(ART_RAW);
 const roomById = new Map(priors.rooms.map((r) => [r.id, r]));
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -51,6 +55,12 @@ function jpegSize(buf) {
   throw new Error('no SOF marker');
 }
 
+// Every bundle file the guide renders read (mirrors static_meshes / static_inputs_sha in the tool).
+const statics = art.meshes.filter((m) => !m.dynamic && !m.cutaway);
+const STATIC_FILES = [...new Set(statics.flatMap((m) => [m.file, ...['alb', 'orm', 'nrm'].map((k) => art.materials[m.material][k])]))].sort();
+const STATIC_PRESENT = STATIC_FILES.filter((f) => existsSync(new URL(f, BUNDLE)));
+const SKIP_STATIC = STATIC_PRESENT.length === 0 ? 'no static .hmesh / PBR maps on disk — node scripts/fetch_assets.mjs' : false;
+
 // Gitignored outputs the manifest references. None present → skip; any present → all must be.
 const PLATES = rooms.flatMap((r) => KINDS.map((k) => r[k]));
 const PLATES_PRESENT = PLATES.filter((f) => existsSync(new URL(f, BUNDLE)));
@@ -72,12 +82,22 @@ describe('plates_manifest.json', () => {
       'scene_priors.json changed since the plates were built — rerun tools/build_pop_nb3_plates.py');
     assert.equal(manifest.artManifestSha256, sha256(ART_RAW),
       'art_manifest.json changed since the plates were built — rerun tools/build_pop_nb3_plates.py');
+    assert.match(manifest.staticInputsSha256 ?? '', HEX64, 'staticInputsSha256');
     for (const k of ['base', 'torch', 'nrm', 'projection', 'transfer']) {
       assert.equal(typeof manifest.format[k], 'string', `format.${k}`);
       assert.ok(manifest.format[k].length > 0, `format.${k} non-empty`);
     }
     assert.equal(manifest.format.transfer, 'iec-srgb');
   });
+
+  test('staticInputsSha256 fingerprints the static meshes and PBR maps on disk (geometry edits invalidate plates)',
+    { skip: SKIP_STATIC }, () => {
+      const missing = STATIC_FILES.filter((f) => !existsSync(new URL(f, BUNDLE)));
+      assert.deepEqual(missing, [], `incomplete static art (${STATIC_PRESENT.length}/${STATIC_FILES.length})`);
+      const lines = STATIC_FILES.map((f) => `${f}\0${sha256(readFileSync(new URL(f, BUNDLE)))}\n`).join('');
+      assert.equal(manifest.staticInputsSha256, sha256(Buffer.from(lines, 'utf8')),
+        'a static mesh or PBR map changed since the plates were built — rerun tools/build_pop_nb3_plates.py');
+    });
 
   test('one plate set per scene_priors room, keyed by room id', () => {
     assert.deepEqual(Object.keys(manifest.rooms).sort(), priors.rooms.map((r) => r.id).sort());
@@ -91,6 +111,7 @@ describe('plates_manifest.json', () => {
       assert.ok(r.width >= 1920 && r.height >= 1080, `${r.roomId} ${r.width}x${r.height}`);
       assert.ok(Math.abs(r.width / r.height - 16 / 9) < 1e-6, `${r.roomId} 16:9`);
       assert.ok(r.torchGain > 0.01 && r.torchGain <= 1.01, `${r.roomId} torchGain ${r.torchGain}`);
+      for (const k of KINDS) assert.match(r.sha256?.[k] ?? '', HEX64, `${r.roomId} sha256.${k}`);
     }
   });
 });
@@ -169,6 +190,20 @@ describe('build stats', () => {
     }
   });
 
+  test(`every sconce stays on its projected torch anchor in every pass (score >= ${ANCHOR_MIN_SCORE})`, () => {
+    for (const r of rooms) {
+      const torches = priors.torches.filter((t) => t.roomId === r.roomId).map((t) => t.id).sort();
+      assert.ok(torches.length > 0, `${r.roomId} has torches`);
+      for (const p of PASSES) {
+        const scores = r.stats.sconceAnchorScore?.[p] ?? {};
+        assert.deepEqual(Object.keys(scores).sort(), torches, `${r.roomId} ${p} scores every torch`);
+        for (const [t, v] of Object.entries(scores)) {
+          assert.ok(v >= ANCHOR_MIN_SCORE && v <= 1, `${r.roomId} ${p} ${t} sconce anchor score ${v}`);
+        }
+      }
+    }
+  });
+
   test('provenance: guide and NB3 cache keys are 16-hex content hashes', () => {
     for (const r of rooms) {
       for (const k of ['guide', ...PASSES]) assert.match(r.sources?.[k] ?? '', /^[0-9a-f]{16}$/, `${r.roomId} sources.${k}`);
@@ -195,6 +230,14 @@ describe('plate JPEGs', { skip: SKIP_PLATES }, () => {
       }
     }
   });
+
+  test('each JPEG is the exact file its manifest entry describes (no stale gain / matrix pairing)', () => {
+    for (const r of rooms) {
+      for (const k of KINDS) {
+        assert.equal(sha256(readFileSync(new URL(r[k], BUNDLE))), r.sha256[k], `${r[k]} differs from its manifest entry`);
+      }
+    }
+  });
 });
 
 describe('NB3 cache', { skip: SKIP_CACHE }, () => {
@@ -211,7 +254,9 @@ describe('NB3 cache', { skip: SKIP_CACHE }, () => {
         assert.match(meta.promptSha256, /^[0-9a-f]{64}$/);
       }
       const guides = existsSync(new URL('guides/', CACHE)) ? readdirSync(new URL('guides/', CACHE)) : [];
-      assert.ok(guides.includes(`${r.roomId}_guide_${r.sources.guide}.png`), `${r.roomId} guide render cached`);
+      for (const f of [`guide_${r.sources.guide}.png`, `macro_nrm_${r.sources.guide}.exr`, `sconce_mask_${r.sources.guide}.png`]) {
+        assert.ok(guides.includes(`${r.roomId}_${f}`), `${r.roomId}_${f} cached`);
+      }
     }
   });
 });
