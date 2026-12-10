@@ -36,10 +36,13 @@ Per room of scene_priors.json (wiki/live_world_v2.md §1 — no room coordinate 
   4. Macro-anchored RNM fusion (harness/lib/nano_banana_3.py) of NB3's micro-normals onto the macro normals,
      written as standard OpenGL camera-space RGB (+X camRight, +Y camUp, +Z camBack).
   5. Publishing: every room's JPEGs are written to <cache>/staging and validated (split RMSE after the JPEG round
-     trip, size) first; only when all built rooms pass are they renamed into <bundle>/plates together with
-     plates_manifest.json (tracked), whose entries carry each JPEG's sha256. A --rooms build keeps the other rooms'
-     entries, and is refused unless they were built from the same guide fingerprint. plates/*.jpg and the cache are
-     gitignored.
+     trip, size) first. Only when all built rooms pass are they copied into <bundle>/plates under content-hashed
+     names (<roomId>_<layer>_<sha256[:16]>.jpg, which no older manifest can point at with other bytes), and
+     plates_manifest.json (tracked; entries carry each JPEG's path and sha256) is switched in one atomic rename once
+     every file it lists is verified on disk. An interrupted publish therefore leaves the previous manifest and its
+     files intact; JPEGs no manifest references any more are pruned after the switch. A --rooms build keeps the other
+     rooms' entries and is refused unless they were built from the same guide fingerprint and their JPEGs are on
+     disk with the recorded sha256. plates/*.jpg and the cache are gitignored.
 
 Orientation: Blender pixel buffers are bottom-row-first and plates are saved from them unflipped, so every JPEG
 is upright (file row 0 = top of frame = plateUV.v 0, plateUV = (ndc.x/2 + 0.5, 0.5 − ndc.y/2)). The art
@@ -57,6 +60,7 @@ import importlib
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -913,13 +917,14 @@ def process_room(ctx, room):
         if image_info(p.read_bytes())[2:] != (W, H):
             raise RuntimeError(f'{rid}: staged {k} plate is not {W}x{H}')
 
-    live = {k: ctx['out'] / f'{rid}_{k}.jpg' for k in staged}
+    digest = {k: sha256(p.read_bytes()) for k, p in staged.items()}
+    live = {k: ctx['out'] / f'{rid}_{k}_{digest[k][:16]}.jpg' for k in staged}
     r6 = lambda v: [round(float(x), 6) + 0.0 for x in v]   # + 0.0 folds −0.0
     rel = lambda p: Path(os.path.relpath(p, ctx['bundle'])).as_posix()
     entry = dict(
         roomId=rid, width=W, height=H,
         base=rel(live['base']), torch=rel(live['torch']), nrm=rel(live['nrm']),
-        sha256={k: sha256(p.read_bytes()) for k, p in staged.items()},
+        sha256=digest,
         torchGain=gain,
         camera2d=dict(eye=r6(c['pos']), target=r6(c['target']), up=r6(WORLD_UP), fovDeg=float(c['fovDeg']),
                       aspect=W / H, near=NEAR, far=FAR, camRight=r6(s), camUp=r6(u), camBack=r6(-f),
@@ -940,29 +945,60 @@ def guide_cache_key(priors_sha, art_sha, static_sha, plate_wh, canvas_wh):
                                   sconce=SCONCE_MATERIAL), sort_keys=True))[:16]
 
 
-def previous_rooms(path, guide_key):
-    """Live manifest entries a --rooms build may keep: only if every one was built from this exact guide fingerprint
-    (same priors, art manifest, static mesh/texture bytes, plate size and guide settings)."""
+def plate_problems(entries, bundle):
+    """Every JPEG the manifest entries name must be on disk with its recorded sha256; returns what is not."""
+    problems = []
+    for rid, e in entries.items():
+        for k in ('base', 'torch', 'nrm'):
+            p = bundle / e.get(k, '')
+            if not e.get(k) or not p.is_file():
+                problems.append(f'{rid} {k}: missing {e.get(k)}')
+            elif sha256(p.read_bytes()) != e.get('sha256', {}).get(k):
+                problems.append(f'{rid} {k}: {e[k]} does not match its recorded sha256')
+    return problems
+
+
+def previous_rooms(path, guide_key, keep, bundle):
+    """Live manifest entries of the rooms a --rooms build keeps (ids in keep): only if each was built from this exact
+    guide fingerprint (same priors, art manifest, static mesh/texture bytes, plate size and guide settings) and its
+    JPEGs are still on disk with the recorded sha256. Checked before anything is rendered or paid for."""
     try:
         old = json.loads(path.read_text())
     except FileNotFoundError:
         raise SystemExit(f'--rooms needs an existing {path.name}; run a full build first') from None
-    stale = sorted(rid for rid, e in old.get('rooms', {}).items() if e.get('sources', {}).get('guide') != guide_key)
+    rooms = old.get('rooms', {})
+    stale = sorted(rid for rid in keep if rooms.get(rid, {}).get('sources', {}).get('guide') != guide_key)
     if old.get('schemaVersion') != 1 or old.get('model') != NB3.MODEL or stale:
         raise SystemExit(f'{path.name} was built from other inputs (rooms {stale}); run a full build')
-    return old['rooms']
+    problems = plate_problems({rid: rooms[rid] for rid in keep}, bundle)
+    if problems:
+        raise SystemExit(f'{path.name} lists plates that are missing or stale ({"; ".join(problems)}); run a full build')
+    return {rid: rooms[rid] for rid in keep}
 
 
-def publish(files, manifest, path):
-    """All rooms passed validation in staging: copy each JPEG beside its live name and rename it into place, then swap
-    in the manifest describing exactly those files (per-file atomic renames; JPEG sha256s are in the manifest)."""
+def publish(files, manifest, path, bundle, out):
+    """All rooms passed validation in staging. Copy each JPEG to its content-hashed live name (an existing file of
+    that name already holds these bytes), verify every file the new manifest lists, switch the manifest in one
+    atomic rename, then prune the plate JPEGs it no longer references. Until the rename the previous manifest and
+    all of its files stay untouched, so an interruption never mixes plate generations."""
     for src, dst in files:
-        tmp = dst.with_name(dst.name + '.part')
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, dst)
+        if not (dst.is_file() and sha256(dst.read_bytes()) == sha256(src.read_bytes())):
+            tmp = dst.with_name(dst.name + '.part')
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, dst)
+    problems = plate_problems(manifest['rooms'], bundle)
+    if problems:
+        raise RuntimeError(f'not publishing {path.name}: {"; ".join(problems)}')
     tmp = path.with_name(path.name + '.part')
     tmp.write_text(json.dumps(manifest, indent=2) + '\n')
     os.replace(tmp, path)
+    live = {(bundle / e[k]).resolve() for e in manifest['rooms'].values() for k in ('base', 'torch', 'nrm')}
+    owned = re.compile(rf'^({"|".join(map(re.escape, manifest["rooms"]))})_(base|torch|nrm)(_[0-9a-f]{{16}})?'
+                       r'\.jpg(\.part)?$')
+    pruned = [p for p in out.iterdir() if owned.match(p.name) and p.resolve() not in live]
+    for p in pruned:
+        p.unlink()
+    return len(pruned)
 
 
 def main(argv):
@@ -1010,7 +1046,8 @@ def main(argv):
     static_sha = static_inputs_sha(art, bundle)
     guide_key = guide_cache_key(priors_sha, art_sha, static_sha, (W, H), (Wc, Hc))
     manifest_path = bundle / 'plates_manifest.json'
-    previous = previous_rooms(manifest_path, guide_key) if len(rooms) < len(room_ids) and not args.skip_nb3 else {}
+    keep = [rid for rid in room_ids if rid not in {r['id'] for r in rooms}]
+    previous = previous_rooms(manifest_path, guide_key, keep, bundle) if keep and not args.skip_nb3 else {}
     out.mkdir(parents=True, exist_ok=True)
     stage = cache / 'staging'                      # outside the live bundle; published only after every check passed
     shutil.rmtree(stage, ignore_errors=True)
@@ -1049,9 +1086,10 @@ def main(argv):
         ),
         rooms=entries,
     )
-    publish([f for rid in built for f in built[rid][1]], manifest, manifest_path)
+    pruned = publish([f for rid in built for f in built[rid][1]], manifest, manifest_path, bundle, out)
     shutil.rmtree(stage)
-    log(f'published {3 * len(built)} plates ({", ".join(built)}) and {manifest_path.name} ({len(entries)} rooms)')
+    log(f'published {3 * len(built)} plates ({", ".join(built)}) and {manifest_path.name} ({len(entries)} rooms); '
+        f'pruned {pruned} unreferenced plate JPEGs')
 
 
 if __name__ == '__main__':

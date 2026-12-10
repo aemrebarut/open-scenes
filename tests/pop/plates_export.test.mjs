@@ -3,7 +3,7 @@
 // Validates the Nano Banana 3 room plates written by tools/build_pop_nb3_plates.py: the tracked
 // plates_manifest.json always (schema, freshness hashes, camera2d pixel lock recomputed with camera_rig.js,
 // HDR split, frame-lock and sconce-anchor stats), and when present the static art inputs (fingerprint), the
-// gitignored plate JPEGs (published together with their manifest entry: sha256 match) and the NB3 cache. Binary
+// gitignored plate JPEGs (content-hashed names, sha256 match, no unreferenced leftovers) and the NB3 cache. Binary
 // suites skip only when NO such file is on disk (fresh checkout); if any exists, the full set must exist.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -106,12 +106,15 @@ describe('plates_manifest.json', () => {
 
   test('plate paths, 16:9 >= 1080p size and torchGain range', () => {
     for (const r of rooms) {
-      for (const k of KINDS) assert.equal(r[k], `plates/${r.roomId}_${k}.jpg`, `${r.roomId}.${k}`);
+      for (const k of KINDS) {
+        assert.match(r.sha256?.[k] ?? '', HEX64, `${r.roomId} sha256.${k}`);
+        // content-hashed: a published path can never be reused for other bytes by a later plate generation
+        assert.equal(r[k], `plates/${r.roomId}_${k}_${r.sha256[k].slice(0, 16)}.jpg`, `${r.roomId}.${k}`);
+      }
       assert.ok(Number.isInteger(r.width) && Number.isInteger(r.height), `${r.roomId} integer size`);
       assert.ok(r.width >= 1920 && r.height >= 1080, `${r.roomId} ${r.width}x${r.height}`);
       assert.ok(Math.abs(r.width / r.height - 16 / 9) < 1e-6, `${r.roomId} 16:9`);
       assert.ok(r.torchGain > 0.01 && r.torchGain <= 1.01, `${r.roomId} torchGain ${r.torchGain}`);
-      for (const k of KINDS) assert.match(r.sha256?.[k] ?? '', HEX64, `${r.roomId} sha256.${k}`);
     }
   });
 });
@@ -237,6 +240,12 @@ describe('plate JPEGs', { skip: SKIP_PLATES }, () => {
         assert.equal(sha256(readFileSync(new URL(r[k], BUNDLE))), r.sha256[k], `${r[k]} differs from its manifest entry`);
       }
     }
+  });
+
+  test('older plate generations were pruned after the manifest switch (no unreferenced or partial JPEGs)', () => {
+    const live = new Set(PLATES.map((f) => f.split('/').pop()));
+    const leftovers = readdirSync(new URL('plates/', BUNDLE)).filter((f) => /\.jpg(\.part)?$/.test(f) && !live.has(f));
+    assert.deepEqual(leftovers, [], 'plate JPEGs no manifest entry references');
   });
 });
 
