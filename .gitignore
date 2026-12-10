@@ -91,3 +91,6 @@ tools/vgm-builder/vgm-builder
 scenes/04-pop-dungeon/assets/meshy_prince/
 # Downloaded CC0 texture scans cached by tools/build_priors_blender.py
 scenes/**/assets/polyhaven/
+# Nano Banana 3 room plates + guide/raw-output cache (tools/build_pop_nb3_plates.py); plates_manifest.json stays tracked.
+scenes/**/bundle/plates/
+scenes/**/assets/nb3_cache/

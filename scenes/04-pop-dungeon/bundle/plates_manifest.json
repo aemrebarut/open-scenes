@@ -1,0 +1,329 @@
+{
+  "schemaVersion": 1,
+  "sceneId": "04-pop-dungeon",
+  "generator": "tools/build_pop_nb3_plates.py",
+  "blender": "5.3.1",
+  "model": "gemini-nano-banana-3",
+  "priors": "scene_priors.json",
+  "priorsSha256": "3513532bf03fb0aaf84ec40d9d48a43b6205a09a901f39f017ca2fd4f5adadc1",
+  "artManifestSha256": "fd0c0d47a35d60afd308859df9dc97cd237250118a72ca45f96a8f32e85b5485",
+  "staticInputsSha256": "6cb22355a7442ce14355126b9424970c69f36f6ce57e82b1bd40142b39b37c53",
+  "format": {
+    "base": "sRGB JPEG, upright top-row-first (v=0 top), torches-OFF energy-conserving base plate",
+    "torch": "sRGB JPEG, upright top-row-first, additive linear-HDR torch layer scaled by torchGain: lin(lit) = lin(base) + flicker * torchGain * lin(torch)",
+    "nrm": "standard OpenGL camera-space normal JPEG, upright top-row-first: n_cam = normalize(rgb*2 - 1), +X=camRight, +Y=camUp, +Z=camBack (Macro-Anchored RNM fused)",
+    "projection": "column-major 4x4 WebGPU viewProj (NDC z in [0, 1]); plateUV = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5)",
+    "transfer": "iec-srgb"
+  },
+  "rooms": {
+    "room_01_entry": {
+      "roomId": "room_01_entry",
+      "width": 2048,
+      "height": 1152,
+      "base": "plates/room_01_entry_base_f32fd82887a0f8fe.jpg",
+      "torch": "plates/room_01_entry_torch_4014129639f8bef3.jpg",
+      "nrm": "plates/room_01_entry_nrm_2e3041178c8104b0.jpg",
+      "sha256": {
+        "base": "f32fd82887a0f8fe5e49d187efdff53165abc29e59f062cdb1fcd829235ba484",
+        "torch": "4014129639f8bef34588487d576de8cf29478c166a96e93b0b2f65c457fbf41f",
+        "nrm": "2e3041178c8104b0af2ca7747ae65d780f9f7b5b36aa0410eb0535bf2d8cbd89"
+      },
+      "torchGain": 0.678548,
+      "camera2d": {
+        "eye": [
+          6.0,
+          -12.6,
+          2.5
+        ],
+        "target": [
+          6.0,
+          0.0,
+          2.5
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "fovDeg": 32.0,
+        "aspect": 1.7777777777777777,
+        "near": 0.1,
+        "far": 120.0,
+        "camRight": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "camUp": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "camBack": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "viewProj": [
+          1.961670625,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.000834028,
+          1.0,
+          0.0,
+          3.487414444,
+          0.0,
+          0.0,
+          -11.770023748,
+          -8.71853611,
+          12.510425354,
+          12.6
+        ]
+      },
+      "stats": {
+        "reconstructRmseLinear": 0.003926,
+        "torchMeanLinear": 0.031025,
+        "torchMaxLinear": 0.678548,
+        "lockShiftPx": {
+          "lit": 0,
+          "base": 0,
+          "nrm": 1
+        },
+        "voidLeak": {
+          "lit": 0.000108,
+          "base": 0.0,
+          "nrm": 0.0
+        },
+        "sconceAnchorScore": {
+          "lit": {
+            "torch_r0_1": 0.983,
+            "torch_r0_2": 0.968
+          },
+          "base": {
+            "torch_r0_1": 0.99,
+            "torch_r0_2": 0.984
+          },
+          "nrm": {
+            "torch_r0_1": 0.975,
+            "torch_r0_2": 1.0
+          }
+        }
+      },
+      "sources": {
+        "guide": "64cdff593efe7c67",
+        "lit": "920c2a26b7a22070",
+        "base": "1e6c198b71807ae9",
+        "nrm": "f9a250d19ae709be"
+      }
+    },
+    "room_02_gate": {
+      "roomId": "room_02_gate",
+      "width": 2048,
+      "height": 1152,
+      "base": "plates/room_02_gate_base_164141a1ecbc23da.jpg",
+      "torch": "plates/room_02_gate_torch_69f6138461a595ed.jpg",
+      "nrm": "plates/room_02_gate_nrm_4d672659ba75a671.jpg",
+      "sha256": {
+        "base": "164141a1ecbc23da2682d784503b64a3ed967a1752c65f5a3f451a0792c0f842",
+        "torch": "69f6138461a595ed6b77919b3428f7cc1ac318c351000b511c56083aeb343c76",
+        "nrm": "4d672659ba75a67115511cdb3f327d31f4d73fba0d3b3a487d97f61ded4e89a2"
+      },
+      "torchGain": 0.912967,
+      "camera2d": {
+        "eye": [
+          18.0,
+          -12.6,
+          2.5
+        ],
+        "target": [
+          18.0,
+          0.0,
+          2.5
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "fovDeg": 32.0,
+        "aspect": 1.7777777777777777,
+        "near": 0.1,
+        "far": 120.0,
+        "camRight": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "camUp": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "camBack": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "viewProj": [
+          1.961670625,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.000834028,
+          1.0,
+          0.0,
+          3.487414444,
+          0.0,
+          0.0,
+          -35.310071244,
+          -8.71853611,
+          12.510425354,
+          12.6
+        ]
+      },
+      "stats": {
+        "reconstructRmseLinear": 0.004157,
+        "torchMeanLinear": 0.035286,
+        "torchMaxLinear": 0.912967,
+        "lockShiftPx": {
+          "lit": 0,
+          "base": 0,
+          "nrm": 0
+        },
+        "voidLeak": {
+          "lit": 0.000429,
+          "base": 0.002368,
+          "nrm": 0.0
+        },
+        "sconceAnchorScore": {
+          "lit": {
+            "torch_r1_1": 0.945,
+            "torch_r1_2": 0.964
+          },
+          "base": {
+            "torch_r1_1": 0.964,
+            "torch_r1_2": 0.969
+          },
+          "nrm": {
+            "torch_r1_1": 0.94,
+            "torch_r1_2": 1.0
+          }
+        }
+      },
+      "sources": {
+        "guide": "64cdff593efe7c67",
+        "lit": "f5fbeba8acd0641f",
+        "base": "a73e307a4c77a3aa",
+        "nrm": "4d1d4693ba184211"
+      }
+    },
+    "room_03_chasm": {
+      "roomId": "room_03_chasm",
+      "width": 2048,
+      "height": 1152,
+      "base": "plates/room_03_chasm_base_afa400b7dc680e5d.jpg",
+      "torch": "plates/room_03_chasm_torch_f67e581c5c3191d5.jpg",
+      "nrm": "plates/room_03_chasm_nrm_5ee34f184ac3c1c9.jpg",
+      "sha256": {
+        "base": "afa400b7dc680e5de0a483f154835eea3a8a3d89ac95a9dcfdc5dd6f7a88c88a",
+        "torch": "f67e581c5c3191d520c896c7926ea61544b9964d4d12ea9286081b6079fddac1",
+        "nrm": "5ee34f184ac3c1c9c7495bda0c12777ef7cf8c124b73eb11388a3960057098c1"
+      },
+      "torchGain": 0.995609,
+      "camera2d": {
+        "eye": [
+          30.0,
+          -15.0,
+          1.25
+        ],
+        "target": [
+          30.0,
+          0.0,
+          1.25
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "fovDeg": 32.0,
+        "aspect": 1.7777777777777777,
+        "near": 0.1,
+        "far": 120.0,
+        "camRight": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "camUp": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "camBack": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "viewProj": [
+          1.961670625,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.000834028,
+          1.0,
+          0.0,
+          3.487414444,
+          0.0,
+          0.0,
+          -58.85011874,
+          -4.359268055,
+          14.912427023,
+          15.0
+        ]
+      },
+      "stats": {
+        "reconstructRmseLinear": 0.003365,
+        "torchMeanLinear": 0.023994,
+        "torchMaxLinear": 0.995609,
+        "lockShiftPx": {
+          "lit": 0,
+          "base": 0,
+          "nrm": 1
+        },
+        "voidLeak": {
+          "lit": 2.4e-05,
+          "base": 0.000241,
+          "nrm": 0.0
+        },
+        "sconceAnchorScore": {
+          "lit": {
+            "torch_r2_1": 0.981,
+            "torch_r2_2": 0.959
+          },
+          "base": {
+            "torch_r2_1": 0.999,
+            "torch_r2_2": 0.989
+          },
+          "nrm": {
+            "torch_r2_1": 0.901,
+            "torch_r2_2": 0.958
+          }
+        }
+      },
+      "sources": {
+        "guide": "64cdff593efe7c67",
+        "lit": "bf3a7523f6df9be3",
+        "base": "af6c2184b23e02e4",
+        "nrm": "91db1760b8f9e440"
+      }
+    }
+  }
+}
