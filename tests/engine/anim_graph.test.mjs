@@ -260,7 +260,7 @@ describe('3. cross-fade blending', () => {
 
   test('facing flip at a transition (RUN_TURN → RUN_START) keeps the world pose continuous', () => {
     const g = newGraph();
-    const before = snapshot(g, pose('RUN_TURN', 0.18, { x: 4 }));
+    const before = snapshot(g, pose('RUN_TURN', clips.RUN_TURN.duration, { x: 4 }));
     const after = snapshot(g, pose('RUN_START', 0, { x: 4, facing: -1, prevState: 'RUN_TURN', blendAlpha: 0 }));
     closeArr(after.pos, before.pos, 1e-5);
     closeArr(after.m, before.m, 1e-5);
@@ -454,7 +454,7 @@ describe('5. procedural PoP clips', () => {
       assert.ok(c.duration > 0 && c.duration <= 3, `${s} duration ${c.duration}`);
       assert.ok(Object.keys(c.tracks).length >= 8, `${s} animates the body`);
     }
-    for (const s of ['IDLE', 'RUN_LOOP', 'CROUCH_WALK', 'FALL', 'LEDGE_HANG']) assert.equal(clips[s].loop, true, s);
+    for (const s of ['IDLE', 'RUN_LOOP', 'CROUCH', 'CROUCH_WALK', 'FALL', 'LEDGE_HANG']) assert.equal(clips[s].loop, true, s);
     for (const s of ['STEP', 'JUMP_STANDING', 'LAND_HARD', 'LEDGE_CLIMB_UP']) assert.equal(clips[s].loop, false, s);
   });
 
@@ -490,6 +490,59 @@ describe('5. procedural PoP clips', () => {
     }
     const run = (t) => jointOf(at('RUN_LOOP', t), 'foot_l');
     assert.ok(dist(run(0), run(0.26)) > 0.3, 'run cycle swings the legs');
+  });
+
+  // player_sim FEET_PINNED soles (FOOT_FORWARD 0.08, FOOT_SPREAD 0.10) for a character at the origin.
+  const PINNED_SOLES = { lFoot: [0.08, 0.10, 0], rFoot: [-0.08, -0.10, 0] };
+
+  test('CROUCH is a grounded athletic squat: low hips, head down, knees forward, soles on the pinned marks', () => {
+    for (const t of [0, 0.5, 1.0]) {
+      const g = newGraph(), m = g.evaluate(pose('CROUCH', t));
+      const hz = jointOf(g, 'hips')[2];
+      assert.ok(hz >= 0.45 && hz <= 0.53, `CROUCH@${t} hips z ${hz}`);
+      assert.ok(jointOf(g, 'head')[2] < 0.85, `CROUCH@${t} head z ${jointOf(g, 'head')[2]}`);
+      for (const side of ['l', 'r']) {
+        const hip = jointOf(g, `thigh_${side}`), knee = jointOf(g, `shin_${side}`);
+        assert.ok(knee[0] > hip[0] + 0.25 && knee[2] >= 0.18 && knee[2] <= 0.45, `CROUCH@${t} knee_${side} ${knee}`);
+        close(jointOf(g, `foot_${side}`)[2], 0.08, 0.005, `CROUCH@${t} ankle_${side}`);
+      }
+      for (const key of ['lFoot', 'rFoot']) {
+        assert.ok(dist(effectorOf(m, key), PINNED_SOLES[key]) < 0.005, `CROUCH@${t} FK ${key} sole off the pinned mark`);
+      }
+    }
+  });
+
+  test('no stand-up pop: stopping a crouch-walk (CROUCH_WALK → CROUCH) stays low through the fade', () => {
+    const ikTargets = { lFoot: target(PINNED_SOLES.lFoot), rFoot: target(PINNED_SOLES.rFoot) };
+    const g = newGraph();
+    for (let k = 0; k <= 40; k++) g.evaluate(pose('CROUCH_WALK', k / 120));
+    for (let k = 1; k <= 24; k++) {                    // 0.2 s at 120 Hz; blendAlpha = stateTime / blendDuration
+      const t = k / 120;
+      g.evaluate(pose('CROUCH', t, { prevState: 'CROUCH_WALK', blendAlpha: Math.min(1, t / 0.07), ikTargets }));
+      assert.ok(jointOf(g, 'hips')[2] < 0.55, `tick ${k} hips z ${jointOf(g, 'hips')[2]}`);
+      assert.ok(jointOf(g, 'head')[2] < 0.90, `tick ${k} head z ${jointOf(g, 'head')[2]}`);
+    }
+  });
+
+  test('CROUCH_WALK is a real grounded stride: long steps, hip bob, low head, counter-swinging arms', () => {
+    const { duration } = clips.CROUCH_WALK, g = newGraph();
+    const range = () => ({ lo: Infinity, hi: -Infinity });
+    const footX = range(), hipsZ = range(), handX = range();
+    let headMax = -Infinity, ankleMin = Infinity;
+    const grow = (r, v) => { r.lo = Math.min(r.lo, v); r.hi = Math.max(r.hi, v); };
+    for (let i = 0; i <= 208; i++) {
+      g.evaluate(pose('CROUCH_WALK', (i / 208) * duration));
+      grow(footX, jointOf(g, 'foot_l')[0]);
+      grow(hipsZ, jointOf(g, 'hips')[2]);
+      grow(handX, jointOf(g, 'hand_l')[0]);
+      headMax = Math.max(headMax, jointOf(g, 'head')[2]);
+      ankleMin = Math.min(ankleMin, jointOf(g, 'foot_l')[2], jointOf(g, 'foot_r')[2]);
+    }
+    assert.ok(footX.hi - footX.lo >= 0.25, `stride ${footX.hi - footX.lo}`);
+    assert.ok(hipsZ.hi - hipsZ.lo >= 0.015 && hipsZ.hi < 0.54, `hips z ${hipsZ.lo}..${hipsZ.hi}`);
+    assert.ok(headMax < 0.88, `head z ${headMax}`);
+    assert.ok(handX.hi - handX.lo >= 0.08, `arm swing ${handX.hi - handX.lo}`);
+    assert.ok(ankleMin >= 0.075, `ankle z ${ankleMin}`);
   });
 });
 
