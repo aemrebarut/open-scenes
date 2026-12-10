@@ -1,17 +1,22 @@
 // web/engine/renderer_3d.js — lean WebGPU renderer for game scenes built on scene_priors.json.
 //
-// Two halves (see wiki/game_engine.md and .dagr/briefs/T4_plan.md):
+// Two halves (see wiki/game_engine.md, .dagr/briefs/T4_plan.md and .dagr/briefs/V2_plan.md):
 //   (A) Pure-JS builders & packers (binary parsers, graybox/unit-box meshes, UBO/instance packing,
-//       shadow VP, articulated dummy). Zero DOM/WebGPU deps, unit-tested in Node 20+.
-//   (B) createRenderer3D(): WebGPU device, 4 pipelines (static/skinned × shadow/main), one shared
-//       Cook-Torrance lighting core with torch point lights, a per-room key-light shadow map and
-//       exponential dungeon haze.
+//       shadow VP, plate projection & manifest parsing, tone curves, articulated dummy). Zero DOM/WebGPU
+//       deps, unit-tested in Node 20+.
+//   (B) createRenderer3D(): WebGPU device and one HDR frame graph per render():
+//         key shadow → dynamic-only shadow → plate depth (on room change) →
+//         main pass (4× MSAA rgba16float: static PBR + camera-projected NB3 plates, skinned Prince,
+//         smoke, fire, dust) → half-res bloom (bright, blur H, blur V) → ACES composite + vignette +
+//         scalar-Y grain into the swapchain.
+//       Every GPU object is created at init, resize() or setRoomPlates(); render() only writes buffers
+//       and encodes passes (zero GPU object creation, zero JS heap allocation of its own).
 //
 // Frame: right-handed Z-up meters. Matrices are column-major Float32Array(16), WebGPU NDC z ∈ [0, 1].
 // Every mesh (graybox, unit box, Blender .hmesh) uses the 48-byte .hmesh vertex layout, so all
 // static geometry runs through ONE pipeline.
 
-import { mat4LookAt, mat4Mul, mat4OrthoZO } from './camera_rig.js';
+import { mat4LookAt, mat4Mul, mat4OrthoZO, mat4PerspectiveZO } from './camera_rig.js';
 import { createKtx2Loader } from '../ktx2_loader.js';
 
 export const HMESH_STRIDE = 48;  // bytes: pos(3f), nrm(3f), uv(2f), extra(4f)
@@ -21,6 +26,10 @@ export const MAX_BONES = 64;
 export const MAX_INSTANCES = 256;
 export const SCENE_UBO_BYTES = 496;       // 124 float32s
 export const INSTANCE_STRIDE_BYTES = 112; // 28 float32s
+export const PLATE_UBO_BYTES = 192;       // 48 float32s (PlateUBO, V2)
+export const VFX_UBO_BYTES = 96;          // 24 float32s (VfxUBO: billboard basis, torch flicker, dust box)
+export const POST_UBO_BYTES = 48;         // 12 float32s (PostUBO: bloom / grade / grain)
+export const DUST_MOTES = 120;
 
 export const MATERIAL_PALETTE = Object.freeze({
   stone_floor:    { baseColor: [0.34, 0.30, 0.25], roughness: 0.86, metallic: 0.00, styleId: 1 },
@@ -40,6 +49,9 @@ const MESH_VERSION = 1;
 const HMESH_FLOATS = HMESH_STRIDE / 4;           // 12
 const SCENE_UBO_FLOATS = SCENE_UBO_BYTES / 4;    // 124
 const INSTANCE_FLOATS = INSTANCE_STRIDE_BYTES / 4; // 28
+const PLATE_UBO_FLOATS = PLATE_UBO_BYTES / 4;    // 48
+const VFX_UBO_FLOATS = VFX_UBO_BYTES / 4;        // 24
+const POST_UBO_FLOATS = POST_UBO_BYTES / 4;      // 12
 const LIGHTS_OFFSET = 60;                        // float index of lights[0]
 const LIGHT_FLOATS = 8;
 const BOX_VERTS = 24;
@@ -214,15 +226,18 @@ export function packSceneUBO(outF32, {
   return outF32;
 }
 
-/** Writes one 112-byte InstanceData record (T4_plan §3.2) at `slotIdx`. */
+/**
+ * Writes one 112-byte InstanceData record (T4_plan §3.2) at `slotIdx`. `plateMix` (emissive.w) is 1 for
+ * static room surfaces that may show the active room's camera-projected plate, 0 for everything else.
+ */
 export function packInstance(outF32, slotIdx, {
-  modelMat, baseColor, alpha = 1, roughness = 0.8, metallic = 0, texMix = 0, styleId = 0, emissive = ZERO3,
+  modelMat, baseColor, alpha = 1, roughness = 0.8, metallic = 0, texMix = 0, styleId = 0, emissive = ZERO3, plateMix = 0,
 }) {
   const o = slotIdx * INSTANCE_FLOATS;
   outF32.set(modelMat, o);
   put3(outF32, o + 16, baseColor); outF32[o + 19] = alpha;
   outF32[o + 20] = roughness; outF32[o + 21] = metallic; outF32[o + 22] = texMix; outF32[o + 23] = styleId;
-  put3(outF32, o + 24, emissive); outF32[o + 27] = 0;
+  put3(outF32, o + 24, emissive); outF32[o + 27] = plateMix;
   return outF32;
 }
 
@@ -397,9 +412,160 @@ export function buildDummyParts(pose, simTime = 0, outParts = []) {
   return outParts;
 }
 
+// ───────────────────────────── Tone curves (mirrored in WGSL) ─────────────────────────────
+
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+// invAces is exact below ACES_INV_KNEE; above it a linear shoulder keeps torch highlights > 1 (bloom).
+const ACES_INV_KNEE = 0.94, ACES_INV_SLOPE = 18.0;
+
+/** IEC 61966-2-1 sRGB decode of one channel in [0, 1]. */
+export const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+/** IEC 61966-2-1 sRGB encode of one channel (clamped to [0, 1]). */
+export function linearToSrgb(x) {
+  const c = clamp01(x);
+  return c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
+}
+/** Narkowicz ACES filmic fit, clamped to [0, 1]. */
+export const acesFilm = (x) => clamp01((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+/** Analytic inverse of acesFilm for y ∈ [0, ACES_INV_KNEE], plus a linear shoulder above it. */
+export function invAcesFilm(yIn) {
+  const y = Math.min(Math.max(yIn, 0), ACES_INV_KNEE);
+  const a = Math.max(2.51 - 2.43 * y, 1e-4), b = 0.03 - 0.59 * y, c = -0.14 * y;
+  return (-b + Math.sqrt(Math.max(b * b - 4 * a * c, 0))) / (2 * a) + Math.max(yIn - ACES_INV_KNEE, 0) * ACES_INV_SLOPE;
+}
+
+/**
+ * Bilinear-optimised 1D Gaussian: 2·radius + 1 taps folded into 1 + ceil(radius / 2) texture fetches.
+ * Returns { offsets, weights } (texels from the centre); weights[0] + 2·Σ weights[1..] = 1.
+ */
+export function computeBlurTaps(radius = 6, sigma = 3.0) {
+  const w = [];
+  for (let i = 0; i <= radius; i++) w.push(Math.exp(-(i * i) / (2 * sigma * sigma)));
+  let sum = w[0];
+  for (let i = 1; i <= radius; i++) sum += 2 * w[i];
+  const offsets = [0], weights = [w[0] / sum];
+  for (let i = 1; i <= radius; i += 2) {
+    const a = w[i] / sum, b = i + 1 <= radius ? w[i + 1] / sum : 0;
+    weights.push(a + b);
+    offsets.push((i * a + (i + 1) * b) / (a + b));
+  }
+  return { offsets, weights };
+}
+
+// ───────────────────────────── Torches & camera-projected plates ─────────────────────────────
+
+/** Per-torch light flicker around 1.0 (≈ ±16 %), shared by point lights, fire VFX and plate torch layers. */
+export const torchFlicker = (i, t) =>
+  1.0 + 0.08 * Math.sin(t * 7.3 + i * 2.1) + 0.05 * Math.sin(t * 17.1 + i * 4.7) + 0.03 * Math.cos(t * 29.3 + i * 1.3);
+
+/**
+ * Mean torchFlicker of the torches in `roomId` (1.0 if the room has none), so a room plate's baked
+ * torch layer flickers in lockstep with the live point lights and flames. Index i is the torch's
+ * position in priors.torches, exactly as the renderer feeds torchFlicker.
+ */
+export function computeRoomFlicker(torches, roomId, simTime) {
+  let sum = 0, n = 0;
+  for (let i = 0; i < torches.length; i++) {
+    if (torches[i].roomId === roomId) { sum += torchFlicker(i, simTime); n++; }
+  }
+  return n > 0 ? sum / n : 1.0;
+}
+
+const WORLD_UP = Object.freeze([0, 0, 1]);
+const DEG = Math.PI / 180;
+export const PLATE_DEFAULT_ASPECT = 16 / 9;
+
+/**
+ * Calibrated reference camera of a room plate (matches camera_rig.js room_2d at the plate aspect).
+ * cam2d: { pos | eye, target, fovDeg }. Returns { viewProj, eye, right, up, fwd } in world space.
+ */
+export function computePlateProjection(cam2d, aspect = PLATE_DEFAULT_ASPECT, near = 0.1, far = 120.0) {
+  const eye = [...(cam2d.eye ?? cam2d.pos)], target = cam2d.target;
+  const view = mat4LookAt(eye, target, WORLD_UP);
+  const proj = mat4PerspectiveZO(cam2d.fovDeg * DEG, aspect, near, far);
+  // mat4LookAt rows: right (s), up (u), -forward.
+  return {
+    viewProj: mat4Mul(proj, view),
+    eye,
+    right: [view[0], view[4], view[8]],
+    up: [view[1], view[5], view[9]],
+    fwd: [-view[2], -view[6], -view[10]],
+  };
+}
+
+const isMat16 = (m) => (Array.isArray(m) || ArrayBuffer.isView(m)) && m.length === 16 && Array.prototype.every.call(m, Number.isFinite);
+const isVec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+const finitePos = (v) => Number.isFinite(v) && v > 0;
+
+/**
+ * Normalises V1's bundle/plates_manifest.json (schemaVersion 1; `rooms` keyed by roomId or an array)
+ * into setRoomPlates() descriptors. Paths resolve against `manifestUrl`. Rooms unknown to `priors` or
+ * without a base plate are skipped and reported in `skipped`; missing camera fields fall back to the
+ * room's priors camera2d. Returns { plates, skipped }.
+ */
+export function platesFromManifest(manifest, manifestUrl, priors) {
+  if (!manifest || typeof manifest !== 'object') throw new Error('plates manifest: expected a JSON object');
+  if (manifest.schemaVersion !== undefined && manifest.schemaVersion !== 1) {
+    throw new Error(`plates manifest: unsupported schemaVersion ${manifest.schemaVersion} (expected 1)`);
+  }
+  const src = manifest.rooms;
+  const rooms = Array.isArray(src) ? src
+    : src && typeof src === 'object' ? Object.entries(src).map(([key, r]) => ({ roomId: key, ...r })) : null;
+  if (!rooms) throw new Error('plates manifest: missing rooms');
+  const roomById = new Map(priors.rooms.map((r) => [r.id, r]));
+  const url = (p) => new URL(p, manifestUrl).href;
+  const plates = [], skipped = [];
+  for (const r of rooms) {
+    const room = roomById.get(r?.roomId);
+    if (!room) { skipped.push({ roomId: r?.roomId ?? null, reason: 'unknown room' }); continue; }
+    if (typeof r.base !== 'string' || !r.base) { skipped.push({ roomId: room.id, reason: 'missing base plate' }); continue; }
+    const c = r.camera2d ?? {}, ref = room.camera2d;
+    plates.push({
+      roomId: room.id,
+      baseUrl: url(r.base),
+      torchUrl: typeof r.torch === 'string' && r.torch ? url(r.torch) : null,
+      normalUrl: typeof r.nrm === 'string' && r.nrm ? url(r.nrm) : null,
+      torchGain: Number.isFinite(r.torchGain) && r.torchGain >= 0 ? r.torchGain : 1.0,
+      eye: isVec3(c.eye) ? c.eye : ref.pos,
+      target: isVec3(c.target) ? c.target : ref.target,
+      fovDeg: finitePos(c.fovDeg) ? c.fovDeg : ref.fovDeg,
+      aspect: finitePos(c.aspect) ? c.aspect : finitePos(r.width) && finitePos(r.height) ? r.width / r.height : PLATE_DEFAULT_ASPECT,
+      near: finitePos(c.near) ? c.near : 0.1,
+      far: finitePos(c.far) ? c.far : 120.0,
+      viewProj: isMat16(c.viewProj) ? Float32Array.from(c.viewProj) : null,
+    });
+  }
+  return { plates, skipped };
+}
+
+/**
+ * Writes the 192-byte PlateUBO (see WGSL `PlateUBO`) into `outF32` (>= 48 floats).
+ * torchGain is the manifest gain already multiplied by the room flicker.
+ */
+export function packPlateUBO(outF32, {
+  viewProj = IDENTITY, eye = ZERO3, torchGain = 0, right = ZERO3, enabled = 0, up = ZERO3, dynShadow = 0,
+  fwd = ZERO3, microNormal = 0, roomMinX = 0, roomMaxX = 0, xFade = 1,
+  princePos = ZERO3, contact = 0, contactRx = 0.34, contactRy = 0.24, contactMaxH = 1.8,
+  depthB = 0, depthTol = 0, depthSlope = 0, depthValid = 0,
+}) {
+  if (outF32.length < PLATE_UBO_FLOATS) throw new Error(`packPlateUBO: need ${PLATE_UBO_FLOATS} floats, got ${outF32.length}`);
+  outF32.set(viewProj, 0);
+  put3(outF32, 16, eye); outF32[19] = torchGain;
+  put3(outF32, 20, right); outF32[23] = enabled;
+  put3(outF32, 24, up); outF32[27] = dynShadow;
+  put3(outF32, 28, fwd); outF32[31] = microNormal;
+  outF32[32] = roomMinX; outF32[33] = roomMaxX; outF32[34] = xFade; outF32[35] = 0;
+  put3(outF32, 36, princePos); outF32[39] = contact;
+  outF32[40] = contactRx; outF32[41] = contactRy; outF32[42] = contactMaxH; outF32[43] = 0;
+  outF32[44] = depthB; outF32[45] = depthTol; outF32[46] = depthSlope; outF32[47] = depthValid;
+  return outF32;
+}
+
 // ───────────────────────────── WGSL ─────────────────────────────
 
-const WGSL_COMMON = /* wgsl */`
+const f8 = (x) => x.toFixed(8);
+
+const WGSL_STRUCTS = /* wgsl */`
 struct PointLight { posRadius : vec4<f32>, colInt : vec4<f32> };
 struct SceneUBO {
   viewProj   : mat4x4<f32>,
@@ -417,8 +583,47 @@ struct InstanceData {
   modelMat : mat4x4<f32>,
   baseCol  : vec4<f32>,
   pbrParam : vec4<f32>,     // roughness, metallic, texMix, styleId
-  emissive : vec4<f32>,
+  emissive : vec4<f32>,     // rgb emissive, w = plateMix
 };
+
+const PI = 3.14159265;
+
+// Windowed inverse-square torch falloff (shared by surfaces, plate sparkle and dust motes).
+fn lightAtten(d2 : f32, radius : f32) -> f32 {
+  let x = sqrt(d2) / radius;
+  let win = max(1.0 - x * x * x * x, 0.0);
+  return win * win / (d2 + 0.45);
+}
+
+// PCG integer hash → well-distributed u32 (no sin() precision loss at large inputs).
+fn hashu(x : u32) -> u32 {
+  let s = x * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+fn hash01(x : u32) -> f32 { return f32(hashu(x)) * (1.0 / 4294967296.0); }
+`;
+
+const WGSL_TONE = /* wgsl */`
+fn aces(x : vec3<f32>) -> vec3<f32> {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+// Exact inverse of aces() up to the knee; linear shoulder above it (torch highlights exceed 1 → bloom).
+fn invAces(yIn : vec3<f32>) -> vec3<f32> {
+  let y = clamp(yIn, vec3<f32>(0.0), vec3<f32>(${f8(ACES_INV_KNEE)}));
+  let a = max(2.51 - 2.43 * y, vec3<f32>(1e-4));
+  let b = 0.03 - 0.59 * y;
+  let c = -0.14 * y;
+  let base = (-b + sqrt(max(b * b - 4.0 * a * c, vec3<f32>(0.0)))) / (2.0 * a);
+  return base + max(yIn - vec3<f32>(${f8(ACES_INV_KNEE)}), vec3<f32>(0.0)) * ${f8(ACES_INV_SLOPE)};
+}
+fn linearToSrgb(c : vec3<f32>) -> vec3<f32> {
+  let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+  return select(1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3<f32>(0.0031308));
+}
+`;
+
+const WGSL_COMMON = WGSL_STRUCTS + /* wgsl */`
 @group(0) @binding(0) var<uniform> U : SceneUBO;
 @group(0) @binding(1) var<storage, read> instances : array<InstanceData>;
 @group(0) @binding(2) var tShadow : texture_depth_2d;
@@ -450,8 +655,6 @@ fn makeVSOut(W : mat4x4<f32>, pos : vec3<f32>, nrm : vec3<f32>, uv : vec2<f32>, 
   o.inst = ii;
   return o;
 }
-
-const PI = 3.14159265;
 
 fn hash2(p : vec2<f32>) -> f32 { return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453); }
 
@@ -503,6 +706,7 @@ fn proceduralTint(style : u32, uv : vec2<f32>, fw : vec2<f32>) -> f32 {
 }
 
 // Cook-Torrance GGX + Lambert, returns outgoing radiance per unit light radiance (includes N·L).
+// Every fractional pow() base is clamped to >= 0 (Metal returns NaN for negative bases).
 fn brdf(N : vec3<f32>, V : vec3<f32>, L : vec3<f32>, alb : vec3<f32>, F0 : vec3<f32>, rough : f32, metal : f32) -> vec3<f32> {
   let H = normalize(V + L);
   let NdL = max(dot(N, L), 0.0);
@@ -514,21 +718,36 @@ fn brdf(N : vec3<f32>, V : vec3<f32>, L : vec3<f32>, alb : vec3<f32>, F0 : vec3<
   let Dg = a2 / (PI * dd * dd);
   let k = (rough + 1.0) * (rough + 1.0) / 8.0;
   let G = (NdL / (NdL * (1.0 - k) + k)) * (NdV / (NdV * (1.0 - k) + k));
-  let F = F0 + (vec3<f32>(1.0) - F0) * pow(1.0 - max(dot(V, H), 0.0), 5.0);
+  let F = F0 + (vec3<f32>(1.0) - F0) * pow(clamp(1.0 - dot(V, H), 0.0, 1.0), 5.0);
   let spec = Dg * G * F / max(4.0 * NdL * NdV, 1e-4);
   let kd = (vec3<f32>(1.0) - F) * (1.0 - metal);
   return (kd * alb / PI + spec) * NdL;
 }
 
-fn aces(x : vec3<f32>) -> vec3<f32> {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+// 5-tap hardware PCF (centre weighted ×2). Level variant: valid in non-uniform control flow.
+fn pcf5(t : texture_depth_2d, uv : vec2<f32>, z : f32) -> f32 {
+  let ts = U.lightMeta.y;
+  return (textureSampleCompareLevel(t, sampShadow, uv, z) * 2.0
+    + textureSampleCompareLevel(t, sampShadow, uv + vec2<f32>(-ts, -ts), z)
+    + textureSampleCompareLevel(t, sampShadow, uv + vec2<f32>( ts, -ts), z)
+    + textureSampleCompareLevel(t, sampShadow, uv + vec2<f32>(-ts,  ts), z)
+    + textureSampleCompareLevel(t, sampShadow, uv + vec2<f32>( ts,  ts), z)) / 6.0;
 }
+
+struct Shade {
+  col   : vec3<f32>,   // scene-linear HDR radiance incl. haze (pre-exposure)
+  Ng    : vec3<f32>,   // geometric normal, flipped toward the viewer
+  V     : vec3<f32>,   // unit vector to the camera
+  suv   : vec2<f32>,   // key-light shadow-map uv
+  zRef  : f32,         // biased key-light depth
+  sFade : f32,         // 1 inside the key shadow frustum, fading to 0 outside
+};
 `;
 
-// pbr_fs is shared verbatim by the static & skinned modules; each declares tAlb/tNrm/tOrm/sampMat
-// at its own group-1 bindings. All texture samples & derivatives run in uniform control flow.
-const WGSL_PBR_FS = /* wgsl */`
-@fragment fn pbr_fs(in : VSOut, @builtin(front_facing) ff : bool) -> @location(0) vec4<f32> {
+// shadePBR is shared verbatim by the static & skinned modules; each declares tAlb/tNrm/tOrm/sampMat
+// at its own group-1 bindings. Implicit-derivative samples run in uniform control flow.
+const WGSL_SHADE_PBR = /* wgsl */`
+fn shadePBR(in : VSOut, ff : bool) -> Shade {
   let I = instances[in.inst];
   let albT = textureSample(tAlb, sampMat, in.uv).rgb;
   let nrmT = textureSample(tNrm, sampMat, in.uv).xyz * 2.0 - 1.0;
@@ -544,15 +763,8 @@ const WGSL_PBR_FS = /* wgsl */`
   let sc = lp.xyz / lp.w;
   let suv = vec2<f32>(sc.x * 0.5 + 0.5, 0.5 - sc.y * 0.5);
   let zRef = sc.z - U.keyCol.w;
-  let ts = U.lightMeta.y;
-  let pcf = (textureSampleCompare(tShadow, sampShadow, suv, zRef) * 2.0
-    + textureSampleCompare(tShadow, sampShadow, suv + vec2<f32>(-ts, -ts), zRef)
-    + textureSampleCompare(tShadow, sampShadow, suv + vec2<f32>( ts, -ts), zRef)
-    + textureSampleCompare(tShadow, sampShadow, suv + vec2<f32>(-ts,  ts), zRef)
-    + textureSampleCompare(tShadow, sampShadow, suv + vec2<f32>( ts,  ts), zRef)) / 6.0;
-  let edge = smoothstep(0.0, 0.03, min(min(suv.x, suv.y), min(1.0 - suv.x, 1.0 - suv.y)));
-  let zIn = step(0.0, sc.z) * step(sc.z, 1.0);
-  let shadow = mix(1.0, pcf, edge * zIn);
+  let sFade = smoothstep(0.0, 0.03, min(min(suv.x, suv.y), min(1.0 - suv.x, 1.0 - suv.y))) * step(0.0, sc.z) * step(sc.z, 1.0);
+  let shadow = mix(1.0, pcf5(tShadow, suv, zRef), sFade);
 
   // Surface: texMix >= 0.5 → textured PBR (sRGB-encoded albedo, screen-space TBN, ORM); else graybox.
   let texSel = step(0.5, I.pbrParam.z);
@@ -580,26 +792,60 @@ const WGSL_PBR_FS = /* wgsl */`
     let Lt = U.lights[i];
     let Lv = Lt.posRadius.xyz - in.wPos;
     let d2 = max(dot(Lv, Lv), 1e-6);
-    let x = sqrt(d2) / Lt.posRadius.w;
-    let win = max(1.0 - x * x * x * x, 0.0);
-    let att = win * win / (d2 + 0.45);
-    col += brdf(N, V, Lv * inverseSqrt(d2), alb, F0, rough, metal) * Lt.colInt.rgb * (Lt.colInt.w * att);
+    col += brdf(N, V, Lv * inverseSqrt(d2), alb, F0, rough, metal) * Lt.colInt.rgb * (Lt.colInt.w * lightAtten(d2, Lt.posRadius.w));
   }
   let hemi = mix(U.ambientGnd.rgb, U.ambientSky.rgb, 0.5 + 0.5 * N.z);
-  let NdV = max(dot(N, V), 0.0);
+  let NdV = clamp(dot(N, V), 0.0, 1.0);
   col += hemi * (alb * (1.0 - metal) + F0 * 0.25) * ao;
-  col += U.ambientSky.rgb * pow(1.0 - NdV, 4.0) * 0.6;
+  col += U.ambientSky.rgb * pow(1.0 - NdV, 4.0) * 0.6;   // cool rim
   col += I.emissive.rgb;
 
   // Exponential haze, denser in low pits (chasm mist) and thinner toward the ceiling.
   let hF = exp(-max(in.wPos.z + 1.5, 0.0) * U.ambientGnd.w);
   let haze = 1.0 - exp(-U.ambientSky.w * length(camPos - in.wPos) * hF);
-  col = mix(col, U.hazeColExp.rgb, haze);
-  return vec4<f32>(pow(aces(col * U.hazeColExp.w), vec3<f32>(1.0 / 2.2)), 1.0);
+
+  var s : Shade;
+  s.col = mix(col, U.hazeColExp.rgb, haze);
+  s.Ng = Ng; s.V = V; s.suv = suv; s.zRef = zRef; s.sFade = sFade;
+  return s;
 }
 `;
 
-const WGSL_STATIC = WGSL_COMMON + /* wgsl */`
+// Fixed-roughness GGX specular lobe for the plate's micro-normal sparkle term.
+const WGSL_PLATE = /* wgsl */`
+struct PlateUBO {
+  viewProj     : mat4x4<f32>, // calibrated camera2d viewProj of the plate (independent of viewport aspect)
+  eyeGain      : vec4<f32>,   // xyz plate camera eye, w = torchGain * room flicker
+  rightOn      : vec4<f32>,   // xyz plate camera right, w = plate enabled (0 / 1)
+  upShadow     : vec4<f32>,   // xyz plate camera up, w = dynamic-shadow strength on the plate
+  fwdMicro     : vec4<f32>,   // xyz plate camera forward, w = micro-normal strength (0 = no normal map)
+  roomX        : vec4<f32>,   // x = min x, y = max x (padded room span showing this plate), z = fade width
+  prince       : vec4<f32>,   // xyz Prince feet (m), w = contact-shadow intensity
+  princeParams : vec4<f32>,   // x = rx, y = ry (m), z = max height above the receiver (m)
+  depth        : vec4<f32>,   // x = near·far/(far−near), y = tolerance (m), z = tolerance per m depth, w = depth valid
+};
+@group(2) @binding(0) var<uniform> P : PlateUBO;
+@group(2) @binding(1) var tPlateBase : texture_2d<f32>;   // rgba8unorm-srgb: hardware IEC decode → linear
+@group(2) @binding(2) var tPlateTorch : texture_2d<f32>;  // rgba8unorm-srgb
+@group(2) @binding(3) var tPlateNrm : texture_2d<f32>;    // rgba8unorm OpenGL camera-space normal
+@group(2) @binding(4) var sampPlate : sampler;
+@group(2) @binding(5) var tDynShadow : texture_depth_2d;  // key shadow of dynamic casters only
+@group(2) @binding(6) var tPlateDepth : texture_depth_2d; // static depth seen by the plate camera
+
+fn ggxSpec(N : vec3<f32>, V : vec3<f32>, L : vec3<f32>) -> f32 {
+  let H = normalize(V + L);
+  let NdL = max(dot(N, L), 0.0);
+  let NdV = max(dot(N, V), 1e-4);
+  let NdH = max(dot(N, H), 0.0);
+  let a2 = 0.041;                       // roughness 0.45
+  let dd = NdH * NdH * (a2 - 1.0) + 1.0;
+  let k = 0.2628;                       // (rough + 1)^2 / 8
+  let G = (NdL / (NdL * (1.0 - k) + k)) * (NdV / (NdV * (1.0 - k) + k));
+  return a2 / (PI * dd * dd) * G * 0.04 / max(4.0 * NdL * NdV, 1e-4) * NdL;
+}
+`;
+
+const WGSL_STATIC = WGSL_COMMON + WGSL_TONE + WGSL_PLATE + /* wgsl */`
 @group(1) @binding(0) var tAlb : texture_2d<f32>;
 @group(1) @binding(1) var tNrm : texture_2d<f32>;
 @group(1) @binding(2) var tOrm : texture_2d<f32>;
@@ -613,7 +859,87 @@ struct SVIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @locat
 @vertex fn static_shadow_vs(in : SVIn, @builtin(instance_index) ii : u32) -> @builtin(position) vec4<f32> {
   return U.lightVP * (instances[ii].modelMat * vec4<f32>(in.pos, 1.0));
 }
-` + WGSL_PBR_FS;
+` + WGSL_SHADE_PBR + /* wgsl */`
+@fragment fn static_fs(in : VSOut, @builtin(front_facing) ff : bool) -> @location(0) vec4<f32> {
+  // World → plate uv through the fixed calibrated camera2d (WebGPU NDC y up, texture v = 0 at the top).
+  // Implicit-derivative samples stay in uniform control flow, before any branch.
+  let pc = P.viewProj * vec4<f32>(in.wPos, 1.0);
+  let pw = max(pc.w, 1e-4);
+  let ndc = pc.xyz / pw;
+  let puv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  let pBase = textureSample(tPlateBase, sampPlate, puv).rgb;
+  let pTorch = textureSample(tPlateTorch, sampPlate, puv).rgb;
+  let pNrm = textureSample(tPlateNrm, sampPlate, puv).xyz;
+  let S = shadePBR(in, ff);
+  var col = S.col;
+
+  let plateMix = instances[in.inst].emissive.w * P.rightOn.w;
+  if (plateMix > 0.0) {
+    // Show the plate only where the reference camera saw this surface well: facing it, not more
+    // foreshortened than in the live view (no smeared texels on slivers revealed by tilt), inside
+    // the plate frame, inside this room's span, and not hidden behind other static geometry.
+    let Vref = normalize(P.eyeGain.xyz - in.wPos);
+    let fPlate = dot(S.Ng, Vref);
+    let fView = max(dot(S.Ng, S.V), 1e-3);
+    let facing = smoothstep(0.0, 0.06, fPlate) * smoothstep(0.3, 0.6, fPlate / fView);
+    let edge = min(min(puv.x, puv.y), min(1.0 - puv.x, 1.0 - puv.y));
+    let inFrustum = select(0.0, 1.0, pc.w > 1e-4 && ndc.z >= 0.0 && ndc.z <= 1.0);
+    let uvFade = smoothstep(0.0, 0.006, edge) * inFrustum;
+    let xFade = smoothstep(P.roomX.x, P.roomX.x + P.roomX.z, in.wPos.x)
+              * (1.0 - smoothstep(P.roomX.y - P.roomX.z, P.roomX.y, in.wPos.x));
+    // Disocclusion: compare with the plate camera's static depth, slope-aware tolerance (grazing floors).
+    let tol = P.depth.y + P.depth.z * pw / max(fPlate, 0.05);
+    let zTest = ndc.z - P.depth.x * tol / (pw * max(pw - tol, 1e-3));
+    var vis = mix(1.0, textureSampleCompareLevel(tPlateDepth, sampShadow, puv, zTest), P.depth.w);
+    // Flames are baked into the plate but have no geometry: each one occludes the plate ray as a small
+    // ellipsoid, so its image never smears onto the wall behind it (the live flame is drawn on top).
+    let seg = in.wPos - P.eyeGain.xyz;
+    let segLen = length(seg);
+    let nF = min(u32(U.lightMeta.x), ${MAX_LIGHTS}u);
+    for (var i = 0u; i < nF; i++) {
+      let c = U.lights[i].posRadius.xyz + vec3<f32>(0.0, 0.0, 0.10) - P.eyeGain.xyz;
+      let along = dot(c, seg) / segLen;
+      let d = (c - seg * (along / segLen)) * vec3<f32>(1.0, 1.0, 0.5);
+      vis *= select(1.0, smoothstep(0.07, 0.14, length(d)), along < segLen - 0.05);
+    }
+    let w = plateMix * facing * uvFade * xFade * vis;
+
+    // Exact open-scenes light-layer reconstruction: linear(base) + flicker · torchGain · linear(torch),
+    // bridged into scene-linear HDR so the composite's aces(hdr · exposure) returns the plate pixel.
+    var plate = invAces(pBase + P.eyeGain.w * pTorch) / U.hazeColExp.w;
+    // NB3 micro-normal sparkle: live-view minus plate-view torch specular (exactly 0 when V == Vref).
+    if (P.fwdMicro.w > 0.0) {
+      let nc = normalize(pNrm * 2.0 - 1.0);
+      let nP = normalize(P.rightOn.xyz * nc.x + P.upShadow.xyz * nc.y - P.fwdMicro.xyz * nc.z);
+      let Nm = normalize(mix(S.Ng, nP, P.fwdMicro.w));
+      var dSpec = vec3<f32>(0.0);
+      let nL = min(u32(U.lightMeta.x), ${MAX_LIGHTS}u);
+      for (var i = 0u; i < nL; i++) {
+        let Lt = U.lights[i];
+        let Lv = Lt.posRadius.xyz - in.wPos;
+        let d2 = max(dot(Lv, Lv), 1e-6);
+        let L = Lv * inverseSqrt(d2);
+        dSpec += (ggxSpec(Nm, S.V, L) - ggxSpec(Nm, Vref, L)) * Lt.colInt.rgb * (Lt.colInt.w * lightAtten(d2, Lt.posRadius.w));
+      }
+      plate = max(plate + dSpec, plate * 0.7);   // NB3 highlights are not physical: never dig holes
+    }
+    // Dynamic-only key shadow (Prince, gate, tiles): static shadows are already baked into the plate.
+    let dyn = mix(1.0, pcf5(tDynShadow, S.suv, S.zRef), S.sFade);
+    plate *= mix(1.0, dyn, P.upShadow.w);
+    col = mix(col, plate, w);
+  }
+
+  // Grounded soft elliptical contact shadow under the Prince on upward-facing receivers below his feet
+  // (works on plate, PBR and graybox alike; never reaches floors far below, e.g. the chasm).
+  let dz = P.prince.z - in.wPos.z;
+  if (P.prince.w > 0.001 && S.Ng.z > 0.5 && dz >= -0.08 && dz <= P.princeParams.z) {
+    let h = max(dz, 0.0);
+    let q = (in.wPos.xy - P.prince.xy) / (P.princeParams.xy + vec2<f32>(0.16, 0.10) * h);
+    col *= 1.0 - P.prince.w * exp(-h * 1.45) * exp(-dot(q, q));
+  }
+  return vec4<f32>(col, 1.0);
+}
+`;
 
 const WGSL_SKIN = WGSL_COMMON + /* wgsl */`
 @group(1) @binding(0) var<storage, read> boneMats : array<mat4x4<f32>>;
@@ -641,7 +967,271 @@ fn skinWorld(in : KVIn, ii : u32) -> mat4x4<f32> {
 @vertex fn skin_shadow_vs(in : KVIn, @builtin(instance_index) ii : u32) -> @builtin(position) vec4<f32> {
   return U.lightVP * (skinWorld(in, ii) * vec4<f32>(in.pos, 1.0));
 }
-` + WGSL_PBR_FS;
+` + WGSL_SHADE_PBR + /* wgsl */`
+@fragment fn skin_fs(in : VSOut, @builtin(front_facing) ff : bool) -> @location(0) vec4<f32> {
+  return vec4<f32>(shadePBR(in, ff).col, 1.0);
+}
+`;
+
+// Static depth as seen by the active room's plate camera (first 64 B of PlateUBO = viewProj).
+const WGSL_PLATE_DEPTH = WGSL_STRUCTS + /* wgsl */`
+@group(0) @binding(0) var<uniform> plateViewProj : mat4x4<f32>;
+@group(0) @binding(1) var<storage, read> instances : array<InstanceData>;
+@vertex fn plate_depth_vs(@location(0) pos : vec3<f32>, @builtin(instance_index) ii : u32) -> @builtin(position) vec4<f32> {
+  return plateViewProj * (instances[ii].modelMat * vec4<f32>(pos, 1.0));
+}
+`;
+
+// Procedural VFX, vertex-pulled (draw(6, n), zero vertex buffers), depth-tested in the MSAA main pass.
+// Torch positions / colours / live intensities come from SceneUBO.lights (DRY with the point lights).
+const WGSL_VFX = WGSL_STRUCTS + /* wgsl */`
+struct VfxUBO {
+  camRight : vec4<f32>,               // xyz camera right, w = torch count
+  camUp    : vec4<f32>,               // xyz camera up, w = VFX time (s, wrapped)
+  flicker  : array<vec4<f32>, 2>,     // torchFlicker per torch (8)
+  dustMin  : vec4<f32>,               // xyz dust box min, w = mote count
+  dustMax  : vec4<f32>,               // xyz dust box max
+};
+@group(0) @binding(0) var<uniform> U : SceneUBO;
+@group(0) @binding(1) var<uniform> X : VfxUBO;
+
+struct VOut {
+  @builtin(position) clip : vec4<f32>,
+  @location(0) uv : vec2<f32>,                         // quad-local
+  @location(1) @interpolate(flat) prm : vec4<f32>,     // per-instance parameters
+  @location(2) @interpolate(flat) col : vec3<f32>,
+};
+
+// Two triangles: (-1,-1) (1,-1) (1,1) / (-1,-1) (1,1) (-1,1).
+fn quadCorner(vi : u32) -> vec2<f32> {
+  return vec2<f32>(select(-1.0, 1.0, vi == 1u || vi == 2u || vi == 4u), select(-1.0, 1.0, vi == 2u || vi == 4u || vi == 5u));
+}
+fn flickerOf(i : u32) -> f32 { return X.flicker[i >> 2u][i & 3u]; }
+fn hash21(p : vec2<f32>) -> f32 {
+  let q = vec2<u32>(vec2<i32>(floor(p)));
+  return hash01(q.x ^ hashu(q.y + 0x9e3779b9u));
+}
+fn vnoise(p : vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2<f32>(1.0, 0.0)), u.x),
+             mix(hash21(i + vec2<f32>(0.0, 1.0)), hash21(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+fn fbm3(p : vec2<f32>) -> f32 {
+  return 0.55 * vnoise(p) + 0.30 * vnoise(p * 2.03 + 17.1) + 0.15 * vnoise(p * 4.01 + 41.7);
+}
+fn billboard(center : vec3<f32>, c : vec2<f32>, size : f32) -> vec4<f32> {
+  return U.viewProj * vec4<f32>(center + (X.camRight.xyz * c.x + X.camUp.xyz * c.y) * size, 1.0);
+}
+// Sconce cup rim sits 0.13 m below each torch light (tools/build_priors_blender.py build_sconces).
+fn flameBase(i : u32) -> vec3<f32> { return U.lights[i].posRadius.xyz + vec3<f32>(0.0, 0.0, -0.13); }
+
+// ── Fire: instances [0, n) are flames, [n, 7n) are 6 rising embers per torch (additive).
+@vertex fn fire_vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  let n = u32(X.camRight.w);
+  let t = X.camUp.w;
+  let c = quadCorner(vi);
+  var o : VOut;
+  o.uv = c;
+  if (ii < n) {
+    let fl = flickerOf(ii);
+    let base = flameBase(ii);
+    // Upright (cylindrical) billboard: flames stay vertical under tilt and orbit.
+    let toCam = U.camPosTime.xyz - base;
+    let r = normalize(vec3<f32>(-toCam.y, toCam.x, 0.0) + vec3<f32>(1e-4, 0.0, 0.0));
+    let halfW = 0.21 * (1.0 + 0.6 * (fl - 1.0));
+    let h = 0.62 * (1.0 + 0.9 * (fl - 1.0));
+    let v = c.y * 0.5 + 0.5;
+    o.clip = U.viewProj * vec4<f32>(base + r * (c.x * halfW) + vec3<f32>(0.0, 0.0, mix(-0.04, h, v)), 1.0);
+    o.uv = vec2<f32>(c.x, v);
+    o.prm = vec4<f32>(f32(ii) * 7.31 + 3.0, fl, 0.0, 0.0);
+    o.col = vec3<f32>(1.0);
+  } else {
+    let e = ii - n;
+    let ti = min(e / 6u, max(n, 1u) - 1u);
+    let h = hash01(e * 97u + 13u);
+    let age = fract(t * (0.32 + 0.22 * h) + h * 7.0);
+    let swirl = vec3<f32>(sin(age * 9.0 + h * 40.0) * 0.07 * age + sin(t * 1.3 + h * 9.0) * 0.025,
+                          cos(age * 7.0 + h * 20.0) * 0.04 * age, 0.12 + age * 1.0);
+    o.clip = billboard(flameBase(ti) + swirl, c, 0.016 * (1.0 - 0.5 * age));
+    let fade = smoothstep(0.0, 0.08, age) * (1.0 - age) * (1.0 - age);
+    o.prm = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    o.col = vec3<f32>(3.2, 1.4, 0.3) * fade * flickerOf(ti);
+  }
+  return o;
+}
+
+@fragment fn fire_fs(in : VOut) -> @location(0) vec4<f32> {
+  if (in.prm.w > 0.5) {                                  // ember: soft glowing disc
+    let r2 = dot(in.uv, in.uv);
+    return vec4<f32>(in.col * exp(-r2 * 4.0) * (1.0 - smoothstep(0.6, 1.0, r2)), 0.0);
+  }
+  let t = X.camUp.w;
+  let s = in.prm.x;
+  let fl = in.prm.y;
+  let u = in.uv.x;
+  let v = in.uv.y;
+  // Domain-warped, upward-scrolling noise sways the body and tears flickering tongues off the top.
+  let n1 = fbm3(vec2<f32>(u * 1.7 + s, v * 2.2 - t * 2.6));
+  let n2 = fbm3(vec2<f32>(u * 3.1 - s + (n1 - 0.5) * 1.2, v * 3.8 - t * 4.4));
+  let sway = (n1 - 0.5) * 0.6 * v + sin(t * 2.3 + s) * 0.10 * v * v;
+  let x = u - sway;
+  // Teardrop profile: round belly low, tapering tip; height breathes with the torch flicker.
+  let vv = clamp(v / (0.82 + 0.18 * fl), 0.0, 1.0);
+  let prof = 0.95 * pow(clamp(vv * 1.2, 0.0, 1.0), 0.45) * pow(1.0 - vv, 0.9);
+  var dens = 1.0 - smoothstep(0.25, 1.0, abs(x) / max(prof, 1e-3));
+  dens *= smoothstep(0.25, 0.7, n2 * 1.15 + (1.0 - vv) * 0.85 - 0.25);
+  dens = clamp(dens * smoothstep(0.0, 0.06, v), 0.0, 1.0);
+  // HDR bands: crimson licks → amber body → small white-gold core low in the flame (drives the bloom).
+  let core = smoothstep(0.7, 1.0, dens) * (1.0 - smoothstep(0.08, 0.38, vv)) * (1.0 - smoothstep(0.1, 0.45, abs(x)));
+  var c = mix(vec3<f32>(0.75, 0.10, 0.015), vec3<f32>(1.7, 0.50, 0.07), smoothstep(0.15, 0.7, dens));
+  c = mix(c, vec3<f32>(3.2, 2.0, 0.75), core);
+  let border = (1.0 - smoothstep(0.85, 1.0, abs(u))) * (1.0 - smoothstep(0.9, 1.0, v));
+  return vec4<f32>(c * (dens * border * fl), 0.0);
+}
+
+// ── Smoke: 8 staggered puffs per torch, rising 0.18 → 1.55 m and growing 0.14 → 0.48 m (alpha blend).
+@vertex fn smoke_vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  let ti = ii >> 3u;
+  let k = ii & 7u;
+  let t = X.camUp.w;
+  let L = U.lights[ti];
+  let h = hash01(ii * 131u + 7u);
+  let age = fract(t * 0.28 + (f32(k) + 0.6 * h) / 8.0);
+  // Drift slightly toward the camera so puffs stay clear of the wall behind the sconce under tilt.
+  let drift = vec3<f32>(sin(t * 1.4 + h * 30.0) * 0.07 * age + (h - 0.5) * 0.14 * age, -0.12, mix(0.18, 1.55, age));
+  let c = quadCorner(vi);
+  var o : VOut;
+  o.clip = billboard(L.posRadius.xyz + drift, c, mix(0.14, 0.48, age));
+  o.uv = c;
+  o.prm = vec4<f32>(h * 31.0, age, 0.0, 0.0);
+  o.col = L.colInt.rgb * (L.colInt.w * 0.035);           // underside glow from the flame
+  return o;
+}
+
+@fragment fn smoke_fs(in : VOut) -> @location(0) vec4<f32> {
+  let age = in.prm.y;
+  let ang = in.prm.x + age * 1.7;
+  let cs = cos(ang);
+  let sn = sin(ang);
+  let q = vec2<f32>(cs * in.uv.x - sn * in.uv.y, sn * in.uv.x + cs * in.uv.y);
+  let n = 0.65 * vnoise(q * 2.3 + in.prm.x) + 0.35 * vnoise(q * 5.1 - in.prm.x);
+  let puff = 1.0 - smoothstep(0.3, 1.0, length(in.uv) + (n - 0.5) * 0.6);
+  let a = 0.22 * smoothstep(0.0, 0.2, age) * (1.0 - smoothstep(0.35, 1.0, age)) * puff;
+  let c = mix(in.col, vec3<f32>(0.020, 0.018, 0.016), smoothstep(0.0, 0.45, age));
+  return vec4<f32>(c, a);
+}
+
+// ── Dust motes: world-locked hash positions in the dungeon box, slow curl-like drift, torch-lit glints.
+@vertex fn dust_vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  let t = X.camUp.w;
+  let h = vec4<f32>(hash01(ii * 4u + 1u), hash01(ii * 4u + 2u), hash01(ii * 4u + 3u), hash01(ii * 4u + 4u));
+  let ph = h * 6.2831853;
+  let p = mix(X.dustMin.xyz, X.dustMax.xyz, h.xyz) + vec3<f32>(
+    sin(t * 0.21 + ph.x) * 0.55 + sin(t * 0.53 + ph.y) * 0.15,
+    cos(t * 0.17 + ph.y) * 0.35,
+    sin(t * 0.13 + ph.z) * 0.45 + cos(t * 0.41 + ph.w) * 0.12);
+  var lit = U.ambientSky.rgb * 0.35;
+  let nL = min(u32(U.lightMeta.x), ${MAX_LIGHTS}u);
+  for (var i = 0u; i < nL; i++) {
+    let Lt = U.lights[i];
+    let Lv = Lt.posRadius.xyz - p;
+    lit += Lt.colInt.rgb * (Lt.colInt.w * lightAtten(max(dot(Lv, Lv), 1e-6), Lt.posRadius.w));
+  }
+  let twinkle = 0.55 + 0.45 * sin(t * (1.3 + h.x * 2.1) + h.z * 40.0);
+  let c = quadCorner(vi);
+  var o : VOut;
+  o.clip = billboard(p, c, mix(0.011, 0.022, h.w));
+  o.uv = c;
+  o.prm = vec4<f32>(0.0);
+  o.col = lit * (0.9 * twinkle);
+  return o;
+}
+
+@fragment fn dust_fs(in : VOut) -> @location(0) vec4<f32> {
+  let r2 = dot(in.uv, in.uv);
+  return vec4<f32>(in.col * exp(-r2 * 3.0) * (1.0 - smoothstep(0.7, 1.0, r2)), 0.0);
+}
+`;
+
+const BLUR_TAPS = computeBlurTaps(6, 3.0);
+const WGSL_BLUR_BODY = BLUR_TAPS.offsets.map((o, i) => (i === 0
+  ? `  var c = textureSampleLevel(tSrc, sLin, uv, 0.0).rgb * ${f8(BLUR_TAPS.weights[0])};`
+  : `  c += (textureSampleLevel(tSrc, sLin, uv + d * ${f8(o)}, 0.0).rgb + textureSampleLevel(tSrc, sLin, uv - d * ${f8(o)}, 0.0).rgb) * ${f8(BLUR_TAPS.weights[i])};`)).join('\n');
+
+// Half-res bloom (bright pass + separable 13-tap Gaussian in 7 bilinear fetches) and the filmic composite.
+const WGSL_POST = WGSL_STRUCTS + WGSL_TONE + /* wgsl */`
+struct PostUBO {
+  p0 : vec4<f32>,   // x = 1/halfW, y = 1/halfH, z = blur spread (half-res texels per tap unit), w = frame index
+  p1 : vec4<f32>,   // x = exposure, y = bloom strength, z = grain strength, w = vignette strength
+  p2 : vec4<f32>,   // x = 1/fullW, y = 1/fullH, z = bloom threshold, w = bloom knee
+};
+@group(0) @binding(0) var<uniform> Q : PostUBO;
+@group(0) @binding(1) var tSrc : texture_2d<f32>;
+@group(0) @binding(2) var sLin : sampler;
+@group(0) @binding(3) var tBloom : texture_2d<f32>;      // composite only
+
+struct FSIn { @builtin(position) pos : vec4<f32>, @location(0) uv : vec2<f32> };
+
+@vertex fn fullscreen_vs(@builtin(vertex_index) vi : u32) -> FSIn {
+  let x = f32((vi << 1u) & 2u);
+  let y = f32(vi & 2u);
+  var o : FSIn;
+  o.pos = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+  o.uv = vec2<f32>(x, y);
+  return o;
+}
+
+fn brightTap(uv : vec2<f32>, w : ptr<function, f32>) -> vec3<f32> {
+  let c = textureSampleLevel(tSrc, sLin, uv, 0.0).rgb * Q.p1.x;
+  let k = 1.0 / (1.0 + max(max(c.r, c.g), c.b));        // Karis weight: tames single-pixel fireflies
+  *w += k;
+  return c * k;
+}
+
+@fragment fn bloom_bright_fs(in : FSIn) -> @location(0) vec4<f32> {
+  let d = Q.p2.xy;
+  var w = 0.0;
+  var c = brightTap(in.uv + vec2<f32>(-d.x, -d.y), &w) + brightTap(in.uv + vec2<f32>(d.x, -d.y), &w)
+        + brightTap(in.uv + vec2<f32>(-d.x, d.y), &w) + brightTap(in.uv + vec2<f32>(d.x, d.y), &w);
+  c /= max(w, 1e-4);
+  let br = max(max(c.r, c.g), c.b);
+  let knee = Q.p2.w;
+  var soft = clamp(br - Q.p2.z + knee, 0.0, 2.0 * knee);
+  soft = soft * soft / (4.0 * knee + 1e-4);
+  return vec4<f32>(min(c * (max(soft, br - Q.p2.z) / max(br, 1e-4)), vec3<f32>(8.0)), 1.0);
+}
+
+fn blur(uv : vec2<f32>, d : vec2<f32>) -> vec3<f32> {
+${WGSL_BLUR_BODY}
+  return c;
+}
+@fragment fn bloom_blur_h_fs(in : FSIn) -> @location(0) vec4<f32> {
+  return vec4<f32>(blur(in.uv, vec2<f32>(Q.p0.x * Q.p0.z, 0.0)), 1.0);
+}
+@fragment fn bloom_blur_v_fs(in : FSIn) -> @location(0) vec4<f32> {
+  return vec4<f32>(blur(in.uv, vec2<f32>(0.0, Q.p0.y * Q.p0.z)), 1.0);
+}
+
+// Composite: hdr·exposure + bloom, radial vignette, ACES, IEC sRGB, scalar-Y grain (wiki/camera.md:
+// shot + read noise in linear light, mapped through d(sRGB)/d(lin), identical on R/G/B → no chroma speckle).
+@fragment fn composite_fs(in : FSIn) -> @location(0) vec4<f32> {
+  let hdr = textureSampleLevel(tSrc, sLin, in.uv, 0.0).rgb * Q.p1.x;
+  let bloom = textureSampleLevel(tBloom, sLin, in.uv, 0.0).rgb;
+  let uvC = in.uv * 2.0 - 1.0;
+  let vig = 1.0 - smoothstep(0.45, 1.35, dot(uvC, uvC)) * Q.p1.w;
+  let lin = aces((hdr + bloom * Q.p1.y) * vig);
+  let Y = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let px = vec2<u32>(in.pos.xy);
+  let f = u32(Q.p0.w);
+  let seed = hashu(px.x ^ hashu(px.y ^ hashu(f)));
+  let n = (hash01(seed) + hash01(seed ^ 0x68bc21ebu) - 1.0) * 2.449;   // triangular, unit variance
+  let dSdL = 1.0 / max(2.2 * pow(max(Y, 0.003), 1.2 / 2.2), 0.2);
+  let g = n * Q.p1.z * sqrt(Y + 0.0004) * dSdL;
+  return vec4<f32>(clamp(linearToSrgb(lin) + vec3<f32>(g), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+`;
 
 // ───────────────────────────── WebGPU renderer ─────────────────────────────
 
@@ -652,11 +1242,23 @@ const LIGHTING = Object.freeze({
   ambientSky: [0.060, 0.075, 0.110], ambientGnd: [0.035, 0.030, 0.028],
   hazeDensity: 0.035, hazeHeightFalloff: 0.35, hazeColor: [0.045, 0.055, 0.080], exposure: 1.5,
 });
-const TORCH_FLAME_GLOW = 3.0;
+// Filmic post (exposed linear units). Grain σ ≈ 1.5 LSB: a clean cinema look that also dithers banding.
+const POST = Object.freeze({
+  bloomStrength: 0.28, bloomThreshold: 1.15, bloomKnee: 0.5, bloomSpread: 1.6,
+  grainStrength: 0.012, vignetteStrength: 0.18,
+});
+// Plate blend constants (V2_plan §1.3–1.6; tolerance in meters).
+const PLATE = Object.freeze({
+  dynShadow: 0.58, microNormal: 0.35, xPad: 2.0, xFade: 0.5, depthTol: 0.03, depthTexels: 2.5, contact: 0.68,
+});
+const DUST_BOX = Object.freeze({ inset: 0.4, minY: -2.0, maxY: 2.2, minZ: 0.15, maxZ: 4.9 });
+const VFX_TIME_WRAP = 3600;   // s; keeps procedural noise inputs small in f32
+const SMOKE_PER_TORCH = 8, FIRE_PER_TORCH = 7;
+const HDR_FORMAT = 'rgba16float';
 const COMPRESSION_FEATURES = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2'];
 
-const torchFlicker = (i, t) =>
-  1.0 + 0.08 * Math.sin(t * 7.3 + i * 2.1) + 0.05 * Math.sin(t * 17.1 + i * 4.7) + 0.03 * Math.cos(t * 29.3 + i * 1.3);
+// Draw flags: which passes a draw takes part in besides the main pass.
+const CAST = 1, DYN = 2, PLATE_RX = 4;
 
 // det of the upper-left 3x3 of a column-major mat4: dot(c0, c1 × c2). < 0 means the transform mirrors.
 const mat3Det = (m) =>
@@ -665,8 +1267,8 @@ const mat3Det = (m) =>
 const setTranslation = (m, dx, dy, dz) => { m.set(IDENTITY); m[12] = dx; m[13] = dy; m[14] = dz; return m; };
 
 /**
- * Creates the WebGPU renderer. See T4_plan §1.2 for the returned API.
- * Throws if WebGPU is unavailable or pipeline creation fails validation.
+ * Creates the WebGPU renderer. See T4_plan §1.2 / V2_plan §1–3 for the returned API.
+ * Throws if WebGPU is unavailable or shader / pipeline creation fails validation.
  */
 export async function createRenderer3D({
   canvas,
@@ -728,8 +1330,8 @@ export async function createRenderer3D({
   const uploadMesh = (vertices, indices) =>
     ({ vb: makeBuffer(vertices, BU.VERTEX), ib: makeBuffer(indices, BU.INDEX), nIdx: indices.length });
 
-  function solidTexture(rgba) {
-    const tex = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
+  function solidTexture(rgba, texFormat = 'rgba8unorm') {
+    const tex = device.createTexture({ size: [1, 1], format: texFormat, usage: TU.TEXTURE_BINDING | TU.COPY_DST });
     device.queue.writeTexture({ texture: tex }, new Uint8Array(rgba), { bytesPerRow: 4 }, [1, 1]);
     return tex;
   }
@@ -745,27 +1347,40 @@ export async function createRenderer3D({
     if (errs.length) failInit(`${label} WGSL errors:\n${errs.map((m) => `  ${m.lineNum}:${m.linePos} ${m.message}`).join('\n')}`);
     return module;
   }
-  const [staticMod, skinMod] = await Promise.all([compile(WGSL_STATIC, 'renderer_3d.static'), compile(WGSL_SKIN, 'renderer_3d.skin')]);
+  const [staticMod, skinMod, plateDepthMod, vfxMod, postMod] = await Promise.all([
+    compile(WGSL_STATIC, 'renderer_3d.static'), compile(WGSL_SKIN, 'renderer_3d.skin'),
+    compile(WGSL_PLATE_DEPTH, 'renderer_3d.plate_depth'), compile(WGSL_VFX, 'renderer_3d.vfx'),
+    compile(WGSL_POST, 'renderer_3d.post'),
+  ]);
 
   device.pushErrorScope('validation');
 
   // ── Static resources
   const sceneUBO = device.createBuffer({ size: SCENE_UBO_BYTES, usage: BU.UNIFORM | BU.COPY_DST });
+  const plateUBO = device.createBuffer({ size: PLATE_UBO_BYTES, usage: BU.UNIFORM | BU.COPY_DST });
+  const vfxUBO = device.createBuffer({ size: VFX_UBO_BYTES, usage: BU.UNIFORM | BU.COPY_DST });
+  const postUBO = device.createBuffer({ size: POST_UBO_BYTES, usage: BU.UNIFORM | BU.COPY_DST });
   const instanceBuf = device.createBuffer({ size: MAX_INSTANCES * INSTANCE_STRIDE_BYTES, usage: BU.STORAGE | BU.COPY_DST });
   const boneInit = new Float32Array(MAX_BONES * 16);
   for (let b = 0; b < MAX_BONES; b++) boneInit.set(IDENTITY, b * 16);
   const boneBuf = makeBuffer(boneInit, BU.STORAGE);
 
-  const shadowTex = device.createTexture({ size: [shadowSize, shadowSize], format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+  const depthTarget = (size) => device.createTexture({ size, format: 'depth32float', usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+  const shadowTex = depthTarget([shadowSize, shadowSize]);
   const shadowView = shadowTex.createView();
+  const dynShadowTex = depthTarget([shadowSize, shadowSize]);   // dynamic casters only (plate modulation)
+  const dynShadowView = dynShadowTex.createView();
   const shadowSampler = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const matSampler = device.createSampler({
     addressModeU: 'repeat', addressModeV: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 8,
   });
+  const clampSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });   // clamp-to-edge
   const fallback = {
     alb: solidTexture([255, 255, 255, 255]).createView(),
     nrm: solidTexture([128, 128, 255, 255]).createView(),
     orm: solidTexture([255, 204, 0, 255]).createView(),    // ao 1, roughness 0.8, metallic 0
+    black: solidTexture([0, 0, 0, 255], 'rgba8unorm-srgb').createView(),
+    depth: depthTarget([1, 1]).createView(),
   };
 
   const graybox = buildPriorsGraybox(priors);
@@ -790,6 +1405,31 @@ export async function createRenderer3D({
   const skinBGL = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: VIS_V, buffer: { type: 'read-only-storage' } }, ...texEntries(1),
   ] });
+  const plateBGL = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: VIS_F, buffer: { type: 'uniform' } },
+    ...texEntries(1),
+    { binding: 5, visibility: VIS_F, texture: { sampleType: 'depth' } },
+    { binding: 6, visibility: VIS_F, texture: { sampleType: 'depth' } },
+  ] });
+  const plateDepthBGL = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: VIS_V, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: VIS_V, buffer: { type: 'read-only-storage' } },
+  ] });
+  const vfxBGL = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: VIS_V | VIS_F, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: VIS_V | VIS_F, buffer: { type: 'uniform' } },
+  ] });
+  const postBGL = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: VIS_F, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: VIS_F, texture: { sampleType: 'float' } },
+    { binding: 2, visibility: VIS_F, sampler: { type: 'filtering' } },
+  ] });
+  const compositeBGL = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: VIS_F, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: VIS_F, texture: { sampleType: 'float' } },
+    { binding: 2, visibility: VIS_F, sampler: { type: 'filtering' } },
+    { binding: 3, visibility: VIS_F, texture: { sampleType: 'float' } },
+  ] });
 
   const shadowSceneBG = device.createBindGroup({ layout: shadowSceneBGL, entries: [
     { binding: 0, resource: { buffer: sceneUBO } }, { binding: 1, resource: { buffer: instanceBuf } },
@@ -797,6 +1437,12 @@ export async function createRenderer3D({
   const mainSceneBG = device.createBindGroup({ layout: mainSceneBGL, entries: [
     { binding: 0, resource: { buffer: sceneUBO } }, { binding: 1, resource: { buffer: instanceBuf } },
     { binding: 2, resource: shadowView }, { binding: 3, resource: shadowSampler },
+  ] });
+  const plateDepthBG = device.createBindGroup({ layout: plateDepthBGL, entries: [
+    { binding: 0, resource: { buffer: plateUBO, size: 64 } }, { binding: 1, resource: { buffer: instanceBuf } },
+  ] });
+  const vfxBG = device.createBindGroup({ layout: vfxBGL, entries: [
+    { binding: 0, resource: { buffer: sceneUBO } }, { binding: 1, resource: { buffer: vfxUBO } },
   ] });
 
   // Material views are remembered per bind group so setCharacterMesh can rebuild them for skinBGL.
@@ -813,10 +1459,16 @@ export async function createRenderer3D({
     { binding: 0, resource: { buffer: boneBuf } }, { binding: 1, resource: views.alb },
     { binding: 2, resource: views.nrm }, { binding: 3, resource: views.orm }, { binding: 4, resource: matSampler },
   ] });
+  const makePlateBG = (base, torch, nrm, plateDepth) => device.createBindGroup({ layout: plateBGL, entries: [
+    { binding: 0, resource: { buffer: plateUBO } }, { binding: 1, resource: base }, { binding: 2, resource: torch },
+    { binding: 3, resource: nrm }, { binding: 4, resource: clampSampler },
+    { binding: 5, resource: dynShadowView }, { binding: 6, resource: plateDepth },
+  ] });
   const defaultMatBG = makeMaterialBG(fallback);
   const defaultSkinBG = makeSkinBG(fallback);
+  const defaultPlateBG = makePlateBG(fallback.black, fallback.black, fallback.nrm, fallback.depth);
 
-  // ── Pipelines
+  // ── Pipelines (async: compiled before the first frame, so nothing JITs mid-game)
   const attr = (shaderLocation, offset, fmt) => ({ shaderLocation, offset, format: fmt });
   const staticVBL = [{ arrayStride: HMESH_STRIDE, attributes: [
     attr(0, 0, 'float32x3'), attr(1, 12, 'float32x3'), attr(2, 24, 'float32x2'), attr(3, 32, 'float32x4'),
@@ -826,24 +1478,49 @@ export async function createRenderer3D({
   ] }];
   const shadowDepth = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 1.5 };
   const mainDepth = { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' };
-  const shadowPipe = (module, entryPoint, buffers, bgls, cullMode) => device.createRenderPipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: bgls }),
-    vertex: { module, entryPoint, buffers },
-    primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode },
-    depthStencil: shadowDepth,
+  const vfxDepth = { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less' };
+  const ADD = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } };
+  const OVER = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } };
+  const layout = (bgls) => device.createPipelineLayout({ bindGroupLayouts: bgls });
+  const tri = (cullMode) => ({ topology: 'triangle-list', frontFace: 'ccw', cullMode });
+  const depthPipe = (module, entryPoint, buffers, bgls, cullMode, depthStencil = shadowDepth) => device.createRenderPipelineAsync({
+    layout: layout(bgls), vertex: { module, entryPoint, buffers }, primitive: tri(cullMode), depthStencil,
   });
-  const mainPipe = (module, entryPoint, buffers, bgls, cullMode) => device.createRenderPipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: bgls }),
-    vertex: { module, entryPoint, buffers },
-    fragment: { module, entryPoint: 'pbr_fs', targets: [{ format }] },
-    primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode },
-    depthStencil: mainDepth,
-    multisample: { count: msaa },
+  const mainPipe = (module, vs, fs, buffers, bgls, cullMode) => device.createRenderPipelineAsync({
+    layout: layout(bgls), vertex: { module, entryPoint: vs, buffers }, fragment: { module, entryPoint: fs, targets: [{ format: HDR_FORMAT }] },
+    primitive: tri(cullMode), depthStencil: mainDepth, multisample: { count: msaa },
   });
-  const staticShadowPipe = shadowPipe(staticMod, 'static_shadow_vs', staticVBL, [shadowSceneBGL], 'back');
-  const skinShadowPipe = shadowPipe(skinMod, 'skin_shadow_vs', skinVBL, [shadowSceneBGL, skinBGL], 'none');
-  const staticMainPipe = mainPipe(staticMod, 'static_vs', staticVBL, [mainSceneBGL, materialBGL], 'back');
-  const skinMainPipe = mainPipe(skinMod, 'skin_vs', skinVBL, [mainSceneBGL, skinBGL], 'none');
+  const vfxPipe = (vs, fs, blend) => device.createRenderPipelineAsync({
+    layout: layout([vfxBGL]), vertex: { module: vfxMod, entryPoint: vs }, fragment: { module: vfxMod, entryPoint: fs, targets: [{ format: HDR_FORMAT, blend }] },
+    primitive: tri('none'), depthStencil: vfxDepth, multisample: { count: msaa },
+  });
+  const postPipe = (fs, bgl, target) => device.createRenderPipelineAsync({
+    layout: layout([bgl]), vertex: { module: postMod, entryPoint: 'fullscreen_vs' }, fragment: { module: postMod, entryPoint: fs, targets: [{ format: target }] },
+    primitive: tri('none'),
+  });
+  let pipes;
+  try {
+    pipes = await Promise.all([
+      depthPipe(staticMod, 'static_shadow_vs', staticVBL, [shadowSceneBGL], 'back'),
+      depthPipe(skinMod, 'skin_shadow_vs', skinVBL, [shadowSceneBGL, skinBGL], 'none'),
+      mainPipe(staticMod, 'static_vs', 'static_fs', staticVBL, [mainSceneBGL, materialBGL, plateBGL], 'back'),
+      mainPipe(skinMod, 'skin_vs', 'skin_fs', skinVBL, [mainSceneBGL, skinBGL], 'none'),
+      depthPipe(plateDepthMod, 'plate_depth_vs', [{ arrayStride: HMESH_STRIDE, attributes: [attr(0, 0, 'float32x3')] }],
+        [plateDepthBGL], 'back', { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }),
+      vfxPipe('smoke_vs', 'smoke_fs', OVER),
+      vfxPipe('fire_vs', 'fire_fs', ADD),
+      vfxPipe('dust_vs', 'dust_fs', ADD),
+      postPipe('bloom_bright_fs', postBGL, HDR_FORMAT),
+      postPipe('bloom_blur_h_fs', postBGL, HDR_FORMAT),
+      postPipe('bloom_blur_v_fs', postBGL, HDR_FORMAT),
+      postPipe('composite_fs', compositeBGL, format),
+    ]);
+  } catch (err) {
+    await device.popErrorScope().catch(() => null);
+    failInit(`pipeline creation failed: ${err?.message ?? err}`);
+  }
+  const [staticShadowPipe, skinShadowPipe, staticMainPipe, skinMainPipe, plateDepthPipe,
+    smokePipe, firePipe, dustPipe, brightPipe, blurHPipe, blurVPipe, compositePipe] = pipes;
 
   const initErr = await device.popErrorScope();
   if (initErr) failInit(`init validation failed: ${initErr.message}`);
@@ -856,9 +1533,14 @@ export async function createRenderer3D({
   // ── Per-frame CPU state (allocated once: zero-GC render loop)
   const uboF32 = new Float32Array(SCENE_UBO_FLOATS);
   const instF32 = new Float32Array(MAX_INSTANCES * INSTANCE_FLOATS);
+  const plateF32 = new Float32Array(PLATE_UBO_FLOATS);
+  const vfxF32 = new Float32Array(VFX_UBO_FLOATS);
+  const postF32 = new Float32Array(POST_UBO_FLOATS);
   const shadowVP = new Float32Array(16);
-  let shadowRoomId = null;
+  const submitList = [null];
+  let shadowRoomId = null, frameIndex = 0;
 
+  const roomById = new Map(priors.rooms.map((r) => [r.id, r]));
   const solidParams = graybox.solids.map((s) => {
     const m = MATERIAL_PALETTE[s.material] ?? MATERIAL_PALETTE.default;
     return { modelMat: new Float32Array(16), baseColor: m.baseColor, roughness: m.roughness, metallic: m.metallic, texMix: 0, styleId: m.styleId, emissive: ZERO3 };
@@ -866,19 +1548,33 @@ export async function createRenderer3D({
   const torches = priors.torches ?? [];
   if (torches.length > MAX_LIGHTS) console.warn(`[renderer_3d] ${torches.length} torches; only the first ${MAX_LIGHTS} emit light`);
   const lights = torches.slice(0, MAX_LIGHTS).map(() => ({ pos: ZERO3, radius: 0, color: ZERO3, intensity: 0 }));
-  const flameGlow = [0, 0, 0];
   const IRON = MATERIAL_PALETTE.iron_spikes;
   const torchParams = { modelMat: new Float32Array(16), baseColor: IRON.baseColor, roughness: IRON.roughness, metallic: IRON.metallic, emissive: ZERO3 };
-  const flameParams = { modelMat: new Float32Array(16), baseColor: [1.0, 0.62, 0.24], roughness: 1, metallic: 0, emissive: flameGlow };
-  const meshParams = { modelMat: new Float32Array(16), baseColor: ZERO3, roughness: 0.8, metallic: 0, texMix: 0, styleId: 0 };
+  const meshParams = { modelMat: new Float32Array(16), baseColor: ZERO3, roughness: 0.8, metallic: 0, texMix: 0, styleId: 0, plateMix: 0 };
   const dummyParts = [];
   const sceneParams = {
     ...LIGHTING, viewProj: null, lightVP: shadowVP, camPos: null, simTime: 0, keyDir: KEY_DIR,
     shadowTexelSize: 1 / shadowSize, lights,
   };
+  const princePos = [0, 0, 0];
+  const plateParams = {
+    viewProj: IDENTITY, eye: ZERO3, torchGain: 0, right: ZERO3, enabled: 0, up: ZERO3, dynShadow: PLATE.dynShadow,
+    fwd: ZERO3, microNormal: 0, roomMinX: 0, roomMaxX: 0, xFade: PLATE.xFade, princePos, contact: 0,
+    depthB: 0, depthTol: PLATE.depthTol, depthSlope: 0, depthValid: 0,
+  };
   const WHITE = [1, 1, 1];
 
-  // Draw list: { vb, ib, firstIndex, indexCount, firstInstance, instanceCount, cast, bg }.
+  // Dust box spans every room (motes are world-locked, so all rooms are populated in free_orbit).
+  let dustMinX = Infinity, dustMaxX = -Infinity;
+  for (const r of priors.rooms) { dustMinX = Math.min(dustMinX, r.bounds.min[0]); dustMaxX = Math.max(dustMaxX, r.bounds.max[0]); }
+  vfxF32.set([dustMinX + DUST_BOX.inset, DUST_BOX.minY, DUST_BOX.minZ, DUST_MOTES], 16);
+  vfxF32.set([dustMaxX - DUST_BOX.inset, DUST_BOX.maxY, DUST_BOX.maxZ, 0], 20);
+
+  // Main-pass clear: the display-referred clear colour mapped back through the composite's tone curve.
+  const exposure = LIGHTING.exposure;
+  const clearLin = (c) => invAcesFilm(srgbToLinear(c)) / exposure;
+
+  // Draw list: { vb, ib, firstIndex, indexCount, firstInstance, instanceCount, flags, bg }.
   const draws = [];
   let drawCount = 0, instanceCount = 0, drawCalls = 0, overflowWarned = false;
   function allocSlots(n) {
@@ -889,30 +1585,43 @@ export async function createRenderer3D({
     instanceCount += n;
     return instanceCount - n;
   }
-  function pushDraw(mesh, firstIndex, indexCount, firstInstance, instanceCountN, cast, bg) {
+  function pushDraw(mesh, firstIndex, indexCount, firstInstance, instanceCountN, flags, bg) {
     if (drawCount === draws.length) draws.push({});
     const d = draws[drawCount++];
     d.vb = mesh.vb; d.ib = mesh.ib; d.firstIndex = firstIndex; d.indexCount = indexCount;
-    d.firstInstance = firstInstance; d.instanceCount = instanceCountN; d.cast = cast; d.bg = bg;
+    d.firstInstance = firstInstance; d.instanceCount = instanceCountN; d.flags = flags; d.bg = bg;
   }
 
   let roomMeshes = [];
   let grayboxVisible = true;
   let character = null, characterSkinBG = defaultSkinBG;
-  let width = 0, height = 0, depthTex = null, msaaTex = null, depthView = null, msaaView = null;
 
-  const colorAttachment = {
-    view: null, resolveTarget: undefined, loadOp: 'clear', storeOp: msaa > 1 ? 'discard' : 'store',
-    clearValue: { r: clearColor[0], g: clearColor[1], b: clearColor[2], a: clearColor[3] ?? 1 },
-  };
+  // Room plates: roomId → { bg, torchGain, proj, micro, depthB, texelAngle }. Textures are owned here.
+  let plates = new Map(), plateTextures = [], plateGen = 0;
+  let plateDepthTex = null, plateDepthRoomId = null;
+
+  const hdrClear = { r: clearLin(clearColor[0]), g: clearLin(clearColor[1]), b: clearLin(clearColor[2]), a: 1 };
+  const colorAttachment = { view: null, resolveTarget: undefined, loadOp: 'clear', storeOp: msaa > 1 ? 'discard' : 'store', clearValue: hdrClear };
   const mainPassDesc = {
     colorAttachments: [colorAttachment],
     depthStencilAttachment: { view: null, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
   };
-  const shadowPassDesc = {
-    colorAttachments: [],
-    depthStencilAttachment: { view: shadowView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
-  };
+  const depthPass = (view) => ({
+    colorAttachments: [], depthStencilAttachment: { view, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+  });
+  const shadowPassDesc = depthPass(shadowView);
+  const dynShadowPassDesc = depthPass(dynShadowView);
+  const plateDepthPassDesc = depthPass(null);
+  const screenPass = () => ({ colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+  const brightPassDesc = screenPass(), blurHPassDesc = screenPass(), blurVPassDesc = screenPass(), compositePassDesc = screenPass();
+
+  // ── Screen-sized targets & post bind groups: created ONLY here (never in render()).
+  let width = 0, height = 0, halfW = 1, halfH = 1;
+  let depthTex = null, hdrMsaaTex = null, hdrTex = null, bloomTexA = null, bloomTexB = null;
+  let brightBG = null, blurHBG = null, blurVBG = null, compositeBG = null;
+  const postBG = (view) => device.createBindGroup({ layout: postBGL, entries: [
+    { binding: 0, resource: { buffer: postUBO } }, { binding: 1, resource: view }, { binding: 2, resource: clampSampler },
+  ] });
 
   function resize(w, h) {
     if (destroyed) return;
@@ -923,23 +1632,42 @@ export async function createRenderer3D({
     if (canvas.height !== h) canvas.height = h;
     if (w === width && h === height && depthTex) return;
     width = w; height = h;
-    depthTex?.destroy(); msaaTex?.destroy();
+    halfW = Math.max(1, w >> 1); halfH = Math.max(1, h >> 1);
+    for (const t of [depthTex, hdrMsaaTex, hdrTex, bloomTexA, bloomTexB]) t?.destroy();
+    const target = (size, sampleCount = 1) => device.createTexture({
+      size, format: HDR_FORMAT, sampleCount, usage: TU.RENDER_ATTACHMENT | (sampleCount > 1 ? 0 : TU.TEXTURE_BINDING),
+    });
     depthTex = device.createTexture({ size: [w, h], format: 'depth24plus', sampleCount: msaa, usage: TU.RENDER_ATTACHMENT });
-    depthView = depthTex.createView();
-    msaaTex = msaa > 1 ? device.createTexture({ size: [w, h], format, sampleCount: msaa, usage: TU.RENDER_ATTACHMENT }) : null;
-    msaaView = msaaTex?.createView() ?? null;
-    mainPassDesc.depthStencilAttachment.view = depthView;
+    hdrMsaaTex = msaa > 1 ? target([w, h], msaa) : null;
+    hdrTex = target([w, h]);
+    bloomTexA = target([halfW, halfH]);
+    bloomTexB = target([halfW, halfH]);
+    const hdrView = hdrTex.createView(), bloomA = bloomTexA.createView(), bloomB = bloomTexB.createView();
+    mainPassDesc.depthStencilAttachment.view = depthTex.createView();
+    colorAttachment.view = msaa > 1 ? hdrMsaaTex.createView() : hdrView;
+    colorAttachment.resolveTarget = msaa > 1 ? hdrView : undefined;
+    brightPassDesc.colorAttachments[0].view = bloomA;   // hdr → A (half res)
+    blurHPassDesc.colorAttachments[0].view = bloomB;    // A → B
+    blurVPassDesc.colorAttachments[0].view = bloomA;    // B → A
+    brightBG = postBG(hdrView);
+    blurHBG = postBG(bloomA);
+    blurVBG = postBG(bloomB);
+    compositeBG = device.createBindGroup({ layout: compositeBGL, entries: [
+      { binding: 0, resource: { buffer: postUBO } }, { binding: 1, resource: hdrView },
+      { binding: 2, resource: clampSampler }, { binding: 3, resource: bloomA },
+    ] });
   }
   resize(canvas.width, canvas.height);
 
-  function drawList(pass, castOnly) {
+  // mask 0: main pass (all draws, material bind groups); otherwise depth-only draws carrying `mask`.
+  function drawList(pass, mask) {
     let vb = null, ib = null, bg = null;
     for (let i = 0; i < drawCount; i++) {
       const d = draws[i];
-      if (castOnly && !d.cast) continue;
+      if (mask && !(d.flags & mask)) continue;
       if (d.vb !== vb) { vb = d.vb; pass.setVertexBuffer(0, vb); }
       if (d.ib !== ib) { ib = d.ib; pass.setIndexBuffer(ib, 'uint32'); }
-      if (!castOnly && d.bg !== bg) { bg = d.bg; pass.setBindGroup(1, bg); }
+      if (!mask && d.bg !== bg) { bg = d.bg; pass.setBindGroup(1, bg); }
       pass.drawIndexed(d.indexCount, d.instanceCount, d.firstIndex, 0, d.firstInstance);
       drawCalls++;
     }
@@ -954,6 +1682,58 @@ export async function createRenderer3D({
     drawCalls++;
   }
 
+  function fullscreen(enc, desc, pipe, bg) {
+    const p = enc.beginRenderPass(desc);
+    p.setPipeline(pipe);
+    p.setBindGroup(0, bg);
+    p.draw(3);
+    p.end();
+    drawCalls++;
+  }
+
+  function packFramePlate(plate, room, roomId, playerPose, simTime) {
+    const pp = plateParams;
+    if (plate) {
+      pp.viewProj = plate.proj.viewProj; pp.eye = plate.proj.eye; pp.right = plate.proj.right; pp.up = plate.proj.up; pp.fwd = plate.proj.fwd;
+      pp.enabled = 1;
+      pp.torchGain = plate.torchGain * computeRoomFlicker(torches, roomId, simTime);
+      pp.microNormal = plate.micro;
+      pp.depthB = plate.depthB;
+      pp.depthSlope = PLATE.depthTexels * plate.texelAngle;
+      pp.depthValid = 1;
+    } else {
+      pp.viewProj = IDENTITY; pp.eye = ZERO3; pp.right = ZERO3; pp.up = ZERO3; pp.fwd = ZERO3;
+      pp.enabled = 0; pp.torchGain = 0; pp.microNormal = 0; pp.depthB = 0; pp.depthSlope = 0; pp.depthValid = 0;
+    }
+    pp.roomMinX = room.bounds.min[0] - PLATE.xPad;
+    pp.roomMaxX = room.bounds.max[0] + PLATE.xPad;
+    if (playerPose) {
+      princePos[0] = playerPose.x; princePos[1] = playerPose.y ?? 0; princePos[2] = playerPose.z;
+      pp.contact = PLATE.contact;
+    } else {
+      pp.contact = 0;
+    }
+    packPlateUBO(plateF32, pp);
+  }
+
+  function packFrameVfx(view, simTime) {
+    const t = simTime % VFX_TIME_WRAP;
+    if (view) {
+      vfxF32[0] = view[0]; vfxF32[1] = view[4]; vfxF32[2] = view[8];     // camera right (view row 0)
+      vfxF32[4] = view[1]; vfxF32[5] = view[5]; vfxF32[6] = view[9];     // camera up (view row 1)
+    } else {
+      vfxF32[0] = 1; vfxF32[1] = 0; vfxF32[2] = 0; vfxF32[4] = 0; vfxF32[5] = 0; vfxF32[6] = 1;
+    }
+    vfxF32[3] = lights.length; vfxF32[7] = t;
+    for (let i = 0; i < MAX_LIGHTS; i++) vfxF32[8 + i] = i < lights.length ? torchFlicker(i, simTime) : 1;
+  }
+
+  function packFramePost() {
+    postF32[0] = 1 / halfW; postF32[1] = 1 / halfH; postF32[2] = POST.bloomSpread * Math.max(1, height / 1080); postF32[3] = frameIndex;
+    postF32[4] = exposure; postF32[5] = POST.bloomStrength; postF32[6] = POST.grainStrength; postF32[7] = POST.vignetteStrength;
+    postF32[8] = 1 / width; postF32[9] = 1 / height; postF32[10] = POST.bloomThreshold; postF32[11] = POST.bloomKnee;
+  }
+
   function render({ cameraState, playerPose = null, dynamicSolids = null, skinMatrices = null, simTime = 0 } = {}) {
     if (destroyed) return;
     if (!cameraState) throw new Error('renderer_3d: render() requires cameraState');
@@ -964,11 +1744,12 @@ export async function createRenderer3D({
     const hideCutaway = cameraState.cutawayFrontWall === true;
 
     const roomId = cameraState.roomId ?? playerPose?.roomId ?? priors.spawn.roomId;
+    const room = roomById.get(roomId) ?? priors.rooms[0];
     if (roomId !== shadowRoomId) {
-      const room = priors.rooms.find((r) => r.id === roomId) ?? priors.rooms[0];
       computeRoomShadowVP(room.bounds, KEY_DIR, shadowVP);
       shadowRoomId = roomId;
     }
+    const plate = plates.get(roomId) ?? null;
 
     drawCount = 0; instanceCount = 0; drawCalls = 0;
 
@@ -983,11 +1764,11 @@ export async function createRenderer3D({
         const p = solidParams[i];
         setTranslation(p.modelMat, ov?.dx || 0, ov?.dy || 0, ov?.dz || 0);
         packInstance(instF32, slot, p);
-        pushDraw(grayMesh, s.firstIndex, s.indexCount, slot, 1, !s.cutaway, defaultMatBG);
+        pushDraw(grayMesh, s.firstIndex, s.indexCount, slot, 1, s.cutaway ? 0 : CAST, defaultMatBG);
       }
     }
 
-    // Loaded .hmesh room meshes (optionally riding a dynamic solid's offset).
+    // Loaded .hmesh room meshes (optionally riding a dynamic solid's offset). Static entries may show the plate.
     for (let i = 0; i < roomMeshes.length; i++) {
       const e = roomMeshes[i];
       const ov = e.solidId ? dynamicSolids?.[e.solidId] : null;
@@ -999,34 +1780,26 @@ export async function createRenderer3D({
       meshParams.modelMat[12] += ov?.dx || 0; meshParams.modelMat[13] += ov?.dy || 0; meshParams.modelMat[14] += ov?.dz || 0;
       meshParams.baseColor = textured ? WHITE : m.baseColor;
       meshParams.roughness = m.roughness; meshParams.metallic = m.metallic; meshParams.texMix = textured ? 1 : 0;
+      meshParams.plateMix = e.plateReceiver ? 1 : 0;
       packInstance(instF32, slot, meshParams);
-      pushDraw(e.mesh, 0, e.mesh.nIdx, slot, 1, !e.cutaway, e.materialBG ?? defaultMatBG);
+      pushDraw(e.mesh, 0, e.mesh.nIdx, slot, 1, e.cutaway ? 0 : e.plateReceiver ? CAST | PLATE_RX : CAST | DYN, e.materialBG ?? defaultMatBG);
     }
+    meshParams.plateMix = 0;
 
-    // Torches: point lights + iron sconce (casts) + flickering emissive flame (no shadow).
+    // Torches: flickering point lights; box sconces only for the graybox (Blender art ships its own).
     for (let i = 0; i < lights.length; i++) {
       const t = torches[i], L = lights[i];
       L.pos = t.pos; L.radius = t.radius; L.color = t.color; L.intensity = t.intensity * torchFlicker(i, simTime);
     }
     const nT = torches.length;
-    const sconce0 = nT ? allocSlots(nT) : -1;
+    const sconce0 = grayboxVisible && nT ? allocSlots(nT) : -1;
     if (sconce0 >= 0) {
       for (let i = 0; i < nT; i++) {
         const p = torches[i].pos;
         boxMatrix(torchParams.modelMat, p[0], p[1] + 0.13, p[2] - 0.16, 0.10, 0.36, 0.12);
         packInstance(instF32, sconce0 + i, torchParams);
       }
-      pushDraw(boxMesh, 0, BOX_INDICES, sconce0, nT, true, defaultMatBG);
-    }
-    const flame0 = nT ? allocSlots(nT) : -1;
-    if (flame0 >= 0) {
-      for (let i = 0; i < nT; i++) {
-        const t = torches[i], p = t.pos, fl = torchFlicker(i, simTime);
-        boxMatrix(flameParams.modelMat, p[0], p[1], p[2], 0.12, 0.12, 0.22 * fl);
-        for (let c = 0; c < 3; c++) flameGlow[c] = t.color[c] * TORCH_FLAME_GLOW * fl;
-        packInstance(instF32, flame0 + i, flameParams);
-      }
-      pushDraw(boxMesh, 0, BOX_INDICES, flame0, nT, false, defaultMatBG);
+      pushDraw(boxMesh, 0, BOX_INDICES, sconce0, nT, CAST, defaultMatBG);
     }
 
     // Player: skinned .hskin when both mesh and palette are present, else the articulated dummy.
@@ -1045,9 +1818,9 @@ export async function createRenderer3D({
       const p0 = allocSlots(parts.length);
       if (p0 >= 0) {
         for (let i = 0; i < parts.length; i++) packInstance(instF32, p0 + i, parts[i]);
-        pushDraw(boxMesh, 0, BOX_INDICES, p0, DUMMY_BODY_PARTS, true, defaultMatBG);
+        pushDraw(boxMesh, 0, BOX_INDICES, p0, DUMMY_BODY_PARTS, CAST | DYN, defaultMatBG);
         const nMarkers = parts.length - DUMMY_BODY_PARTS;
-        if (nMarkers > 0) pushDraw(boxMesh, 0, BOX_INDICES, p0 + DUMMY_BODY_PARTS, nMarkers, false, defaultMatBG);
+        if (nMarkers > 0) pushDraw(boxMesh, 0, BOX_INDICES, p0 + DUMMY_BODY_PARTS, nMarkers, 0, defaultMatBG);
       }
     }
 
@@ -1055,27 +1828,68 @@ export async function createRenderer3D({
     sceneParams.camPos = cameraState.eye;
     sceneParams.simTime = simTime;
     packSceneUBO(uboF32, sceneParams);
+    packFramePlate(plate, room, roomId, playerPose, simTime);
+    packFrameVfx(cameraState.view, simTime);
+    packFramePost();
+    frameIndex = (frameIndex + 1) % 65536;
     device.queue.writeBuffer(sceneUBO, 0, uboF32);
+    device.queue.writeBuffer(plateUBO, 0, plateF32);
+    device.queue.writeBuffer(vfxUBO, 0, vfxF32);
+    device.queue.writeBuffer(postUBO, 0, postF32);
     if (instanceCount > 0) device.queue.writeBuffer(instanceBuf, 0, instF32, 0, instanceCount * INSTANCE_FLOATS);
 
     const enc = device.createCommandEncoder();
     const sp = enc.beginRenderPass(shadowPassDesc);
     sp.setPipeline(staticShadowPipe);
     sp.setBindGroup(0, shadowSceneBG);
-    drawList(sp, true);
+    drawList(sp, CAST);
     if (charSlot >= 0) drawCharacter(sp, skinShadowPipe, charSlot);
     sp.end();
 
-    const swap = context.getCurrentTexture().createView();
-    colorAttachment.view = msaa > 1 ? msaaView : swap;
-    colorAttachment.resolveTarget = msaa > 1 ? swap : undefined;
+    if (plate) {
+      // Dynamic-only key shadow, so the plate's baked static shadows are never darkened twice.
+      const dp = enc.beginRenderPass(dynShadowPassDesc);
+      dp.setPipeline(staticShadowPipe);
+      dp.setBindGroup(0, shadowSceneBG);
+      drawList(dp, DYN);
+      if (charSlot >= 0) drawCharacter(dp, skinShadowPipe, charSlot);
+      dp.end();
+      // Static depth from the plate camera: static geometry never moves, so only on room / asset change.
+      if (plateDepthRoomId !== roomId) {
+        const pd = enc.beginRenderPass(plateDepthPassDesc);
+        pd.setPipeline(plateDepthPipe);
+        pd.setBindGroup(0, plateDepthBG);
+        drawList(pd, PLATE_RX);
+        pd.end();
+        plateDepthRoomId = roomId;
+      }
+    }
+
     const mp = enc.beginRenderPass(mainPassDesc);
     mp.setPipeline(staticMainPipe);
     mp.setBindGroup(0, mainSceneBG);
-    drawList(mp, false);
+    mp.setBindGroup(2, plate ? plate.bg : defaultPlateBG);
+    drawList(mp, 0);
     if (charSlot >= 0) drawCharacter(mp, skinMainPipe, charSlot);
+    if (lights.length > 0) {
+      mp.setBindGroup(0, vfxBG);
+      mp.setPipeline(smokePipe); mp.draw(6, lights.length * SMOKE_PER_TORCH);
+      mp.setPipeline(firePipe); mp.draw(6, lights.length * FIRE_PER_TORCH);
+      drawCalls += 2;
+    }
+    mp.setBindGroup(0, vfxBG);
+    mp.setPipeline(dustPipe); mp.draw(6, DUST_MOTES);
+    drawCalls++;
     mp.end();
-    device.queue.submit([enc.finish()]);
+
+    fullscreen(enc, brightPassDesc, brightPipe, brightBG);
+    fullscreen(enc, blurHPassDesc, blurHPipe, blurHBG);
+    fullscreen(enc, blurVPassDesc, blurVPipe, blurVBG);
+    compositePassDesc.colorAttachments[0].view = context.getCurrentTexture().createView();
+    fullscreen(enc, compositePassDesc, compositePipe, compositeBG);
+    submitList[0] = enc.finish();
+    device.queue.submit(submitList);
+    submitList[0] = null;
   }
 
   async function fetchBuffer(url) {
@@ -1107,6 +1921,51 @@ export async function createRenderer3D({
     return tex.createView();
   }
 
+  // Plate images keep their exact encoded bytes (no colour-space conversion / premultiply).
+  async function decodePlateImage(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  }
+
+  // Loads one room's (base, torch, nrm) bitmaps. A missing base skips the room; a missing torch or
+  // normal layer falls back to black / flat. Returns { d, base, torch, nrm } bitmaps or null.
+  async function decodeRoomPlate(d) {
+    const [base, torch, nrm] = await Promise.allSettled([
+      decodePlateImage(d.baseUrl),
+      d.torchUrl ? decodePlateImage(d.torchUrl) : Promise.resolve(null),
+      d.normalUrl ? decodePlateImage(d.normalUrl) : Promise.resolve(null),
+    ]);
+    const ok = (r, what) => {
+      if (r.status === 'fulfilled') return r.value;
+      console.warn(`[renderer_3d] plate ${d.roomId} ${what} unavailable (${r.reason?.message ?? r.reason})`);
+      return null;
+    };
+    const out = { d, base: ok(base, 'base'), torch: ok(torch, 'torch'), nrm: ok(nrm, 'normal') };
+    if (!out.base) { out.torch?.close?.(); out.nrm?.close?.(); return null; }
+    return out;
+  }
+
+  function closeBitmaps(list) {
+    for (const r of list) { r?.base?.close?.(); r?.torch?.close?.(); r?.nrm?.close?.(); }
+  }
+
+  function uploadBitmap(bmp, texFormat, owned) {
+    const tex = device.createTexture({
+      size: [bmp.width, bmp.height], format: texFormat, usage: TU.TEXTURE_BINDING | TU.COPY_DST | TU.RENDER_ATTACHMENT,
+    });
+    device.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex }, [bmp.width, bmp.height]);
+    bmp.close?.();
+    owned.push(tex);
+    return tex.createView();
+  }
+
+  function dropPlates() {
+    for (const t of plateTextures) t.destroy();
+    plateDepthTex?.destroy();
+    plates = new Map(); plateTextures = []; plateDepthTex = null; plateDepthRoomId = null;
+  }
+
   return {
     device,
     format,
@@ -1134,16 +1993,80 @@ export async function createRenderer3D({
       return makeMaterialBG({ alb, nrm, orm });
     },
 
-    // entries: [{ mesh, materialBG?, roomId?, cutaway?, solidId?, modelMat? }]; null reverts to graybox.
+    // entries: [{ mesh, materialBG?, roomId?, cutaway?, dynamic?, solidId?, modelMat? }]; null reverts to graybox.
+    // Static entries (not cutaway / dynamic / riding a solid) receive the active room's plate.
     setRoomMeshes(entries) {
-      if (!entries) { roomMeshes = []; grayboxVisible = true; return; }
+      if (!entries) { roomMeshes = []; grayboxVisible = true; plateDepthRoomId = null; return; }
       for (const e of entries) {
         if (!e?.mesh?.vb || !e.mesh.ib) throw new Error('renderer_3d: setRoomMeshes entry needs a loaded mesh');
         // Static pipelines cull CCW back faces; a reflection would flip winding, so bake mirroring into the asset.
         if (e.modelMat && !(mat3Det(e.modelMat) >= 0)) throw new Error('renderer_3d: setRoomMeshes modelMat must not mirror (det < 0); bake reflections into the asset');
       }
       // Snapshot entries + matrices so later caller mutations (or a rejected resubmission) can't alter the draw.
-      roomMeshes = entries.map((e) => ({ ...e, modelMat: e.modelMat ? Float32Array.from(e.modelMat) : null }));
+      roomMeshes = entries.map((e) => ({
+        ...e, modelMat: e.modelMat ? Float32Array.from(e.modelMat) : null,
+        plateReceiver: !e.cutaway && !e.dynamic && !e.solidId,
+      }));
+      plateDepthRoomId = null;
+    },
+
+    /**
+     * Uploads every room's camera-projected plate up front (V2): plates = null clears them, else an
+     * array (or roomId-keyed object) of { roomId, baseUrl, torchUrl?, normalUrl?, torchGain = 1,
+     * viewProj?, eye | pos, target, fovDeg, aspect = 16/9, near = 0.1, far = 120 } — see platesFromManifest().
+     * All textures, the plate depth target and one bind group per room are created here, so a room
+     * switch in render() is a bind-group swap. Resolves to the number of rooms with a plate (0 when a
+     * newer call superseded this one); rejects if the renderer is destroyed meanwhile.
+     */
+    async setRoomPlates(list) {
+      if (destroyed) throw new Error('renderer_3d: destroyed');
+      const gen = ++plateGen;
+      if (!list) { dropPlates(); return 0; }
+      const descs = Array.isArray(list) ? list : Object.values(list);
+      for (const d of descs) {
+        if (!d || !roomById.has(d.roomId)) throw new Error(`renderer_3d: setRoomPlates unknown room '${d?.roomId}'`);
+        if (!d.baseUrl) throw new Error(`renderer_3d: setRoomPlates room '${d.roomId}' needs baseUrl`);
+      }
+      const decoded = await untilTeardown(Promise.all(descs.map(decodeRoomPlate))).catch((err) => {
+        throw destroyed ? new Error('renderer_3d: destroyed') : err;
+      });
+      if (destroyed || gen !== plateGen) {
+        closeBitmaps(decoded);
+        if (destroyed) throw new Error('renderer_3d: destroyed');
+        return 0;
+      }
+      const owned = [], next = new Map();
+      const maxDim = device.limits.maxTextureDimension2D;
+      let depthW = 1, depthH = 1;
+      for (const r of decoded) if (r) { depthW = Math.max(depthW, r.base.width); depthH = Math.max(depthH, r.base.height); }
+      const newDepthTex = depthTarget([Math.min(depthW, maxDim), Math.min(depthH, maxDim)]);
+      const depthView = newDepthTex.createView();
+      for (const r of decoded) {
+        if (!r) continue;
+        const { d } = r;
+        const ref = roomById.get(d.roomId).camera2d;   // missing camera fields fall back to the priors camera
+        const cam = { eye: d.eye ?? d.pos ?? ref.pos, target: d.target ?? ref.target, fovDeg: d.fovDeg ?? ref.fovDeg };
+        const near = d.near ?? 0.1, far = d.far ?? 120.0;
+        const proj = computePlateProjection(cam, d.aspect ?? PLATE_DEFAULT_ASPECT, near, far);
+        if (d.viewProj) proj.viewProj = Float32Array.from(d.viewProj);   // V1's calibrated matrix, verbatim
+        const bg = makePlateBG(
+          uploadBitmap(r.base, 'rgba8unorm-srgb', owned),
+          r.torch ? uploadBitmap(r.torch, 'rgba8unorm-srgb', owned) : fallback.black,
+          r.nrm ? uploadBitmap(r.nrm, 'rgba8unorm', owned) : fallback.nrm,
+          depthView,
+        );
+        next.set(d.roomId, {
+          bg, proj,
+          torchGain: Number.isFinite(d.torchGain) && d.torchGain >= 0 ? d.torchGain : 1.0,
+          micro: r.nrm ? PLATE.microNormal : 0,
+          depthB: (near * far) / (far - near),
+          texelAngle: (2 * Math.tan((cam.fovDeg * DEG) / 2)) / Math.min(depthH, maxDim),
+        });
+      }
+      dropPlates();
+      plates = next; plateTextures = owned; plateDepthTex = newDepthTex;
+      plateDepthPassDesc.depthStencilAttachment.view = depthView;
+      return next.size;
     },
 
     // hskin from loadHSkin; materialBG from loadPBRMaterial. null reverts to the articulated dummy.
@@ -1159,7 +2082,10 @@ export async function createRenderer3D({
     setGrayboxVisible(visible) { grayboxVisible = !!visible; },
 
     getStats() {
-      return { drawCalls, instanceCount, msaa, width, height, mode: roomMeshes.length > 0 ? 'hmesh' : 'graybox' };
+      return {
+        drawCalls, instanceCount, msaa, width, height, mode: roomMeshes.length > 0 ? 'hmesh' : 'graybox',
+        platesLoaded: plates.size, plateActive: plates.has(shadowRoomId),
+      };
     },
   };
 }
