@@ -127,6 +127,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
   let grounded = true, crouching = false;
   let fallStartZ = 0, regrabTimer = 0, stepLeft = 0, footTimer = 0;
   let jumpCutDone = false;                    // the current standing jump was already trimmed
+  let footPin = 1, footPinFrom = 1;           // shown FEET_PINNED IK weight; its value when the state began
   let ledge = null, ledgeX = 0, ledgeZ = 0;   // held ledge + effective lip point
   let hangX = 0, hangZ = 0, topX = 0, topZ = 0, fromX = 0, fromZ = 0;
   // Per-step context (set at the top of step()).
@@ -156,6 +157,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
   }
 
   function setState(next) {
+    footPinFrom = footPin;
     prevState = state;
     state = next;
     stateTime = 0;
@@ -189,6 +191,16 @@ export function createPlayerSim(priors, configOverrides = {}) {
     grounded = false;
     jumpCutDone = false;
     events.push('jump');
+  }
+
+  // Jump out of carried momentum (landing, coyote): fast enough and not steered against, it is a running
+  // jump along the signed velocity, so air steering that reversed vx never launches back the stale way;
+  // otherwise a standing jump toward the held direction.
+  function jumpFromMomentum() {
+    const dir = Math.sign(vx);
+    if (Math.abs(vx) >= runJumpMinSpeed && moveDir !== -dir) { facing = dir; startJump(true); return; }
+    if (moveDir) facing = moveDir;
+    startJump(false);
   }
 
   function startFall() {
@@ -408,7 +420,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
 
   function thinkLandSoft() {
     if (stateTime >= cfg.landSoftCancelTime - TIME_EPS) {
-      if (consumeJump()) { startJump(Math.abs(vx) >= runJumpMinSpeed); return; }
+      if (consumeJump()) { jumpFromMomentum(); return; }
       if (down) { duck(); return; }
       if (moveDir && !careful && !blocked(moveDir)) { steerRun(moveDir); return; }
     }
@@ -420,7 +432,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
   // exact take-off velocity startJump set.
   function thinkAir() {
     if (state === S.FALL && coyote.isAvailable() && consumeJump()) {
-      startJump(Math.abs(vx) >= runJumpMinSpeed);
+      jumpFromMomentum();
       return;
     }
     if (state === S.LEDGE_DROP && done(cfg.ledgeDropDuration)) setState(S.FALL);
@@ -596,6 +608,20 @@ export function createPlayerSim(priors, configOverrides = {}) {
     }
   }
 
+  // Foot pins are continuous: each state eases the shown weight from its value when the state began
+  // toward the state's goal (1 pinned, 0 free) with the pose cross-fade, so nothing snaps on tick 1. A
+  // partial-weight IK slerp between far-apart leg poses sweeps the boots through the floor, so the weight
+  // spends little of the fade in between: pins ease in quadratically (the cross-fade first carries a
+  // stride's feet near their marks) and release cubically (the legs leave the marks within a few ticks).
+  // A landing pins at once: the soles touch down where they are.
+  function updateFootPin(blendAlpha) {
+    const goal = FEET_PINNED.has(state) ? 1 : 0;
+    if (goal && AIRBORNE.has(prevState)) return (footPin = 1);
+    const r = 1 - blendAlpha;
+    const s = goal > footPinFrom ? blendAlpha * blendAlpha : 1 - r * r * r;
+    return (footPin = footPinFrom + (goal - footPinFrom) * s);
+  }
+
   function writePose() {
     pose.x = x; pose.z = z; pose.facing = facing; pose.vx = vx; pose.vz = vz;
     pose.state = state; pose.stateTime = stateTime; pose.prevState = prevState;
@@ -608,7 +634,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
     const hx = ledge ? ledgeX : x, hz = ledge ? ledgeZ : z;
     setIk(t.lHand, hx, y + HAND_SPREAD * facing, hz, hand);
     setIk(t.rHand, hx, y - HAND_SPREAD * facing, hz, hand);
-    const foot = FEET_PINNED.has(state) ? 1 : 0;
+    const foot = updateFootPin(pose.blendAlpha);
     setIk(t.lFoot, x + FOOT_FORWARD * facing, y + FOOT_SPREAD * facing, z, foot);
     setIk(t.rFoot, x - FOOT_FORWARD * facing, y - FOOT_SPREAD * facing, z, foot);
     return pose;
@@ -661,7 +687,7 @@ export function createPlayerSim(priors, configOverrides = {}) {
   function reset(spawn = priors.spawn) {
     x = spawn.x; z = spawn.z; facing = spawn.facing === -1 ? -1 : 1;
     vx = 0; vz = 0;
-    state = S.IDLE; prevState = S.IDLE; stateTime = 0;
+    state = S.IDLE; prevState = S.IDLE; stateTime = 0; footPin = 1; footPinFrom = 1;
     grounded = true; crouching = false;
     fallStartZ = z; regrabTimer = 0; stepLeft = 0; footTimer = 0;
     jumpCutDone = false;

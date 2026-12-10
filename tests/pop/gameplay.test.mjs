@@ -14,6 +14,7 @@ import { createGameLoop, createInputRecorder, createInputReplayer } from '../../
 import { createInputManager } from '../../web/engine/input.js';
 import { createRoomSim } from '../../web/games/pop/room_sim.js';
 import { createPlayerSim, PLAYER_STATES, PLAYER_CONFIG } from '../../web/games/pop/player_sim.js';
+import { createAnimGraph, createHumanoidSkeleton, createProceduralPopClips, HUMANOID_IK_CHAINS } from '../../web/engine/anim_graph.js';
 
 const PRIORS_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/scene_priors.json', import.meta.url));
 const PRIORS_JSON = readFileSync(PRIORS_PATH, 'utf8');
@@ -278,6 +279,45 @@ describe('Room 0 — room_01_entry', () => {
     assert.ok(minHand < 0.2, 'hand IK fades out during the mantle');
     w.tick(30);
     assert.equal(w.pose.state, 'IDLE', 'held up does not trigger a jump');
+  });
+
+  test('climb up and down: both wrists stay on the lip while hand IK is at full weight (live pose through the anim graph)', () => {
+    const skeleton = createHumanoidSkeleton();
+    const clips = createProceduralPopClips(skeleton);
+    const wrists = [['lHand', 'hand_l'], ['rHand', 'hand_r']].map(([k, b]) => [k, skeleton.bones.findIndex((x) => x.name === b) * 3]);
+    // Settles `w` (and a fresh graph's cross-fade) for 30 ticks, then holds `held` until `state` is over,
+    // checking every full-weight hand-IK tick; returns how many were checked.
+    function wristsOnLip(w, state, ...held) {
+      const graph = createAnimGraph({ skeleton, clips, ikChains: HUMANOID_IK_CHAINS });
+      const joints = graph.getWorldBonePositions();
+      for (let i = 0; i < 30; i++) graph.evaluate(w.tick());
+      w.hold(...held);
+      let fullWeight = 0;
+      for (let i = 0; i < 80 && (i === 0 || w.pose.state === state); i++) {
+        const p = w.tick();
+        graph.evaluate(p);
+        if (p.state !== state || p.ikTargets.lHand.weight < 1) continue;
+        for (const [k, j] of wrists) {
+          const t = p.ikTargets[k];
+          const gap = Math.hypot(joints[j] - t.x, joints[j + 1] - t.y, joints[j + 2] - t.z);
+          assert.ok(gap < 0.01, `${state} ${k} wrist ${(gap * 100).toFixed(1)} cm off the lip at t=${p.stateTime.toFixed(3)} s with hand IK at 1`);
+        }
+        fullWeight++;
+      }
+      return fullWeight;
+    }
+
+    const up = createWorld();
+    hangOnTerrace(up);
+    const upTicks = wristsOnLip(up, 'LEDGE_CLIMB_UP', 'up', 'right');
+    assert.ok(upTicks >= 20, `${upTicks} full-weight climb-up ticks checked`);
+    assert.equal(up.pose.z, top, 'mantled onto the terrace');
+
+    const down = createWorld({ spawn: { x: terrace.max[0] - 0.4, z: top, facing: 1 } });
+    const downTicks = wristsOnLip(down, 'CLIMB_DOWN', 'down', 'careful');
+    assert.ok(downTicks >= 12, `${downTicks} full-weight climb-down ticks checked`);
+    assert.equal(down.pose.state, 'LEDGE_HANG', 'lowered into the hang');
+    assert.equal(down.pose.ledgeId, lipR.id);
   });
 
   test('running off r0_terrace drops 2.0 m into LAND_SOFT and carries on into room_02_gate', () => {
@@ -777,6 +817,61 @@ describe('Responsive modern controls', () => {
     assert.equal(b.pose.state, 'LAND_SOFT');
     b.tick();
     assert.equal(b.pose.state, 'JUMP_RUNNING', 'buffered jump fires on the next tick');
+  });
+
+  // Regression (V3R·a1): LAND_SOFT launched a buffered jump along the stale facing, so a running jump
+  // air-steered back to the left (vx < 0, facing still +1) bounced off the floor to the right.
+  test('a buffered landing jump after air-steering back launches along the held direction, never the stale facing', () => {
+    const landingJump = (...held) => {
+      const w = createWorld();
+      w.hold('right');
+      w.until((p) => p.state === 'RUN_LOOP', 120, 'full run');
+      w.tap('jump', 'right');
+      assert.equal(w.pose.state, 'JUMP_RUNNING');
+      w.hold('left');
+      w.until((p) => p.vz < 0 && p.z < 0.25, 200, 'descending near the floor');
+      assert.ok(w.pose.vx < -C.runJumpMinSpeedFrac * C.runSpeed && w.pose.facing === 1, `air-steered back, facing kept: ${fmt(w.pose)}`);
+      w.tap('jump', ...held);
+      w.until((p) => p.grounded, 60, 'landing');
+      assert.equal(w.pose.state, 'LAND_SOFT');
+      w.tick();
+      return w.pose;
+    };
+    for (const held of [['left'], []]) {
+      const p = landingJump(...held);
+      assert.equal(p.state, 'JUMP_RUNNING', `holding [${held}]`);
+      assert.equal(p.facing, -1, `holding [${held}]: turned to the signed velocity`);
+      assert.equal(p.vx, -C.jumpRunVx, `holding [${held}]: launched left`);
+    }
+    const against = landingJump('right');
+    assert.equal(against.state, 'JUMP_STANDING', 'input against the momentum: a standing jump');
+    assert.ok(against.facing === 1 && against.vx === C.jumpStandVx, `toward the held direction: ${fmt(against)}`);
+  });
+
+  // Regression (V3R·a1): a crouch-walk stop pinned the feet at full weight on tick 1 of the pose fade.
+  test('a crouch-walk stop eases the foot pins in with the pose fade; a landing pins at once', () => {
+    const w = createWorld({ spawn: { x: lintel.min[0] - 0.6, z: 0, facing: 1 } });
+    w.hold('down', 'right');
+    w.until((p) => p.state === 'CROUCH_WALK' && p.blendAlpha === 1, 120, 'steady crouch-walk');
+    w.tick(20);
+    assert.equal(w.pose.ikTargets.lFoot.weight, 0, 'a stride is free FK');
+    w.hold('down');
+    let prev = 0;
+    do {
+      const { state, blendAlpha, ikTargets: { lFoot, rFoot } } = w.tick();
+      assert.equal(state, 'CROUCH');
+      close(lFoot.weight, blendAlpha * blendAlpha, 1e-12, 'pins ease in as blendAlpha²');
+      assert.equal(rFoot.weight, lFoot.weight);
+      assert.ok(lFoot.weight >= prev && lFoot.weight - prev < 0.25, `weight step ${prev} → ${lFoot.weight}`);
+      prev = lFoot.weight;
+    } while (w.pose.blendAlpha < 1);
+    assert.equal(prev, 1);
+
+    const h = createWorld({ spawn: { x: 3.0, z: 0, facing: 1 } });
+    h.tap('jump');
+    h.until((p) => p.grounded, 200, 'landing');
+    assert.equal(h.pose.state, 'LAND_SOFT');
+    assert.equal(h.pose.ikTargets.lFoot.weight, 1, 'soles pin on touchdown');
   });
 
   test('crouch: emerging from under the lintel runs straight on; jump stands up only where it fits', () => {

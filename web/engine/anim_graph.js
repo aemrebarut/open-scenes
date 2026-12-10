@@ -553,6 +553,17 @@ const CROUCH_A = {
   upperarm_l: [-1.45, 0.22, 0.10], forearm_l: -1.15, upperarm_r: [-1.30, -0.28, -0.10], forearm_r: -1.25,
 };
 const CROUCH_B = { ...CROUCH_A, ...planted(-0.20, -0.47, 0.74), chest: 0.30 };
+// CROUCH opens on a gathered key: thighs and knees each fold GATHER_FOLD further, which keeps every shin's
+// pitch (so the soles stay flat) and lifts the boots ~13 cm, easing back to CROUCH_A by 0.12 s. Out of a
+// stride, while player_sim's foot pins are still easing in, the cross-fade carries each boot over the
+// floor instead of through it; with the soles already pinned the IK re-plants the legs and the key is
+// invisible (it only moves thighs and shins, whose pinned pose depends on the hips and the marks alone).
+const GATHER_FOLD = 0.3;
+const CROUCH_GATHER = {
+  ...CROUCH_A,
+  thigh_l: CROUCH_A.thigh_l - GATHER_FOLD, shin_l: CROUCH_A.shin_l + GATHER_FOLD,
+  thigh_r: CROUCH_A.thigh_r - GATHER_FOLD, shin_r: CROUCH_A.shin_r + GATHER_FOLD,
+};
 
 // CROUCH_WALK: CRAWL.keys analytically grounded keys per cycle. Each boot's toe tip slides back
 // `stride` per half-cycle at constant speed (stride / half-cycle ≈ player_sim crouchWalkSpeed, so the
@@ -602,12 +613,19 @@ const HANG = {
   dx: 0.04, dz: -0.08, spine: -0.05, head: -0.3, thigh_l: -0.24, shin_l: 0.52, thigh_r: -0.12, shin_r: 0.40, foot: 0.4,
   upperarm: [-2.85, 0.15], forearm: -0.15,
 };
-// Climb-up (player_sim lifts the root to the lip by 55 %, then slides it on): press up with knees
-// tucked, plant the lead foot on the lip, rise into a planted low crouch.
-const PULL = {
-  dx: -0.02, dz: -0.40, hips: 0.35, spine: 0.45, chest: 0.2, neck: -0.35, head: -0.35,
-  thigh_l: -0.95 - 0.35, shin_l: 1.45, foot_l: 0.1, thigh_r: -0.55 - 0.35, shin_r: 1.6, foot_r: 0.4,   // thighs absorb hips
-  upperarm: [-0.5, 0.35], forearm: -0.5,
+// Climb-up (player_sim lifts the root to the lip by 55 % with the hands pinned there, then slides it on):
+// an upright chin-up with the legs hanging clear of the wall, a mantle press with the torso folded over
+// nearly straight arms and the knees tucked (the shoulders stay within arm's reach of the lip whenever
+// hand IK is at full weight), the lead foot planted on the lip, then a rise into a planted low crouch.
+// Climb-down plays the same keys in reverse.
+const CHIN_UP = {
+  dx: -0.04, dz: -0.30, hips: 0.10, spine: 0.10, chest: 0.05, neck: -0.2, head: -0.35,
+  thigh: -0.25, shin_l: 1.0, foot_l: 0.5, shin_r: 0.9, foot_r: 0.6, upperarm: [-2.2, 0.35], forearm: -1.2,
+};
+const PRESS = {
+  dx: -0.14, dz: -0.55, hips: 0.95, spine: 0.45, chest: 0.25, neck: -0.5, head: -0.5,
+  ...legs(groundedLeg(-0.14, -0.55, 0.95, -0.12, 0.12, 0.3), groundedLeg(-0.14, -0.55, 0.95, -0.15, 0.15, 0.6)),
+  upperarm: [-0.55, 0.30], forearm: -0.15,
 };
 const KNEE_UP = {
   dx: -0.04, dz: -0.47, hips: 0.55, spine: 0.45, chest: 0.25, neck: -0.45, head: -0.45,
@@ -702,7 +720,7 @@ export function createProceduralPopClips(skeleton) {
     RUN_LOOP: clip('RUN_LOOP', [...RUN_HALF, ...RUN_HALF.map(([t, p]) => [t + 0.24, mirrorPose(p)])], 0.48),
     RUN_TURN: clip('RUN_TURN', [[0, SKID], [0.05, { ...SKID, hips: [0, 0, -1.3] }], [0.10, { ...LAND_B, hips: [LAND_B.hips, 0, -Math.PI] }]]),
     RUN_STOP: clip('RUN_STOP', [[0, RUN_CONTACT], [0.09, SKID]]),
-    CROUCH: clip('CROUCH', [[0, CROUCH_A], [1.0, CROUCH_B]], 2.0),
+    CROUCH: clip('CROUCH', [[0, CROUCH_GATHER], [0.12, CROUCH_A], [1.0, CROUCH_B]], 2.0),
     CROUCH_WALK: clip('CROUCH_WALK', Array.from({ length: CRAWL.keys }, (_, i) => [i * CRAWL.duration / CRAWL.keys, crawlKey(i / CRAWL.keys)]), CRAWL.duration),
     JUMP_STANDING: clip('JUMP_STANDING', [[0, JUMP_TAKEOFF], [0.28, JUMP_TUCK], [0.68, JUMP_REACH]]),
     JUMP_RUNNING: clip('JUMP_RUNNING', [[0, RUN_CONTACT], [0.2, LEAP], [0.5, { ...LEAP, dz: 0 }], [0.74, JUMP_REACH]]),
@@ -711,9 +729,9 @@ export function createProceduralPopClips(skeleton) {
     LAND_HARD: clip('LAND_HARD', [[0, LAND_A], [0.06, LAND_DEEP], [0.15, LAND_DEEP], [0.22, LAND_B]]),
     LEDGE_GRAB: clip('LEDGE_GRAB', [[0, JUMP_REACH], [0.08, HANG]]),
     LEDGE_HANG: clip('LEDGE_HANG', [[0, HANG], [1.0, { ...HANG, spine: 0.03, thigh_l: -0.12, shin_l: 0.40, thigh_r: -0.24, shin_r: 0.52 }]], 2.0),
-    LEDGE_CLIMB_UP: clip('LEDGE_CLIMB_UP', [[0, HANG], [0.14, PULL], [0.25, KNEE_UP], [0.36, MANTLE]]),
+    LEDGE_CLIMB_UP: clip('LEDGE_CLIMB_UP', [[0, HANG], [0.09, CHIN_UP], [0.18, PRESS], [0.28, KNEE_UP], [0.36, MANTLE]]),
     LEDGE_DROP: clip('LEDGE_DROP', [[0, HANG], [0.08, { ...FALL_A, upperarm: [-2.5, 0.3] }]]),
-    CLIMB_DOWN: clip('CLIMB_DOWN', [[0, MANTLE], [0.13, PULL], [0.3, HANG]]),
+    CLIMB_DOWN: clip('CLIMB_DOWN', [[0, MANTLE], [0.08, KNEE_UP], [0.15, PRESS], [0.225, CHIN_UP], [0.3, HANG]]),
     DEAD: clip('DEAD', [[0, LAND_A], [0.5, SLUMP]]),
   };
 }

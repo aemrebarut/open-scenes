@@ -494,9 +494,21 @@ describe('5. procedural PoP clips', () => {
 
   // player_sim FEET_PINNED soles (FOOT_FORWARD 0.08, FOOT_SPREAD 0.10) for a character at the origin.
   const PINNED_SOLES = { lFoot: [0.08, 0.10, 0], rFoot: [-0.08, -0.10, 0] };
+  const pinnedSoles = (weight = 1) => ({ lFoot: target(PINNED_SOLES.lFoot, weight), rFoot: target(PINNED_SOLES.rFoot, weight) });
+  // Boot sole proxy rigid in the foot frame, fitted to the shipped prince.hskin boot: flat from heel to
+  // ball, toe tip sprung 2 cm. Its lowest point is the boot's floor clearance.
+  const BOOT_SOLE = [[-0.02, 0, -0.08], [0.11, 0, -0.08], [0.20, 0, -0.06]];
+  function soleClearance(m) {
+    let lo = Infinity;
+    for (const side of ['l', 'r']) {
+      const b = boneIndex.get(`foot_${side}`);
+      for (const o of BOOT_SOLE) lo = Math.min(lo, xform(m, b * 16, o.map((v, k) => REST_JOINTS[b * 3 + k] + v))[2]);
+    }
+    return lo;
+  }
 
   test('CROUCH is a grounded athletic squat: low hips, head down, knees forward, soles on the pinned marks', () => {
-    for (const t of [0, 0.5, 1.0]) {
+    for (const t of [0.12, 0.5, 1.0]) {               // planted from the end of the opening gather on
       const g = newGraph(), m = g.evaluate(pose('CROUCH', t));
       const hz = jointOf(g, 'hips')[2];
       assert.ok(hz >= 0.45 && hz <= 0.53, `CROUCH@${t} hips z ${hz}`);
@@ -512,15 +524,44 @@ describe('5. procedural PoP clips', () => {
     }
   });
 
-  test('no stand-up pop: stopping a crouch-walk (CROUCH_WALK → CROUCH) stays low through the fade', () => {
-    const ikTargets = { lFoot: target(PINNED_SOLES.lFoot), rFoot: target(PINNED_SOLES.rFoot) };
+  test('CROUCH opens on a gathered key: boots lifted and flat in FK, invisible once the soles are pinned', () => {
     const g = newGraph();
-    for (let k = 0; k <= 40; k++) g.evaluate(pose('CROUCH_WALK', k / 120));
-    for (let k = 1; k <= 24; k++) {                    // 0.2 s at 120 Hz; blendAlpha = stateTime / blendDuration
-      const t = k / 120;
-      g.evaluate(pose('CROUCH', t, { prevState: 'CROUCH_WALK', blendAlpha: Math.min(1, t / 0.07), ikTargets }));
-      assert.ok(jointOf(g, 'hips')[2] < 0.55, `tick ${k} hips z ${jointOf(g, 'hips')[2]}`);
-      assert.ok(jointOf(g, 'head')[2] < 0.90, `tick ${k} head z ${jointOf(g, 'head')[2]}`);
+    let m = g.evaluate(pose('CROUCH', 0));
+    for (const side of ['l', 'r']) assert.ok(jointOf(g, `foot_${side}`)[2] > 0.18, `FK gather lifts ankle_${side}`);
+    assert.ok(soleClearance(m) > 0.08, `FK gather sole clearance ${soleClearance(m)}`);
+    for (const t of [0, 0.03, 0.06, 0.09]) {
+      m = g.evaluate(pose('CROUCH', t, { ikTargets: pinnedSoles() }));
+      for (const key of ['lFoot', 'rFoot']) {
+        assert.ok(dist(effectorOf(m, key), PINNED_SOLES[key]) < 0.002, `pinned CROUCH@${t} ${key} off its mark`);
+      }
+      close(soleClearance(m), 0, 0.002, `pinned CROUCH@${t} soles flat on the floor`);
+    }
+  });
+
+  // Regression (V3R·a1): stopping a crouch-walk applied full foot IK on tick 1 of the fade, snapping the
+  // ankles 24–34 cm and driving a boot 15.7 cm through the floor. player_sim now eases the pins in as
+  // blendAlpha²; stop on every tick of a whole stride cycle (both halves) and follow the fade through.
+  test('no pop: stopping a crouch-walk on either half of the stride keeps the ankles continuous and the boots on the floor', () => {
+    const { duration } = clips.CROUCH_WALK, cycle = Math.round(duration * 120);
+    for (let stop = cycle; stop < 2 * cycle; stop++) {  // after one warm cycle, stop at each tick of the next
+      const g = newGraph();
+      let m, floor = Infinity;
+      for (let k = 0; k <= stop; k++) m = g.evaluate(pose('CROUCH_WALK', k / 120));
+      floor = Math.min(floor, soleClearance(m));
+      let ankles = [jointOf(g, 'foot_l'), jointOf(g, 'foot_r')];
+      for (let k = 1; k <= 24; k++) {                  // 0.2 s at 120 Hz; blendAlpha = stateTime / blendDuration
+        const t = k / 120, a = Math.min(1, t / 0.07);
+        m = g.evaluate(pose('CROUCH', t, { prevState: 'CROUCH_WALK', blendAlpha: a, ikTargets: pinnedSoles(a * a) }));
+        const at = `stop @${(stop / 120).toFixed(3)}s tick ${k}`;
+        assert.ok(jointOf(g, 'hips')[2] < 0.55, `${at} hips z ${jointOf(g, 'hips')[2]}`);
+        assert.ok(jointOf(g, 'head')[2] < 0.90, `${at} head z ${jointOf(g, 'head')[2]}`);
+        const next = [jointOf(g, 'foot_l'), jointOf(g, 'foot_r')];
+        for (const i of [0, 1]) assert.ok(dist(next[i], ankles[i]) < 0.08, `${at} ankle ${'lr'[i]} moved ${dist(next[i], ankles[i])} m`);
+        assert.ok(soleClearance(m) > -0.005, `${at} boot ${soleClearance(m)} m below the floor`);
+        ankles = next;
+      }
+      assert.ok(floor > -0.005, `crawl contact ${floor}`);
+      for (const key of ['lFoot', 'rFoot']) assert.ok(dist(effectorOf(m, key), PINNED_SOLES[key]) < 0.002, `${key} settles on its mark`);
     }
   });
 
