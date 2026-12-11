@@ -755,6 +755,61 @@ describe('Responsive modern controls', () => {
     assert.equal(r.pose.state, 'RUN_TURN', 'reversing out of a fast stop skids');
   });
 
+  test('RUN_TURN is a 0.10–0.14 s brake-skid that a jump, a crouch or a crouch-walk cancels on its first tick', () => {
+    const toRunLoop = () => { const w = createWorld(); w.hold('right'); w.until((p) => p.state === 'RUN_LOOP', 60, 'RUN_LOOP'); return w; };
+    const w = toRunLoop();
+    const m = w.mark();
+    w.hold('left');
+    w.tick();
+    assert.equal(w.pose.state, 'RUN_TURN');
+    assert.ok(w.eventsSince(m).includes('turn_skid'));
+    let ticks = 0;
+    while (w.pose.state === 'RUN_TURN') { ticks++; w.tick(); }
+    assert.ok(ticks * DT >= 0.10 && ticks * DT <= 0.14, `skid shown for ${ticks * DT} s`);
+    assert.deepEqual([w.pose.state, w.pose.facing], ['RUN_START', -1]);
+    for (const [held, state, facing] of [[['jump', 'left'], 'JUMP_STANDING', -1], [['down'], 'CROUCH', 1], [['down', 'left'], 'CROUCH_WALK', -1]]) {
+      const c = toRunLoop();
+      c.hold('left');
+      c.tick();
+      assert.equal(c.pose.state, 'RUN_TURN');
+      c.hold(...held);
+      c.tick();
+      assert.deepEqual([c.pose.state, c.pose.facing], [state, facing], `${held.join(' + ')} cancels the skid on its first tick`);
+    }
+  });
+
+  test('standing turns have no input lag: left runs, left + jump jumps, a tap toward a wall turns in place, all on tick 1', () => {
+    const w = createWorld();
+    const x0 = w.pose.x;
+    assert.deepEqual([w.pose.state, w.pose.facing], ['IDLE', 1]);
+    w.hold('left');
+    w.tick();
+    assert.deepEqual([w.pose.state, w.pose.facing], ['RUN_START', -1]);
+    assert.ok(w.pose.x < x0, `moved left on tick 1: ${fmt(w.pose)}`);
+    const j = createWorld();
+    j.hold('left', 'jump');
+    j.tick();
+    assert.deepEqual([j.pose.state, j.pose.facing], ['JUMP_STANDING', -1]);
+
+    // Flush against r0_terrace's left face, facing away: right is blocked, so the Prince turns in place,
+    // and the anim graph shows the flip as a pivot that starts from the pose on screen (no 180° snap).
+    const flush = terrace.min[0] - HW;
+    const b = createWorld({ spawn: { x: flush, z: 0, facing: -1 } });
+    const skeleton = createHumanoidSkeleton();
+    const graph = createAnimGraph({ skeleton, clips: createProceduralPopClips(skeleton), ikChains: HUMANOID_IK_CHAINS });
+    b.tick();
+    graph.evaluate(b.pose);
+    const before = Float32Array.from(graph.getWorldBonePositions());
+    b.tap('right');
+    assert.deepEqual([b.pose.state, b.pose.facing], ['IDLE', 1]);
+    close(b.pose.x, flush, 1e-12, 'no step into the wall');
+    graph.evaluate(b.pose);
+    const after = graph.getWorldBonePositions();
+    let jump = 0;
+    for (let i = 0; i < after.length; i += 3) jump = Math.max(jump, Math.hypot(after[i] - before[i], after[i + 1] - before[i + 1], after[i + 2] - before[i + 2]));
+    assert.ok(jump < 0.02, `pivot starts from the shown pose (moved ${jump} m)`);
+  });
+
   test('variable jump height: a tapped standing jump is a short hop; running jumps are never trimmed', () => {
     const standing = (holdTicks) => {
       const w = createWorld();
@@ -983,11 +1038,18 @@ describe('Full 3-room playthrough & determinism', () => {
     const policy = playthroughPolicy();
     const rooms = [w.pose.roomId];
     let room3Tick = -1;
-    for (let i = 0; i < 4000; i++) {
+    // The anim graph follows the PlayerPose stream; its skinning palettes must replay bit-for-bit too.
+    const skeleton = createHumanoidSkeleton();
+    const graph = createAnimGraph({ skeleton, clips: createProceduralPopClips(skeleton), ikChains: HUMANOID_IK_CHAINS });
+    const size = graph.boneCount * 16, MAX_TICKS = 4000;
+    const palettes = new Float32Array(MAX_TICKS * size), variants = new Set();
+    for (let i = 0; i < MAX_TICKS; i++) {
       const held = policy(w.pose, w);
       if (!held) break;
       w.hold(...held);
       w.tick();
+      graph.evaluate(w.pose, palettes.subarray(i * size, (i + 1) * size));
+      variants.add(`${w.pose.state}#${graph.getVariantIndex()}`);
       assert.notEqual(w.pose.state, 'DEAD', `died: ${fmt(w.pose)}`);
       if (rooms[rooms.length - 1] !== w.pose.roomId) rooms.push(w.pose.roomId);
       if (room3Tick < 0 && w.pose.roomId === 'room_03_chasm') room3Tick = w.ticks;
@@ -1001,8 +1063,17 @@ describe('Full 3-room playthrough & determinism', () => {
     assert.ok(!w.events.some((e) => e.name === 'gate_close' && e.tick < room3Tick), 'gate stayed open until the Prince was through');
 
     const replay = createWorld({ replayer: createInputReplayer(recorder.toJSON()) });
-    replay.tick(w.ticks);
+    graph.reset();
+    const replayed = new Float32Array(palettes.length);
+    for (let i = 0; i < w.ticks; i++) {
+      replay.tick();
+      graph.evaluate(replay.pose, replayed.subarray(i * size, (i + 1) * size));
+    }
     assert.equal(replay.ticks, w.ticks);
+    assert.ok(palettes.subarray(0, w.ticks * size).every(Number.isFinite), 'finite palettes');
+    assert.deepEqual(replayed, palettes, 'reset() + replay: bit-for-bit identical skinning palettes');
+    const played = [...variants].filter((v) => !v.endsWith('#0'));
+    assert.ok(played.length > 0, `the run plays more than the primary clips: ${[...variants].sort().join(' ')}`);
     assert.deepEqual(replay.trace, w.trace, 'per-tick (x, z, vx, vz, state, roomId) identical');
     assert.deepEqual(replay.events, w.events, 'identical event stream');
     const pick = (p) => [p.x, p.z, p.vx, p.vz, p.state, p.roomId];

@@ -17,9 +17,32 @@
 //    the end joint) exactly on the target when in reach.
 //  • One graph per character: between calls evaluate() keeps the last pre-IK pose (the next cross-fade
 //    source) and each active IK chain's bend direction.
+//  • Variants: a state may hold several clips (an array, or a clip with a `variants` array). Each entry
+//    into the state picks the next one (entry count modulo variant count, the first entry plays variant
+//    0); a looping state also moves on one variant per completed loop. A clip with variantPick: 'closest'
+//    instead picks the variant whose first pose is closest to the pose on screen (foot-phase matching,
+//    e.g. which boot leads into a skid). reset() rewinds the counts, so a replay that evaluates the same
+//    PlayerPose sequence poses bit-for-bit identically.
+//  • Standing turn: a facing flip out of IDLE (player_sim has already turned, with no input lag) is shown
+//    as a short pivot instead of a 1-frame 180° snap. See PIVOT_* below.
 
 const FLIP_YAW = new Float64Array([0, 0, 1, 0]);   // 180° about +Z
+const IDENTITY = new Float64Array([0, 0, 0, 1]);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const smoothstep = (u) => u * u * (3 - 2 * u);
+const toEuler = (v) => (typeof v === 'number' ? [v, 0, 0] : [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0]);
+const wrapPi = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+
+// Standing-turn pivot. The shown heading turns from the old facing to the new one through the camera side
+// (−Y, so the chest faces the default 2D camera mid-turn) while spine, chest and head turn ahead of the
+// hips. A flip during the pivot turns back from the heading and lead on screen along the short arc. IK
+// targets (the sim's foot marks sit by facing around the character) turn with the shown heading about the
+// root, so pinned soles orbit with the body instead of jumping 25 cm across. Ledge moves and DEAD never
+// start a pivot. Presentation only: the sim's facing is final on the flip tick.
+const PIVOT_FROM = 'IDLE';
+const PIVOT_NEVER_INTO = new Set(['LEDGE_GRAB', 'LEDGE_HANG', 'LEDGE_CLIMB_UP', 'LEDGE_DROP', 'CLIMB_DOWN', 'DEAD']);
+const PIVOT_DURATION = 0.12;                           // seconds for a full half turn
+const PIVOT_LEAD = { spine: 0.22, chest: 0.26, head: 0.36 };   // peak yaw (rad) each bone turns ahead
 
 // ---------------------------------------------------------------- flat-array math (no allocations)
 // Arguments come in (array, offset) pairs. Every helper reads all inputs before writing, so `out`
@@ -189,6 +212,28 @@ function compileClip(key, clip, index) {
   return { duration, loop: clip.loop === true, tracks };
 }
 
+// A clips entry is one clip, a clip carrying extra `variants`, or an array of clips; returns the compiled
+// variant list and its pick rule. Variants of a state loop alike, and looping ones share one duration
+// (they chain per loop).
+function compileClipList(key, entry, index) {
+  let clips, closest = false;
+  if (Array.isArray(entry)) {
+    if (entry.length === 0) throw new Error(`anim_graph: clip "${key}" variant list is empty`);
+    clips = entry.map((c, i) => compileClip(`${key}[${i}]`, c, index));
+  } else {
+    const extra = entry?.variants ?? [], pick = entry?.variantPick ?? 'cycle';
+    if (!Array.isArray(extra)) throw new Error(`anim_graph: clip "${key}" variants must be an array of clips`);
+    if (pick !== 'cycle' && pick !== 'closest') throw new Error(`anim_graph: clip "${key}" variantPick must be 'cycle' or 'closest'`);
+    clips = [compileClip(key, entry, index), ...extra.map((c, i) => compileClip(`${key}#${i + 1}`, c, index))];
+    closest = pick === 'closest';
+  }
+  const [first] = clips;
+  if (clips.some((c) => c.loop !== first.loop || (c.loop && c.duration !== first.duration))) {
+    throw new Error(`anim_graph: clip "${key}" variants must all loop with one duration, or all not loop`);
+  }
+  return { clips, closest };
+}
+
 function compileChain(key, c, index, parentSlot) {
   const root = index.get(c?.root), mid = index.get(c?.mid), end = index.get(c?.end);
   if (root === undefined || mid === undefined || end === undefined || parentSlot[mid] !== root || parentSlot[end] !== mid) {
@@ -233,7 +278,8 @@ export function computeInvBindMatrices(bones) {
 
 /**
  * @param {{ skeleton: { bones: object[] }, clips?: Object<string, object>, ikChains?: Object<string, object> }} opts
- *   clips are keyed by PlayerPose.state; ikChains by ikTargets key: { root, mid, end, axis, effector? }.
+ *   clips are keyed by PlayerPose.state: a clip, a clip with a `variants` array of clips, or an array of
+ *   clips. ikChains are keyed by ikTargets key: { root, mid, end, axis, effector? }.
  *   axis (character frame) is the mid joint's hinge axis: the mid joint bends toward axis × (goal − root).
  *   effector (end-bone frame, default [0, 0, 0]) is the point IK places on the target.
  *   Bones without invBindMat get computeInvBindMatrices().
@@ -248,15 +294,19 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
     if (m.length !== 16) throw new Error(`anim_graph: bone "${b.name}" invBindMat must hold 16 numbers`);
     invBind.set(m, i * 16);
   });
-  const clipMap = new Map(Object.entries(clips).map(([key, clip]) => [key, compileClip(key, clip, index)]));
+  const clipMap = new Map(Object.entries(clips).map(([key, entry], id) => [key, { id, ...compileClipList(key, entry, index) }]));
+  const entryCounts = new Int32Array(clipMap.size);                              // state entries so far, per clip id
   const chains = Object.entries(ikChains).map(([key, c]) => compileChain(key, c, index, parentSlot));
+  const leadBones = Object.keys(PIVOT_LEAD).filter((name) => index.has(name));   // optional bones
+  const leadIdx = Int32Array.from(leadBones, (name) => index.get(name));
+  const leadYaw = Float64Array.from(leadBones, (name) => PIVOT_LEAD[name]);
 
   const lp = new Float64Array(n * 3), lq = new Float64Array(n * 4);              // local pose being built
   const sp = new Float64Array(n * 3), sq = new Float64Array(n * 4);              // last call's pre-IK pose
   const bp = new Float64Array(n * 3), bq = new Float64Array(n * 4);              // cross-fade source pose
   const wp = new Float64Array(n * 3 + 3), wq = new Float64Array(n * 4 + 4);      // world, slot n = root
   const m4 = new Float64Array(16), u = new Float64Array(3), bend = new Float64Array(3), v = new Float64Array(3);
-  const eff = new Float64Array(3);
+  const eff = new Float64Array(3), mp = new Float64Array(n * 3);                 // mp: closestVariant scratch
   const qa = new Float64Array(4), qb = new Float64Array(4), qc = new Float64Array(4), qd = new Float64Array(4);
   const palette = new Float32Array(n * 16), positions = new Float32Array(n * 3);
 
@@ -264,6 +314,77 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
   // re-applied on top) is snapshotted into bp / bq, so interrupted fades and facing flips continue from
   // what was on screen.
   let curState = null, curTime = 0, curFlip = false, evaluated = false, hasSnapshot = false;
+  let entry = null, baseVariant = 0, variant = 0;                 // current state's clip list and picks
+  // Standing-turn pivot: the shown heading is (facing yaw + pivotYaw); pivotYaw eases pivotFrom → 0 and
+  // the spine / chest / head lead (pivotLead, in units of PIVOT_LEAD) eases leadFrom → 0 plus a bell.
+  let pivoting = false, pivotFrom = 0, leadFrom = 0, pivotTime = 0, pivotDuration = 0, pivotYaw = 0, pivotLead = 0;
+  const pivotTarget = { x: 0, y: 0, z: 0 };
+
+  // Picks the entered state's variant. Runs after the cross-fade snapshot (bp / bq) is taken.
+  function enterState(state) {
+    entry = clipMap.get(state) ?? null;
+    if (!entry) return;
+    const count = entryCounts[entry.id]++;
+    baseVariant = entry.closest && hasSnapshot ? closestVariant(entry.clips) : count % entry.clips.length;
+  }
+
+  // The variant whose first pose is nearest the snapshot: least summed squared joint distance in the
+  // character frame. Runs FK through lp / lq / wp / wq, which evaluate() overwrites next.
+  function closestVariant(list) {
+    wp.fill(0, ROOT * 3, ROOT * 3 + 3); wq.set(IDENTITY, ROOT * 4);
+    forwardKinematics(order, parentSlot, bp, bq, wp, wq);
+    mp.set(wp.subarray(0, n * 3));
+    let best = 0, bestD = Infinity;
+    for (let k = 0; k < list.length; k++) {
+      sampleClip(list[k], 0, lp, lq);
+      forwardKinematics(order, parentSlot, lp, lq, wp, wq);
+      let d = 0;
+      for (let i = 0; i < n * 3; i++) d += (wp[i] - mp[i]) ** 2;
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    return best;
+  }
+
+  // The variant shown at `time`: the entry's pick, advanced once per completed loop of a looping state.
+  function currentClip(time) {
+    if (!entry) { variant = 0; return null; }
+    const list = entry.clips, first = list[0];
+    const loops = list.length > 1 && first.loop && first.duration > 0 ? Math.max(0, Math.floor(time / first.duration)) : 0;
+    variant = (baseVariant + loops) % list.length;
+    return list[variant];
+  }
+
+  // Advances the pivot clock (stateTime deltas, so repeated identical calls are idempotent) and starts or
+  // re-aims a pivot on a facing flip. Returns true when the pivot absorbs this call's flip.
+  function updatePivot(pose, flipped, entered) {
+    if (pivoting) pivotTime += entered ? Math.max(0, pose.stateTime) : pose.stateTime - curTime;
+    const absorbs = flipped && evaluated &&
+      (pivoting || (curState === PIVOT_FROM && clipMap.has(PIVOT_FROM) && !PIVOT_NEVER_INTO.has(pose.state)));
+    if (absorbs) {
+      // Keep the heading on screen: in the new facing frame (π away) it is pivotYaw + π; turn home from
+      // there. A full half turn (from rest, or a flip at the very end of a pivot) goes via −Y.
+      let from = wrapPi(pivotYaw + Math.PI);
+      if (Math.abs(from) > Math.PI - 1e-4) from = pose.facing < 0 ? Math.PI : -Math.PI;
+      pivoting = true; pivotFrom = from; leadFrom = pivotLead; pivotTime = 0;
+      pivotDuration = Math.max(0.03, PIVOT_DURATION * Math.abs(from) / Math.PI);
+    }
+    if (pivoting && pivotTime >= pivotDuration) {
+      pivoting = false;
+      for (let c = 0; c < chains.length; c++) chains[c].active = false;   // re-seed bends in the final frame
+    }
+    const u = pivoting ? pivotTime / pivotDuration : 1, s = smoothstep(u);
+    pivotYaw = pivoting ? pivotFrom * (1 - s) : 0;
+    // Spine, chest and head turn ahead of the hips (a bell, zero at both ends); a re-aim eases the old lead out.
+    pivotLead = pivoting ? leadFrom * (1 - s) - (pivotFrom / Math.PI) * Math.sin(Math.PI * u) : 0;
+    return absorbs;
+  }
+
+  // An IK target turned by pivotYaw about the character root (into pivotTarget).
+  function turnTarget(t, pose) {
+    const c = Math.cos(pivotYaw), s = Math.sin(pivotYaw), dx = t.x - pose.x, dy = t.y - pose.y;
+    pivotTarget.x = pose.x + c * dx - s * dy; pivotTarget.y = pose.y + s * dx + c * dy; pivotTarget.z = t.z;
+    return pivotTarget;
+  }
 
   function sampleClip(clip, time, pos, quat) {
     pos.set(restPos);
@@ -352,10 +473,15 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
    */
   function evaluate(pose, outMatrices = palette) {
     if (outMatrices.length < n * 16) throw new Error(`anim_graph: outMatrices needs ${n * 16} floats`);
-    const flip = pose.facing < 0;
-    if (pose.state !== curState || pose.stateTime < curTime) {
+    const flip = pose.facing < 0, flipped = flip !== curFlip;
+    const entered = pose.state !== curState || pose.stateTime < curTime;
+    const pivotFlip = updatePivot(pose, flipped, entered);
+    // A flip the pivot absorbs keeps the local pose as is (the pivot carries the heading); any other flip
+    // turns the shown pose and the carried IK bends 180° with the character frame.
+    const turned = flipped && !pivotFlip;
+    if (entered) {
       bp.set(sp); bq.set(sq);
-      if (flip !== curFlip) {                           // re-express it in the flipped character frame
+      if (turned) {                                     // re-express it in the flipped character frame
         for (let i = 0; i < n; i++) {
           if (parentSlot[i] !== ROOT) continue;
           bp[i * 3] = -bp[i * 3]; bp[i * 3 + 1] = -bp[i * 3 + 1];
@@ -364,31 +490,45 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
       }
       hasSnapshot = evaluated;
       curState = pose.state;
+      enterState(pose.state);
     }
-    if (flip !== curFlip) {                             // carried bend directions turn with the character
+    if (turned) {                                       // carried bend directions turn with the character
       for (let c = 0; c < chains.length; c++) { const pb = chains[c].prevBend; pb[0] = -pb[0]; pb[1] = -pb[1]; }
     }
     curTime = pose.stateTime;
     curFlip = flip;
 
-    sampleClip(clipMap.get(pose.state), pose.stateTime, lp, lq);
+    sampleClip(currentClip(pose.stateTime), pose.stateTime, lp, lq);
     if (pose.blendAlpha < 1) {
       // Without a shown pose (first call) fall back to sampling the prevState clip.
-      const prevClip = hasSnapshot ? null : clipMap.get(pose.prevState);
+      const prevClip = hasSnapshot ? null : clipMap.get(pose.prevState)?.clips[0];
       if (prevClip) sampleClip(prevClip, pose.stateTime, bp, bq);
       if (hasSnapshot || prevClip) blendFrom(Math.max(0, pose.blendAlpha));
     }
     sp.set(lp); sq.set(lq);
 
     wp[ROOT * 3] = pose.x; wp[ROOT * 3 + 1] = pose.y; wp[ROOT * 3 + 2] = pose.z;
-    wq[ROOT * 4 + 2] = flip ? 1 : 0; wq[ROOT * 4 + 3] = flip ? 0 : 1;
+    if (pivoting) {
+      for (let k = 0; k < leadIdx.length; k++) {
+        const h = 0.5 * leadYaw[k] * pivotLead;
+        qa[0] = 0; qa[1] = 0; qa[2] = Math.sin(h); qa[3] = Math.cos(h);
+        quatMul(lq, leadIdx[k] * 4, qa, 0, lq, leadIdx[k] * 4);
+      }
+      const h = 0.5 * ((flip ? Math.PI : 0) + pivotYaw);
+      wq[ROOT * 4 + 2] = Math.sin(h); wq[ROOT * 4 + 3] = Math.cos(h);
+    } else {
+      wq[ROOT * 4 + 2] = flip ? 1 : 0; wq[ROOT * 4 + 3] = flip ? 0 : 1;
+    }
     forwardKinematics(order, parentSlot, lp, lq, wp, wq);
 
     const targets = pose.ikTargets;
     for (let c = 0; c < chains.length; c++) {
       const t = targets ? targets[chains[c].key] : undefined;
-      if (!t || !(t.weight > 0) || !Number.isFinite(t.x + t.y + t.z)) { chains[c].active = false; continue; }
-      solveChain(chains[c], t, Math.min(1, t.weight));
+      const w = t ? Math.min(1, t.weight) : 0;
+      if (!(w > 0) || !Number.isFinite(t.x + t.y + t.z)) { chains[c].active = false; continue; }
+      // Mid-pivot the hinge field turns with the character root, so seed the bend from it every call.
+      if (pivoting) chains[c].active = false;
+      solveChain(chains[c], pivoting ? turnTarget(t, pose) : t, w);
       forwardKinematics(order, parentSlot, lp, lq, wp, wq);
     }
     evaluated = true;
@@ -401,11 +541,24 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
     return outMatrices;
   }
 
+  /** Forgets all history (cross-fade source, IK bends, pivot, variant counts): the next evaluate() poses
+   *  exactly like a fresh graph's first call, so replays are bit-for-bit deterministic. */
+  function reset() {
+    curState = null; curTime = 0; curFlip = false; evaluated = false; hasSnapshot = false;
+    entry = null; baseVariant = 0; variant = 0;
+    entryCounts.fill(0);
+    pivoting = false; pivotFrom = 0; leadFrom = 0; pivotTime = 0; pivotDuration = 0; pivotYaw = 0; pivotLead = 0;
+    for (let c = 0; c < chains.length; c++) chains[c].active = false;
+  }
+
   return {
     boneCount: n,
     evaluate,
+    reset,
     /** World joint positions from the last evaluate(), Float32Array(n * 3); reused, not copied. */
     getWorldBonePositions: () => positions,
+    /** Index (0-based) of the state's clip variant sampled by the last evaluate(). */
+    getVariantIndex: () => variant,
   };
 }
 
@@ -489,17 +642,36 @@ function groundedLeg(dx, dz, hipsPitch, ax, az = ANKLE_HEIGHT, footPitch = 0) {
 }
 const legs = (l, r) => ({ thigh_l: l.thigh, shin_l: l.shin, foot_l: l.foot, thigh_r: r.thigh, shin_r: r.shin, foot_r: r.foot });
 
-// Pelvis at (dx, dz) with both soles flat on player_sim's FEET_PINNED marks (lFoot +FOOT_X, rFoot −FOOT_X).
-const FOOT_X = 0.08;
-function planted(dx, dz, hips) {
+// Pelvis at (dx, dz) with each ankle placed by groundedLeg's [ax, az?, footPitch?] (left l, right r). With
+// hips yaw the legs swing about the pelvis, so ax − dx is the reach along the pelvis heading; az stays exact.
+function stance(dx, dz, hips, l, r) {
   const pitch = typeof hips === 'number' ? hips : hips[0];
-  return { dx, dz, hips, ...legs(groundedLeg(dx, dz, pitch, FOOT_X), groundedLeg(dx, dz, pitch, -FOOT_X)) };
+  return { dx, dz, hips, ...legs(groundedLeg(dx, dz, pitch, ...l), groundedLeg(dx, dz, pitch, ...r)) };
+}
+// Both soles flat on player_sim's FEET_PINNED marks (lFoot +FOOT_X, rFoot −FOOT_X).
+const FOOT_X = 0.08;
+const planted = (dx, dz, hips) => stance(dx, dz, hips, [FOOT_X], [-FOOT_X]);
+// The planted pose a fraction f of the way from planted pose a to b: pelvis and upper body interpolated,
+// legs re-grounded. Slerping the legs straight across sinks the boots (knee angles are not linear in
+// pelvis height), so plantedPath keys spans with these.
+function plantedLerp(a, b, f) {
+  const ea = expandPose(a), eb = expandPose(b), out = {}, mix = (u, v) => u + (v - u) * f;
+  for (const bone of new Set([...ea.keys(), ...eb.keys()])) {
+    const p = ea.get(bone) ?? [0, 0, 0], q = eb.get(bone) ?? [0, 0, 0];
+    out[bone] = p.map((v, k) => mix(v, q[k]));
+  }
+  return { ...out, ...planted(mix(a.dx ?? 0, b.dx ?? 0), mix(a.dz ?? 0, b.dz ?? 0), out.hips ?? 0) };
 }
 // groundedLeg's (ax, az, footPitch) for a boot whose toe tip touches the floor at x with the heel raised
 // by `heel` radians (pivoting on the toe tip), the whole foot lifted by `lift`.
 const TOE_TIP = 0.195;   // boot toe tip ahead of the ankle
 const onToe = (x, heel, lift = 0) => [
   x - TOE_TIP * Math.cos(heel) + ANKLE_HEIGHT * Math.sin(heel), TOE_TIP * Math.sin(heel) + ANKLE_HEIGHT * Math.cos(heel) + lift, heel,
+];
+// The same for a boot dug in on its heel at x with the toe cocked up by `toeUp` radians (a brake plant).
+const HEEL_BACK = 0.025;   // pivot behind the ankle; the boot heel (2 cm back) then clears the floor by mm
+const onHeel = (x, toeUp, lift = 0) => [
+  x + HEEL_BACK * Math.cos(toeUp) - ANKLE_HEIGHT * Math.sin(toeUp), HEEL_BACK * Math.sin(toeUp) + ANKLE_HEIGHT * Math.cos(toeUp) + lift, -toeUp,
 ];
 
 const IDLE_A = {
@@ -509,6 +681,24 @@ const IDLE_A = {
 const IDLE_B = {
   ...IDLE_A, ...planted(-0.02, -0.06, [0.05, 0, -0.08]), spine: -0.02, chest: 0.05, head: -0.04,
   upperarm: [0.07, 0.12], forearm_l: -0.38, forearm_r: -0.44,
+};
+// IDLE variants loop on IDLE_A like the breathing guard, every key planted: an alert glance (shoulders and
+// head check back over the right shoulder, then scan up for ledges) and a ready-to-sprint weight shift.
+const IDLE_GLANCE_BACK = {
+  ...IDLE_A, ...planted(-0.02, -0.055, [0.05, 0, -0.14]), spine: [-0.03, 0, -0.10], chest: [0.02, 0, -0.14],
+  neck: [0, 0, -0.12], head: [-0.04, 0, -0.42], upperarm_l: [-0.06, 0.14], forearm_l: -0.45,
+};
+const IDLE_GLANCE_UP = {
+  ...IDLE_A, ...planted(-0.03, -0.045, [0.02, 0, -0.06]), spine: -0.06, chest: -0.03, neck: -0.08, head: [-0.18, 0, 0.10],
+  upperarm: [0.02, 0.12], forearm_l: -0.36, forearm_r: -0.42,
+};
+const IDLE_SHIFT_COIL = {
+  ...planted(0.03, -0.125, [0.14, 0, -0.12]), spine: 0.08, chest: [0.06, 0, 0.06], head: -0.16,
+  upperarm_l: [-0.50, 0.20], forearm_l: -1.30, upperarm_r: [-0.30, -0.22], forearm_r: -1.45,
+};
+const IDLE_SHIFT_BACK = {
+  ...planted(-0.05, -0.045, [0.02, 0, -0.04]), spine: -0.05, chest: 0.02, head: 0.02,
+  upperarm: [0.08, 0.14], forearm_l: -0.30, forearm_r: -0.36,
 };
 const STEP_MID = {
   dz: -0.01, spine: 0.06, thigh_l: -0.6, shin_l: 0.75, foot_l: -0.15, thigh_r: 0.15, shin_r: 0.35,
@@ -542,10 +732,30 @@ const RUN_LEAN = {
   ...planted(0.02, -0.07, 0.10), spine: 0.12, chest: 0.05, head: -0.2,
   upperarm_l: 0.3, upperarm_r: -0.35, forearm: -0.8,
 };
-const SKID = {
-  dz: -0.14, spine: -0.18, head: 0.1, thigh_l: -0.8, shin_l: 0.3, foot_l: -0.3, thigh_r: 0.05, shin_r: 1.0,
-  upperarm: [-0.7, 0.35], forearm: -0.6,
+// RUN_TURN brake-skid: the lead boot reaches for the floor out of the stride, digs in on its heel with the
+// weight thrown back onto the bent trailing leg, then the hips whip through −180° on a flat pivot foot and
+// hand off to RUN_LEAN. Every key is grounded by groundedLeg, the yaw steps stay < 1.5 rad so each slerp
+// turns the intended way, and the keys are tuned so neither the clip nor its cross-fade out of any
+// RUN_LOOP phase sinks a boot into the floor. RUN_STOP ends on SKID_BRACE, the planted heel brace.
+const SKID_BRACE = {
+  ...stance(-0.08, -0.17, -0.14, onHeel(0.34, 0.42, 0.008), onToe(-0.22, 0.12, 0.005)),
+  spine: -0.24, chest: -0.14, head: 0.28,
+  upperarm_l: [-0.85, 0.55, 0.20], forearm_l: -0.45, upperarm_r: [0.60, -0.58, -0.20], forearm_r: -0.55,
 };
+const SKID_REACH = { ...SKID_BRACE, ...stance(-0.08, -0.13, -0.15, onHeel(0.26, 0.42, 0.13), onToe(-0.15, 0.32, 0.05)) };
+const SKID_DIG = {
+  ...stance(-0.10, -0.17, [-0.12, 0, -0.35], onHeel(0.25, 0.43, 0.008), onToe(-0.26, 0.37, 0.005)),
+  spine: [-0.20, 0, -0.28], chest: [-0.10, 0, -0.32], head: [0.22, 0, -0.48],
+  upperarm_l: [-0.55, 0.85, 0.15], forearm_l: -0.40, upperarm_r: [0.45, -0.90, -0.15], forearm_r: -0.50,
+};
+const SKID_WHIP = {
+  ...stance(-0.05, -0.10, [0.02, 0, -1.70], [-0.05 + 0.16, ANKLE_HEIGHT + 0.04], [-0.05 - 0.14, ANKLE_HEIGHT + 0.03]),
+  spine: [0.04, 0, -0.24], chest: [0.04, 0, -0.24], head: [-0.10, 0, -0.28],
+  upperarm_l: [-0.10, 0.60, 0], forearm_l: -0.70, upperarm_r: [0.15, -0.60, 0], forearm_r: -0.75,
+};
+// RUN_LEAN turned 180° about the character origin: once player_sim flips `facing`, the flip re-expresses
+// it as RUN_LEAN itself, so RUN_TURN → RUN_START hands over without a pop.
+const SKID_EXIT = { ...RUN_LEAN, dx: -RUN_LEAN.dx, hips: [RUN_LEAN.hips, 0, -Math.PI] };
 // Crouch: pelvis well behind the feet so both shins lean ~20–45° over flat soles, chest folded over the
 // knees, head up, hands poised in front of the knees. CROUCH breathes between A and B; both are planted.
 const CROUCH_A = {
@@ -599,6 +809,49 @@ const LEAP = {
   dz: 0.03, spine: 0.25, head: -0.2, thigh_l: -1.3, shin_l: 0.35, foot_l: 0.1, thigh_r: 0.75, shin_r: 1.3,
   foot_r: 0.6, upperarm_l: [0.8, 0.2], upperarm_r: [-1.9, -0.2], forearm: -0.4,
 };
+// JUMP_STANDING variants (all land on JUMP_REACH, where LEDGE_GRAB picks up): a heroic split-stride vault
+// (lead knee high, trailing leg stretched back, opposite arm swept up) and a compact vertical spring bound
+// (tucked knees under a stretched torso, both arms reaching skyward).
+const JUMP_SPLIT_RISE = {
+  spine: 0.16, head: -0.15, thigh_l: -1.10, shin_l: 1.00, foot_l: 0.20, thigh_r: 0.45, shin_r: 0.50, foot_r: 0.55,
+  upperarm_l: [0.50, 0.30], forearm_l: -0.50, upperarm_r: [-2.20, -0.25], forearm_r: -0.30,
+};
+const JUMP_SPLIT_APEX = {
+  spine: 0.12, head: -0.22, thigh_l: -1.35, shin_l: 0.85, foot_l: 0.10, thigh_r: 0.72, shin_r: 0.70, foot_r: 0.65,
+  upperarm_l: [0.65, 0.35], forearm_l: -0.45, upperarm_r: [-2.45, -0.25], forearm_r: -0.25,
+};
+const JUMP_SPRING_LAUNCH = {
+  spine: 0.12, head: -0.12, thigh: -0.20, shin: 0.25, foot: 0.60, upperarm: [-1.30, 0.12], forearm: -0.35,
+};
+const JUMP_SPRING_PEAK = {
+  dz: 0.05, spine: -0.08, chest: -0.08, head: -0.28, thigh_l: -0.85, shin_l: 1.55, thigh_r: -0.55, shin_r: 1.45, foot: 0.35,
+  upperarm_l: [-2.85, 0.14], upperarm_r: [-2.70, -0.18], forearm: -0.15,
+};
+const JUMP_SPRING_HOLD = {
+  dz: 0.02, spine: -0.02, chest: -0.04, head: -0.22, thigh_l: -0.75, shin_l: 1.25, thigh_r: -0.45, shin_r: 1.15, foot: 0.25,
+  upperarm_l: [-2.75, 0.20], upperarm_r: [-2.60, -0.22], forearm: -0.20,
+};
+// JUMP_RUNNING variants: a hurdle (straight lead leg, trailing knee tucked out to the side, torso folded
+// forward with the far arm reaching past the lead shin) and a forward-driving acro bound off the other
+// foot with both arms sweeping forward-up into a diving reach.
+const HURDLE_DRIVE = {
+  dz: 0.03, spine: [0.28, 0, 0.16], head: -0.32, thigh_l: -1.40, shin_l: 0.30, foot_l: -0.10,
+  thigh_r: [-0.25, -0.28, 0], shin_r: 1.75, foot_r: 0.50,
+  upperarm_l: [0.75, 0.30], forearm_l: -0.60, upperarm_r: [-1.85, -0.15], forearm_r: -0.20,
+};
+const HURDLE_GLIDE = {
+  spine: [0.24, 0, 0.12], head: -0.28, thigh_l: -1.52, shin_l: 0.18, foot_l: -0.15,
+  thigh_r: [-0.35, -0.24, 0], shin_r: 1.60, foot_r: 0.45,
+  upperarm_l: [0.60, 0.30], forearm_l: -0.50, upperarm_r: [-1.65, -0.20], forearm_r: -0.25,
+};
+const BOUND_DRIVE = {
+  dz: 0.03, spine: 0.20, head: -0.25, thigh_r: -1.35, shin_r: 0.95, foot_r: 0.20, thigh_l: 0.65, shin_l: 0.85, foot_l: 0.55,
+  upperarm_l: [-2.25, 0.22], upperarm_r: [-2.05, -0.26], forearm: -0.25,
+};
+const BOUND_EXTEND = {
+  dz: 0.01, spine: 0.30, chest: 0.10, head: -0.35, thigh_r: -1.00, shin_r: 0.60, thigh_l: 0.35, shin_l: 1.10, foot: 0.40,
+  upperarm_l: [-2.55, 0.20], upperarm_r: [-2.45, -0.22], forearm: -0.15,
+};
 const FALL_A = {
   spine: -0.1, head: -0.25, thigh_l: -0.45, shin_l: 0.7, thigh_r: -0.1, shin_r: 0.9, foot: 0.3,
   upperarm: [-1.85, 0.42], forearm: -0.65,
@@ -608,6 +861,36 @@ const LAND_A = { ...planted(-0.06, -0.16, 0.22), spine: 0.15, chest: 0.05, head:
 const LAND_B = { ...planted(-0.03, -0.09, 0.12), spine: 0.10, head: -0.15, upperarm: [-0.3, 0.25], forearm: -0.45 };
 const LAND_DEEP = {
   ...planted(-0.20, -0.43, 0.62), spine: 0.40, chest: 0.30, neck: -0.45, head: -0.40, upperarm: [-1.0, 0.40], forearm: -0.55,
+};
+// Planted keys with `steps − 1` plantedLerp keys spread across every span that changes pose (a loop's
+// closing span to the first key included); held keys stay as they are.
+function plantedPath(keys, loopDuration = 0, steps = 4) {
+  const ends = loopDuration > 0 ? [...keys, [loopDuration, keys[0][1]]] : keys, out = [];
+  keys.forEach(([t, pose], i) => {
+    out.push([t, pose]);
+    const next = ends[i + 1];
+    if (!next || next[1] === pose) return;
+    for (let k = 1; k < steps; k++) out.push([t + (next[0] - t) * k / steps, plantedLerp(pose, next[1], k / steps)]);
+  });
+  return out;
+}
+// Landing variants, all planted: a quick upright balance-catch with the arms counter-spread (LAND_SOFT),
+// and an upright stagger-catch with a wider spread and a coiled shoulder twist (LAND_HARD).
+const LAND_SOFT_CATCH_A = {
+  ...planted(-0.05, -0.11, 0.16), spine: 0.08, chest: 0.02, head: -0.18,
+  upperarm_l: [-0.35, 0.72, 0.15], forearm_l: -0.30, upperarm_r: [0.28, -0.68, -0.15], forearm_r: -0.35,
+};
+const LAND_SOFT_CATCH_B = {
+  ...planted(-0.03, -0.06, 0.08), spine: 0.04, head: -0.10,
+  upperarm_l: [-0.20, 0.45, 0.10], forearm_l: -0.35, upperarm_r: [0.15, -0.42, -0.10], forearm_r: -0.40,
+};
+const LAND_HARD_BRACE_A = {
+  ...planted(-0.08, -0.18, [0.26, 0, 0.10]), spine: 0.16, chest: [0.06, 0, -0.12], head: -0.28,
+  upperarm_l: [-0.45, 0.88, 0.20], forearm_l: -0.40, upperarm_r: [0.35, -0.88, -0.20], forearm_r: -0.45,
+};
+const LAND_HARD_BRACE_LOW = {
+  ...planted(-0.16, -0.36, [0.52, 0, 0.14]), spine: 0.32, chest: [0.18, 0, -0.18], neck: -0.35, head: -0.35,
+  upperarm_l: [-0.75, 0.88, 0.25], forearm_l: -0.55, upperarm_r: [0.20, -0.88, -0.25], forearm_r: -0.60,
 };
 const HANG = {
   dx: 0.04, dz: -0.08, spine: -0.05, head: -0.3, thigh_l: -0.24, shin_l: 0.52, thigh_r: -0.12, shin_r: 0.40, foot: 0.4,
@@ -638,7 +921,6 @@ const SLUMP = {
   upperarm: [-0.1, 0.35], forearm: -0.1,
 };
 
-const toEuler = (v) => (typeof v === 'number' ? [v, 0, 0] : [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0]);
 
 // Pose → Map(boneName → [pitch, roll, yaw]); explicit _l / _r entries override shared limb entries.
 function expandPose(pose) {
@@ -664,6 +946,15 @@ function mirrorPose(pose) {
     const side = key.endsWith('_l') ? '_r' : key.endsWith('_r') ? '_l' : '';
     out[side ? key.slice(0, -2) + side : key] = [p, -r, -y];
   }
+  return out;
+}
+
+// The same pose led by the other foot: limbs swap sides, the spine keeps its roll / yaw (and so the
+// direction a turn whips).
+const SPINE_KEYS = ['hips', 'spine', 'chest', 'neck', 'head'];
+function swapSides(pose) {
+  const out = mirrorPose(pose);
+  for (const key of SPINE_KEYS) if (key in pose) out[key] = pose[key];
   return out;
 }
 
@@ -708,25 +999,41 @@ function buildClip(skeleton, name, keys, loopDuration = 0) {
 /**
  * Keyframed fallback clips for the canonical PoP states (plus CLIMB_DOWN / DEAD emitted by
  * web/games/pop/player_sim.js), authored for createHumanoidSkeleton(); bones the skeleton lacks are
- * skipped. Durations follow the player_sim state timings. RUN_TURN pivots the hips 180° before the
- * sim flips `facing`; the graph's facing-flip handling keeps the hand-off seamless.
+ * skipped. Durations follow the player_sim state timings. RUN_TURN whips the hips 180° before the sim
+ * flips `facing`; the graph's facing-flip handling keeps the hand-off seamless. Each clip is named after
+ * its state; IDLE, JUMP_STANDING, JUMP_RUNNING (3 each), LAND_SOFT and LAND_HARD (2 each) carry their
+ * extra deterministic variants in `variants`. RUN_TURN and RUN_STOP carry an other-foot-leading variant
+ * picked by variantPick: 'closest', so a skid cut in at any stride phase leads with the forward boot.
  */
 export function createProceduralPopClips(skeleton) {
   const clip = (name, keys, loopDuration) => buildClip(skeleton, name, keys, loopDuration);
+  const withVariants = (primary, ...variants) => Object.assign(primary, { variants });
+  // Moves cut in mid-stride: the variant (left or right foot leading) nearest the stride on screen plays.
+  const eitherFoot = (name, keys) => Object.assign(clip(name, keys), {
+    variants: [clip(`${name}#other`, keys.map(([t, p]) => [t, swapSides(p)]))], variantPick: 'closest',
+  });
   return {
-    IDLE: clip('IDLE', [[0, IDLE_A], [1.2, IDLE_B]], 2.4),
+    IDLE: withVariants(clip('IDLE', [[0, IDLE_A], [1.2, IDLE_B]], 2.4),
+      clip('IDLE#glance', [[0, IDLE_A], [0.55, IDLE_GLANCE_BACK], [1.25, IDLE_GLANCE_UP], [1.9, IDLE_B]], 2.4),
+      clip('IDLE#shift', plantedPath([[0, IDLE_A], [0.65, IDLE_SHIFT_COIL], [1.35, IDLE_SHIFT_BACK]], 2.4), 2.4)),
     STEP: clip('STEP', [[0, IDLE_A], [0.12, STEP_MID], [0.25, IDLE_A]]),
     RUN_START: clip('RUN_START', [[0, RUN_LEAN], [0.08, RUN_CONTACT]]),
     RUN_LOOP: clip('RUN_LOOP', [...RUN_HALF, ...RUN_HALF.map(([t, p]) => [t + 0.24, mirrorPose(p)])], 0.48),
-    RUN_TURN: clip('RUN_TURN', [[0, SKID], [0.05, { ...SKID, hips: [0, 0, -1.3] }], [0.10, { ...LAND_B, hips: [LAND_B.hips, 0, -Math.PI] }]]),
-    RUN_STOP: clip('RUN_STOP', [[0, RUN_CONTACT], [0.09, SKID]]),
+    RUN_TURN: eitherFoot('RUN_TURN', [[0, SKID_REACH], [0.045, SKID_DIG], [0.085, SKID_WHIP], [0.12, SKID_EXIT]]),
+    RUN_STOP: eitherFoot('RUN_STOP', [[0, SKID_REACH], [0.09, SKID_BRACE]]),
     CROUCH: clip('CROUCH', [[0, CROUCH_GATHER], [0.12, CROUCH_A], [1.0, CROUCH_B]], 2.0),
     CROUCH_WALK: clip('CROUCH_WALK', Array.from({ length: CRAWL.keys }, (_, i) => [i * CRAWL.duration / CRAWL.keys, crawlKey(i / CRAWL.keys)]), CRAWL.duration),
-    JUMP_STANDING: clip('JUMP_STANDING', [[0, JUMP_TAKEOFF], [0.28, JUMP_TUCK], [0.68, JUMP_REACH]]),
-    JUMP_RUNNING: clip('JUMP_RUNNING', [[0, RUN_CONTACT], [0.2, LEAP], [0.5, { ...LEAP, dz: 0 }], [0.74, JUMP_REACH]]),
+    JUMP_STANDING: withVariants(clip('JUMP_STANDING', [[0, JUMP_TAKEOFF], [0.28, JUMP_TUCK], [0.68, JUMP_REACH]]),
+      clip('JUMP_STANDING#split', [[0, JUMP_TAKEOFF], [0.18, JUMP_SPLIT_RISE], [0.42, JUMP_SPLIT_APEX], [0.68, JUMP_REACH]]),
+      clip('JUMP_STANDING#spring', [[0, JUMP_SPRING_LAUNCH], [0.24, JUMP_SPRING_PEAK], [0.50, JUMP_SPRING_HOLD], [0.68, JUMP_REACH]])),
+    JUMP_RUNNING: withVariants(clip('JUMP_RUNNING', [[0, RUN_CONTACT], [0.2, LEAP], [0.5, { ...LEAP, dz: 0 }], [0.74, JUMP_REACH]]),
+      clip('JUMP_RUNNING#hurdle', [[0, RUN_CONTACT], [0.18, HURDLE_DRIVE], [0.48, HURDLE_GLIDE], [0.74, JUMP_REACH]]),
+      clip('JUMP_RUNNING#bound', [[0, mirrorPose(RUN_CONTACT)], [0.18, BOUND_DRIVE], [0.48, BOUND_EXTEND], [0.74, JUMP_REACH]])),
     FALL: clip('FALL', [[0, FALL_A], [0.36, { ...mirrorPose(FALL_A), upperarm: [-2.1, 0.55] }]], 0.72),
-    LAND_SOFT: clip('LAND_SOFT', [[0, LAND_A], [0.08, LAND_B]]),
-    LAND_HARD: clip('LAND_HARD', [[0, LAND_A], [0.06, LAND_DEEP], [0.15, LAND_DEEP], [0.22, LAND_B]]),
+    LAND_SOFT: withVariants(clip('LAND_SOFT', [[0, LAND_A], [0.08, LAND_B]]),
+      clip('LAND_SOFT#catch', [[0, LAND_SOFT_CATCH_A], [0.08, LAND_SOFT_CATCH_B]])),
+    LAND_HARD: withVariants(clip('LAND_HARD', plantedPath([[0, LAND_A], [0.06, LAND_DEEP], [0.15, LAND_DEEP], [0.22, LAND_B]])),
+      clip('LAND_HARD#catch', plantedPath([[0, LAND_HARD_BRACE_A], [0.06, LAND_HARD_BRACE_LOW], [0.15, LAND_HARD_BRACE_LOW], [0.22, LAND_SOFT_CATCH_B]]))),
     LEDGE_GRAB: clip('LEDGE_GRAB', [[0, JUMP_REACH], [0.08, HANG]]),
     LEDGE_HANG: clip('LEDGE_HANG', [[0, HANG], [1.0, { ...HANG, spine: 0.03, thigh_l: -0.12, shin_l: 0.40, thigh_r: -0.24, shin_r: 0.52 }]], 2.0),
     LEDGE_CLIMB_UP: clip('LEDGE_CLIMB_UP', [[0, HANG], [0.09, CHIN_UP], [0.18, PRESS], [0.28, KNEE_UP], [0.36, MANTLE]]),
