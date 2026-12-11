@@ -1054,29 +1054,74 @@ describe('7. V2 frame graph on a fake WebGPU device (plates, VFX, bloom, zero al
 
 describe('8. P3_2 cinema FX: tilt framing, moonlight shafts, film finish, hero cohesion', () => {
   const SLAB_VERTS = 24, SLAB_INDICES = 36, ROOM_INDICES = FG_SLABS_PER_ROOM * SLAB_INDICES;
-  // Inner (aperture) edge of each slab of room r in NDC: left pier max x, right pier min x, top lintel
+  const fg = buildForegroundFrameMesh(world);
+  const slabPts = (r, s) => Array.from({ length: SLAB_VERTS }, (_, k) => vtx(fg.vertices, (r * FG_SLABS_PER_ROOM + s) * SLAB_VERTS + k));
+  // Inner (aperture) edge of each slab of room r in NDC: left side max x, right side min x, top lintel
   // min y, bottom sill max y. Every frame vertex must sit in front of the camera.
-  const innerEdges = (vertices, r, vp) => [0, 1, 2, 3].map((s) => {
-    const p = Array.from({ length: SLAB_VERTS }, (_, k) => {
-      const [x, y, z] = vtx(vertices, (r * FG_SLABS_PER_ROOM + s) * SLAB_VERTS + k), c = xform(vp, x, y, z);
+  const innerEdges = (r, vp) => [0, 1, 2, 3].map((s) => {
+    const p = slabPts(r, s).map(([x, y, z]) => {
+      const c = xform(vp, x, y, z);
       assert.ok(c[3] > 0, 'frame vertex behind the camera');
       return [c[0] / c[3], c[1] / c[3]];
     });
     const axis = p.map((q) => q[s >> 1]);
     return s === 0 || s === 3 ? Math.max(...axis) : Math.min(...axis);
   });
+  // CPU ray casting against what tilt_3d draws: the active room's frame triangles and the non-cutaway boxes.
+  const frameTris = (r) => {
+    const { firstIndex, indexCount } = fg.rooms[r], tris = [];
+    for (let t = firstIndex; t < firstIndex + indexCount; t += 3) tris.push([0, 1, 2].map((k) => vtx(fg.vertices, fg.indices[t + k])));
+    return tris;
+  };
+  const rayTri = (o, d, [a, b, c]) => {   // Möller–Trumbore: ray parameter of the hit, or Infinity
+    const e1 = sub(b, a), e2 = sub(c, a), p = cross(d, e2), det = dot(e1, p);
+    if (Math.abs(det) < 1e-12) return Infinity;
+    const s = sub(o, a), q = cross(s, e1), u = dot(s, p) / det, v = dot(d, q) / det, t = dot(e2, q) / det;
+    return u >= 0 && v >= 0 && u + v <= 1 && t > 1e-6 ? t : Infinity;
+  };
+  const rayBox = (o, d, { min, max }) => {
+    let t0 = 1e-6, t1 = Infinity;
+    for (let a = 0; a < 3; a++) {
+      if (d[a] === 0) { if (o[a] < min[a] || o[a] > max[a]) return Infinity; continue; }
+      const ta = (min[a] - o[a]) / d[a], tb = (max[a] - o[a]) / d[a];
+      t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb));
+    }
+    return t0 <= t1 ? t0 : Infinity;
+  };
+  const firstHit = (o, d, prims, hit) => prims.reduce((t, p) => Math.min(t, hit(o, d, p)), Infinity);
+  const sceneBoxes = world.solids.filter((s) => !s.cutaway);
+  // World-space ray direction through NDC (nx, ny) of a perspective camera state (view rows: side, up, −forward).
+  const viewRay = ({ view, proj }, nx, ny) => [0, 1, 2].map((a) => view[a * 4] * nx / proj[0] + view[a * 4 + 1] * ny / proj[5] - view[a * 4 + 2]);
+  // Floor top under the Prince at x (y = 0): the highest walkable collidable top at most 2 m up.
+  const floorAt = (x) => Math.max(...world.solids.filter((s) => s.collidable && s.min[0] <= x && x <= s.max[0]
+    && s.min[1] <= 0 && s.max[1] >= 0 && s.max[2] <= 2.01).map((s) => s.max[2]));
+  const TILTS = [-1, -0.5, 0, 0.5, 1].flatMap((y) => [-1, 0, 1].map((p) => [y, p]));
+  const SIDES = { room_01_entry: ['pier', 'skirt'], room_02_gate: ['skirt', 'skirt'], room_03_chasm: ['skirt', 'pier'] };
 
-  test('buildForegroundFrameMesh: 4 closed, planar, outward slabs per room on the near cutaway plane', () => {
-    const { vertices, indices, rooms } = buildForegroundFrameMesh(world);
+  test('buildForegroundFrameMesh: 4 closed, planar, outward slabs per room; outer piers, doorway skirts under the neighbour floor', () => {
+    const { vertices, indices, rooms } = fg;
     const nSlabs = world.rooms.length * FG_SLABS_PER_ROOM;
     assert.equal(FG_SLABS_PER_ROOM, 4);
     assert.equal(vertices.length, nSlabs * SLAB_VERTS * FLOATS);
     assert.equal(indices.length, nSlabs * SLAB_INDICES);
-    assert.deepEqual(rooms, world.rooms.map((r, i) => ({ roomId: r.id, firstIndex: i * ROOM_INDICES, indexCount: ROOM_INDICES })));
+    assert.deepEqual(rooms, world.rooms.map((r, i) => ({ roomId: r.id, firstIndex: i * ROOM_INDICES, indexCount: ROOM_INDICES, sides: SIDES[r.id] })));
+    assert.ok(vertices.every(Number.isFinite));
     for (let s = 0; s < nSlabs; s++) {
-      const v0 = s * SLAB_VERTS, pts = Array.from({ length: SLAB_VERTS }, (_, k) => vtx(vertices, v0 + k));
+      const v0 = s * SLAB_VERTS, pts = slabPts(s >> 2, s & 3), room = world.rooms[s >> 2], { min, max } = room.bounds;
+      const kind = (s & 3) < 2 ? rooms[s >> 2].sides[s & 3] : 'band', ys = pts.map((p) => p[1]), zs = pts.map((p) => p[2]);
       const centre = [0, 1, 2].map((a) => pts.reduce((acc, p) => acc + p[a], 0) / SLAB_VERTS);
-      for (const p of pts) assert.ok(p[1] >= -3.2 && p[1] <= -2.5, `slab ${s}: y ${p[1]} outside the near band [-3.2, -2.5]`);
+      close(Math.min(...ys), min[1] - 0.65, 1e-5);   // every slab starts on the near band in front of the cut
+      if (kind === 'skirt') {
+        // Under the doorway neighbour's floor and running past the back wall (closes the void beneath it).
+        const nb = world.rooms.find((o) => o !== room && o.bounds.min[0] <= ((s & 1) ? max[0] : min[0]) && ((s & 1) ? max[0] : min[0]) <= o.bounds.max[0]);
+        assert.ok(Math.max(...zs) <= nb.bounds.min[2] + 1e-5, `slab ${s}: skirt top ${Math.max(...zs)} above ${nb.id}'s floor bottom`);
+        assert.ok(Math.max(...ys) > max[1] + 5, `slab ${s}: skirt stops short of the back wall`);
+      } else if ((s & 3) === 3) {   // the sill tucks 0.1 m behind the cut plane, never above the floor bottom
+        close(Math.max(...ys), min[1] + 0.1, 1e-5);
+        assert.ok(Math.max(...zs) <= min[2] + 1e-5, `slab ${s}: sill rises above the room's floor bottom`);
+      } else {
+        assert.ok(Math.max(...ys) <= min[1] + 1e-5, `slab ${s}: y ${Math.max(...ys)} behind the cutaway plane`);
+      }
       for (let k = 0; k < SLAB_VERTS; k++) for (let e = 8; e < 12; e++) assert.equal(vertices[(v0 + k) * FLOATS + e], 1);
       for (let f = 0; f < 6; f++) {   // one flat quad per face: unit normal, all four corners on its plane
         const q = v0 + f * 4, n = nrm(vertices, q);
@@ -1097,47 +1142,122 @@ describe('8. P3_2 cinema FX: tilt framing, moonlight shafts, film finish, hero c
     }
   });
 
-  test('frame: 0 % occlusion at 0°; the near-side edge slides on screen at ±25° yaw and ±15° pitch', () => {
-    const { vertices } = buildForegroundFrameMesh(world);
+  test('frame: aperture outside the 0° view; at ±25° yaw only outer piers slide on screen, at +15° pitch the lintel', () => {
     const rig = createCameraRig({ priors: world, aspect: 16 / 9, initialMode: 'tilt_3d' });
     const fmt = (e) => e.map((v) => v.toFixed(3)).join(', ');
     world.rooms.forEach((room, r) => {
       rig.resetToRoom(room.id, 'tilt_3d');
-      const [l, rt, t, b] = innerEdges(vertices, r, rig.getState().viewProj);
+      const [l, rt, t, b] = innerEdges(r, rig.getState().viewProj);
       assert.ok(l <= -1 && rt >= 1 && t >= 1 && b <= -1, `${room.id} 0°: aperture [${fmt([l, rt, t, b])}] cuts into the view`);
-      for (const sgn of [-1, 1]) {
-        rig.setTilt(sgn * TILT_LIMITS.maxYaw, 0);
-        const yaw = innerEdges(vertices, r, rig.getState().viewProj);
-        const nearX = sgn < 0 ? yaw[0] : yaw[1];
-        assert.ok(nearX > -0.90 && nearX < 0.90, `${room.id} yaw ${sgn * 25}°: near pier edge ${nearX.toFixed(3)}`);
-        rig.setTilt(0, sgn * TILT_LIMITS.maxPitch);
-        const pitch = innerEdges(vertices, r, rig.getState().viewProj);
-        const nearY = sgn < 0 ? pitch[3] : pitch[2];
-        assert.ok(nearY > -0.80 && nearY < 0.80, `${room.id} pitch ${sgn * 15}°: near lintel / sill edge ${nearY.toFixed(3)}`);
+      fg.rooms[r].sides.forEach((kind, k) => {   // yaw toward side k swings the eye out over that side
+        rig.setTilt((k ? 1 : -1) * TILT_LIMITS.maxYaw, 0);
+        const edge = innerEdges(r, rig.getState().viewProj)[k];
+        if (kind === 'pier') assert.ok(Math.abs(edge) > 0.5 && Math.abs(edge) < 0.9, `${room.id} outer pier edge ${edge.toFixed(3)}`);
+      });
+      rig.setTilt(0, TILT_LIMITS.maxPitch);
+      const top = innerEdges(r, rig.getState().viewProj)[2];
+      assert.ok(top > 0.6 && top < 0.9, `${room.id} pitch +15°: lintel edge ${top.toFixed(3)}`);
+      rig.setTilt(0, -TILT_LIMITS.maxPitch);
+      const sill = innerEdges(r, rig.getState().viewProj)[3];
+      assert.ok(sill <= -0.8, `${room.id} pitch −15°: sill edge ${sill.toFixed(3)} rises into the playfield`);
+    });
+  });
+
+  test('frame: covers 0 px at 0° and leaves no void past the room under tilt (P3_2R chasm +25° strip closed)', () => {
+    const W = 96, H = 54, rig = createCameraRig({ priors: world, aspect: W / H, initialMode: 'tilt_3d' });
+    world.rooms.forEach((room, r) => {
+      const tris = frameTris(r), voids = new Map();
+      rig.resetToRoom(room.id, 'tilt_3d');
+      for (const [yaw, pitch] of TILTS) {
+        rig.setTilt(yaw * TILT_LIMITS.maxYaw, pitch * TILT_LIMITS.maxPitch);
+        const cs = rig.getState();
+        let framePx = 0, voidPx = 0;
+        for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+          const d = viewRay(cs, ((i + 0.5) / W) * 2 - 1, 1 - ((j + 0.5) / H) * 2);
+          const tf = firstHit(cs.eye, d, tris, rayTri), ts = firstHit(cs.eye, d, sceneBoxes, rayBox);
+          if (tf < ts) framePx++;
+          else if (ts === Infinity) voidPx++;
+        }
+        if (yaw === 0 && pitch === 0) assert.equal(framePx, 0, `${room.id} 0°: the frame covers ${framePx} px`);
+        voids.set(`${yaw},${pitch}`, voidPx);
+      }
+      const at0 = voids.get('0,0'), list = [...voids].map(([k, v]) => `${k}:${v}`).join(' ');
+      if (room.id === 'room_03_chasm') {
+        // The only void left is the in-frustum gap under room 2's floor beside the chasm, already visible at
+        // 0° (a priors gap the frame cannot fill without covering 0° pixels): tilt never widens it, and
+        // yawing toward the outer wall (the P3_2R 24-px strip past the cut floor face) shows none.
+        assert.ok(at0 > 0, 'priors gap fixed? tighten this test');
+        for (const [k, v] of voids) assert.ok(v <= at0 && (+k.split(',')[0] <= 0 || v === 0), `${room.id} void px ${list}`);
+      } else {
+        for (const v of voids.values()) assert.equal(v, 0, `${room.id} void px ${list}`);
       }
     });
   });
 
-  test('buildMoonShafts: two cool shafts per room inside its bounds, packed as the 48 B WGSL MoonShaft', () => {
+  test('frame: never hides the Prince near a doorway under tilt (P3_2R: gate x 12.8 at −25°, entry x 11.15 at +25°)', () => {
+    const rig = createCameraRig({ priors: world, aspect: 16 / 9, initialMode: 'tilt_3d' });
+    const hidden = (r, x, yaw, pitch) => {
+      rig.setTilt(yaw * TILT_LIMITS.maxYaw, pitch * TILT_LIMITS.maxPitch);
+      const { eye } = rig.getState(), tris = frameTris(r), fz = floorAt(x);
+      let n = 0;
+      for (const dx of [-0.22, 0, 0.22]) for (const dz of [0.05, 0.9, 1.7]) {   // feet, chest, head; body width
+        if (firstHit(eye, sub([x + dx, 0, fz + dz], eye), tris, rayTri) < 1) n++;
+      }
+      return n;
+    };
+    const r0 = world.rooms.findIndex((r) => r.id === 'room_01_entry'), r1 = world.rooms.findIndex((r) => r.id === 'room_02_gate');
+    for (const [r, x, yaw] of [[r1, 12.8, -1], [r0, 11.15, 1]]) {
+      rig.resetToRoom(world.rooms[r].id, 'tilt_3d');
+      for (const pitch of [-1, 0, 1]) assert.equal(hidden(r, x, yaw, pitch), 0, `${world.rooms[r].id} x ${x} yaw ${yaw * 25}° pitch ${pitch * 15}°`);
+    }
+    world.rooms.forEach((room, r) => {   // sweep 0.3–1.5 m inside every doorway, every tilt
+      rig.resetToRoom(room.id, 'tilt_3d');
+      fg.rooms[r].sides.forEach((kind, k) => {
+        if (kind !== 'skirt') return;
+        for (let m = 0.3; m <= 1.5 + 1e-9; m += 0.1) {
+          const x = k ? room.bounds.max[0] - m : room.bounds.min[0] + m;
+          for (const [yaw, pitch] of TILTS) assert.equal(hidden(r, x, yaw, pitch), 0, `${room.id} x ${x.toFixed(2)} yaw ${yaw * 25}° pitch ${pitch * 15}°`);
+        }
+      });
+    });
+  });
+
+  test('buildMoonShafts: one cool shaft per room from its high back-wall niche to the first solid, packed as the 48 B WGSL MoonShaft', () => {
     const { shafts, data } = buildMoonShafts(world);
     assert.equal(SHAFT_STRIDE_BYTES, 48);
-    assert.equal(shafts.length, 2 * world.rooms.length);
+    assert.deepEqual(shafts.map((s) => s.roomId), world.rooms.map((r) => r.id));
     assert.ok(data instanceof Float32Array);
     assert.equal(data.length, shafts.length * SHAFT_STRIDE_BYTES / 4);
     assert.deepEqual([...MOON_COLOR], [0.42, 0.56, 0.78]);
+    // Back-wall openings: the V2 pointed niche (tools/build_priors_blender.py niche(): z 2.35–3.82 above the
+    // floor, half-width 0.40, centred in the widest free bay; measured centres below) and P3_1's barred window
+    // (z 3.15–4.45, half-width 0.525; rooms 1 and 2 — room 0's twin-bay window sits at x 6.0).
+    const NICHE = { room_01_entry: 7.2, room_02_gate: 16.0, room_03_chasm: 28.8 }, WINDOW = { room_02_gate: 15.9, room_03_chasm: 28.6 };
+    const collidable = world.solids.filter((s) => s.collidable);
+    const inside = (p, s, eps) => [0, 1, 2].every((a) => p[a] >= s.min[a] - eps && p[a] <= s.max[a] + eps);
     shafts.forEach((s, i) => {
-      assert.equal(s.roomId, world.rooms[i >> 1].id);
       const { min, max } = world.getRoomById(s.roomId).bounds;
-      assert.ok(s.top[2] > s.bot[2] && s.top[2] < max[2] && s.bot[2] > min[2], `${s.roomId}: falls inside the room height`);
-      for (const p of [s.top, s.bot]) for (const a of [0, 1]) assert.ok(p[a] > min[a] && p[a] < max[a], `${s.roomId}: ${p} leaves x / y bounds`);
-      assert.ok(s.top[0] - s.topHalfW >= min[0] && s.top[0] + s.topHalfW <= max[0], 'top width inside the room');
-      assert.ok(s.bot[0] - s.botHalfW >= min[0] && s.bot[0] + s.botHalfW <= max[0], 'bottom width inside the room');
+      assert.ok(Math.abs(s.top[0] - NICHE[s.roomId]) + s.topHalfW <= 0.40, `${s.roomId}: top ${s.top[0]} ± ${s.topHalfW} leaves the niche`);
+      if (WINDOW[s.roomId]) assert.ok(Math.abs(s.top[0] - WINDOW[s.roomId]) + s.topHalfW <= 0.525, `${s.roomId}: top leaves the P3_1 window`);
+      assert.ok(s.top[2] >= 3.15 && s.top[2] <= 3.82, `${s.roomId}: top z ${s.top[2]} outside both openings`);
+      assert.ok(s.top[1] < max[1] && s.top[1] > max[1] - 0.2, `${s.roomId}: top y ${s.top[1]} not at the back wall`);
+      assert.ok(s.bot[0] < s.top[0] && s.bot[1] < s.top[1] && s.bot[2] < s.top[2], `${s.roomId}: falls down-left toward the camera`);
+      assert.ok(s.bot[0] - s.botHalfW >= min[0] && s.bot[0] + s.botHalfW <= max[0] && s.bot[1] > min[1], `${s.roomId}: bottom leaves the room`);
+      assert.ok(s.botHalfW > s.topHalfW, 'spreads as it falls');
+      // Lands on the first collidable solid: the end lies on one, the spine before it crosses none.
+      assert.ok(collidable.some((c) => inside(s.bot, c, 1e-4)), `${s.roomId}: bottom ${s.bot} floats`);
+      for (let k = 1; k < 32; k++) {
+        const p = s.top.map((v, a) => v + (s.bot[a] - v) * (k / 32) * 0.999);
+        assert.ok(!collidable.some((c) => inside(p, c, -1e-4)), `${s.roomId}: spine passes through a solid at ${p}`);
+      }
       assert.ok(s.intensity > 0 && s.intensity <= 0.22, 'HDR radiance far below the bloom threshold');
       const expect = [...s.top, s.topHalfW, ...s.bot, s.botHalfW, ...MOON_COLOR, s.intensity].map(Math.fround);
       assert.deepEqual([...data.subarray(i * 12, i * 12 + 12)], expect);
     });
     const chasm = shafts.find((s) => s.roomId === 'room_03_chasm');
-    assert.ok(chasm.bot[2] < 0, 'the chasm primary shaft plunges into the pit');
+    assert.ok(chasm.bot[2] < 0, 'the chasm shaft plunges into the pit');
+    const none = buildMoonShafts({ rooms: [{ id: 'room_99_other', bounds: { min: [0, -2.5, 0], max: [12, 2.5, 5.5] } }], solids: [] });
+    assert.deepEqual([none.shafts.length, none.data.length], [0, 0], 'no registered opening, no shaft');
   });
 
   test('packSceneUBO: hero foot height / AO in lightMeta.zw (floats 58 / 59), 0 by default', () => {

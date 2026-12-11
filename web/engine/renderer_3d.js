@@ -569,10 +569,14 @@ export function packPlateUBO(outF32, {
  * by `pad` m, so wall faces lying on the boundary keep the plate.
  */
 export function plateRoomSpan(room, rooms, pad) {
-  const EPS = 1e-3;
   const lo = room.bounds.min[0], hi = room.bounds.max[0];
-  const adjoined = (x) => rooms.some((o) => o !== room && o.bounds.min[0] - EPS <= x && x <= o.bounds.max[0] + EPS);
-  return [adjoined(lo) ? lo : lo - pad, adjoined(hi) ? hi : hi + pad];
+  return [adjoiningRoom(room, rooms, lo) ? lo : lo - pad, adjoiningRoom(room, rooms, hi) ? hi : hi + pad];
+}
+
+// The other room whose x span reaches x (the doorway neighbour when x is one of room's x bounds), if any.
+function adjoiningRoom(room, rooms, x) {
+  const EPS = 1e-3;
+  return rooms.find((o) => o !== room && o.bounds.min[0] - EPS <= x && x <= o.bounds.max[0] + EPS);
 }
 
 // Plate-depth feather taps (unit radius, two staggered hexagonal rings), scaled per fragment by the
@@ -629,14 +633,21 @@ const CALIB_SIZE = Object.freeze(GAIN_GRID.map((n) => n * GAIN_BLOCK));
 // Dark carved-stone proscenium on each room's near cutaway plane (P3_2_plan §1), drawn only in tilt_3d.
 // Its splayed opening is the room's 0° camera2d frustum at PLATE_DEFAULT_ASPECT scaled by `pad`, so it
 // covers nothing at 0° and slides across the viewport edges under tilt (a diorama depth cue that also
-// hides the void past the room). `back` / `near`: depths (m) in front of the room's front bound; wings
-// (m) reach past the opening so extreme tilts and ultrawide viewports never see past the frame.
+// hides the void past the room). Only an outer side gets a full-height pier: the tilted eye swings out
+// over a doorway, so a pier there would hide the Prince walking through it. A doorway side instead gets an
+// under-floor skirt whose inner face lies on the frustum side plane, running `skirtY` (m) behind the room
+// below the neighbour's floor bottom: it closes the void under a shallower neighbour seen past a deeper
+// room's cut floor face. The sill drops to the room's floor bottom when that lies below the frustum (the
+// chasm pit stays in view) and tucks `tuck` (m) behind the cut plane under it, sealing the bevelled bottom
+// edge of the cut floor faces. `near` / `back`: depths (m) in front of the room's front bound (`back` = 0:
+// piers meet the cut wall faces edge to edge); wings (m) reach past the opening so extreme tilts and
+// ultrawide viewports never see past the frame.
 const FG = Object.freeze({
-  pad: 1.008, back: 0.05, near: 0.65, wingX: 6.0, wingZ: 5.0,
+  pad: 1.008, back: 0, near: 0.65, tuck: 0.1, wingX: 6.0, wingZ: 5.0, skirtY: 12.0,
   baseColor: [0.055, 0.050, 0.056], roughness: 0.92, styleId: MATERIAL_PALETTE.stone_pillar.styleId,
 });
 const HEX_VERTS = 24, HEX_INDICES = 36;
-export const FG_SLABS_PER_ROOM = 4;   // left pier, right pier, top lintel, bottom sill (in that order)
+export const FG_SLABS_PER_ROOM = 4;   // left side, right side (pier or skirt), top lintel, bottom sill (in that order)
 // Hexahedron corner k = x + 2y + 4z (each bit picks the low / high side, as for a box); faces are corner
 // quads, CCW seen from outside: +X, −X, +Y, −Y, +Z, −Z.
 const HEX_FACES = [[1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]];
@@ -675,8 +686,8 @@ const slabCorners = (rn, rb, yN, yB) => Array.from({ length: 8 }, (_, k) => {
 
 /**
  * Foreground framing surround of every room, derived from its camera2d (every PoP camera2d looks along
- * +Y): 4 watertight splayed stone slabs per room between y = front − FG.near and y = front − FG.back.
- * Returns { vertices, indices (.hmesh layout), rooms: [{ roomId, firstIndex, indexCount }] }.
+ * +Y): 4 watertight splayed stone slabs per room from y = front − FG.near (see FG). Returns { vertices,
+ * indices (.hmesh layout), rooms: [{ roomId, firstIndex, indexCount, sides: ['pier' | 'skirt' ×2] }] }.
  */
 export function buildForegroundFrameMesh(priors, aspect = PLATE_DEFAULT_ASPECT) {
   const rooms = priors.rooms;
@@ -684,22 +695,34 @@ export function buildForegroundFrameMesh(priors, aspect = PLATE_DEFAULT_ASPECT) 
   const vertices = new Float32Array(rooms.length * roomVerts * HMESH_FLOATS);
   const indices = new Uint32Array(rooms.length * roomIndices);
   const ranges = rooms.map((room, r) => {
-    const cam = room.camera2d, [ex, ey, ez] = cam.pos;
+    const cam = room.camera2d, [ex, ey, ez] = cam.pos, { min, max } = room.bounds;
     const tanY = Math.tan((cam.fovDeg * DEG) / 2) * FG.pad, tanX = tanY * aspect;
-    const yN = room.bounds.min[1] - FG.near, yB = room.bounds.min[1] - FG.back;
+    const yN = min[1] - FG.near, yB = min[1] - FG.back, yT = min[1] + FG.tuck, yS = max[1] + FG.skirtY;
     const opening = (y) => [ex - (y - ey) * tanX, ex + (y - ey) * tanX, ez - (y - ey) * tanY, ez + (y - ey) * tanY];
-    const n = opening(yN), b = opening(yB);
+    const n = opening(yN), b = opening(yB), t = opening(yT), s = opening(yS);
     const X0 = b[0] - FG.wingX, X1 = b[1] + FG.wingX, Z0 = b[2] - FG.wingZ, Z1 = b[3] + FG.wingZ;
+    const sillN = Math.min(n[2], min[2]), sillB = Math.min(b[2], min[2]), sillT = Math.min(t[2], min[2]);
+    // Side k (0 = left, 1 = right) as [rn, rb, y of rb, kind]: an outer pier from the sill to the lintel, or
+    // a doorway skirt from Z0 up to the neighbour's floor bottom, its inner edge on the frustum side plane.
+    const side = (k) => {
+      const nb = adjoiningRoom(room, rooms, k ? max[0] : min[0]);
+      if (!nb) {
+        return k ? [[n[1], X1, sillN, n[3]], [b[1], X1, sillB, b[3]], yB, 'pier']
+          : [[X0, n[0], sillN, n[3]], [X0, b[0], sillB, b[3]], yB, 'pier'];
+      }
+      const cap = nb.bounds.min[2], w = FG.wingX;
+      return k ? [[n[1], n[1] + w, Z0, cap], [s[1], s[1] + w, Z0, cap], yS, 'skirt']
+        : [[n[0] - w, n[0], Z0, cap], [s[0] - w, s[0], Z0, cap], yS, 'skirt'];
+    };
     const slabs = [
-      [[X0, n[0], n[2], n[3]], [X0, b[0], b[2], b[3]]],   // left pier
-      [[n[1], X1, n[2], n[3]], [b[1], X1, b[2], b[3]]],   // right pier
-      [[X0, X1, n[3], Z1], [X0, X1, b[3], Z1]],           // top lintel (full width: piers meet it on a shared plane)
-      [[X0, X1, Z0, n[2]], [X0, X1, Z0, b[2]]],           // bottom sill
+      side(0), side(1),
+      [[X0, X1, n[3], Z1], [X0, X1, b[3], Z1], yB],       // top lintel (full width: piers meet it on a shared plane)
+      [[X0, X1, Z0, sillN], [X0, X1, Z0, sillT], yT],     // bottom sill (under the floor behind the cut)
     ];
-    slabs.forEach(([rn, rb], s) => {
-      writeHex(vertices, indices, r * roomVerts + s * HEX_VERTS, r * roomIndices + s * HEX_INDICES, slabCorners(rn, rb, yN, yB));
+    slabs.forEach(([rn, rb, yR], k) => {
+      writeHex(vertices, indices, r * roomVerts + k * HEX_VERTS, r * roomIndices + k * HEX_INDICES, slabCorners(rn, rb, yN, yR));
     });
-    return { roomId: room.id, firstIndex: r * roomIndices, indexCount: roomIndices };
+    return { roomId: room.id, firstIndex: r * roomIndices, indexCount: roomIndices, sides: [slabs[0][3], slabs[1][3]] };
   });
   return { vertices, indices, rooms: ranges };
 }
@@ -707,48 +730,51 @@ export function buildForegroundFrameMesh(priors, aspect = PLATE_DEFAULT_ASPECT) 
 export const SHAFT_STRIDE_BYTES = 48;   // WGSL MoonShaft: topRad, botRad, colInt (3 × vec4<f32>)
 export const MOON_COLOR = Object.freeze([0.42, 0.56, 0.78]);
 const SHAFT_FLOATS = SHAFT_STRIDE_BYTES / 4;
-// Cool moonlight falling from high ceiling grates against the warm torches (P3_2_plan §2). One castle-wide
-// slant (m of x / y travel per m of drop: upper-right-back → lower-left-front); per room [u, HDR radiance]
-// anchors (u = 0..1 along the room's x span) sit between the torches and clear of solid lintels, with a
-// generic pair for any other room. Shafts start `ceilInset` below the ceiling and `backInset` in front of
-// the back wall and end `floorLift` above the room's lowest bound (`pitLift` in a pit room); their ends stay
-// inside the room's x / y bounds (x by the half-width, y by `wallInset`). Peak radiance stays far below
-// the bloom threshold.
+// Cool moonlight against the warm torches (P3_2_plan §2): one shaft per room, falling from the room's high
+// back-wall opening — `openings` [x (m), HDR radiance]: the V2 arched niche (z 2.35–3.82, half-width 0.40)
+// in the widest back-wall bay clear of pillars, lintels and torches, which P3_1's barred window (z 3.15–
+// 4.45, half-width 0.525) shares in rooms 1 and 2 (room 0's moves to x ≈ 6.0 with P3_1's twin bays). The
+// top sits `wallGap` in front of the back wall at `topZ` (inside both openings) and is narrower than
+// either; rooms without a registered opening get no shaft. One castle-wide slant (m of x / y travel per m
+// of drop: down-left, toward the camera) runs the spine to the first collidable solid below (floor,
+// terrace top, chasm wall), spreading `spread` m of half-width per m. Peak radiance stays far below the
+// bloom threshold.
 const MOON = Object.freeze({
-  slant: [-0.34, -0.36], topHalfW: 0.42, botHalfW: 0.95,
-  ceilInset: 0.20, backInset: 0.35, wallInset: 0.5, floorLift: 0.8, pitLift: 1.3, pitBelow: -1.0,
-  anchors: Object.freeze({
-    room_01_entry: [[0.62, 0.20], [0.15, 0.13]],   // over the terrace lip between the torches; spawn corner
-    room_02_gate: [[0.37, 0.20], [0.89, 0.14]],    // onto the pressure plate, clear of the lintel; past the portcullis
-    room_03_chasm: [[0.50, 0.22], [0.92, 0.14]],   // plunging into the chasm; framing the exit arch
-    default: [[0.42, 0.18], [0.82, 0.13]],
-  }),
+  slant: [-0.30, -0.22], topZ: 3.5, wallGap: 0.1, topHalfW: 0.28, spread: 0.12,
+  openings: Object.freeze({ room_01_entry: [7.2, 0.20], room_02_gate: [15.95, 0.20], room_03_chasm: [28.7, 0.22] }),
 });
 
+// Ray parameter where o + t·d enters the box [min, max] (0 when o is inside), Infinity on a miss.
+function rayBoxEntry(o, d, min, max) {
+  let t0 = 0, t1 = Infinity;
+  for (let a = 0; a < 3; a++) {
+    if (d[a] === 0) { if (o[a] < min[a] || o[a] > max[a]) return Infinity; continue; }
+    const ta = (min[a] - o[a]) / d[a], tb = (max[a] - o[a]) / d[a];
+    t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb));
+  }
+  return t0 <= t1 ? t0 : Infinity;
+}
+
 /**
- * Two angled moonlight shafts per room, derived from room.bounds. Returns { shafts: [{ roomId, top, bot,
- * topHalfW, botHalfW, color, intensity }], data: Float32Array (SHAFT_STRIDE_BYTES per shaft, WGSL MoonShaft) }.
+ * One moonlight shaft per room with a registered back-wall opening (see MOON). Returns { shafts: [{ roomId,
+ * top, bot, topHalfW, botHalfW, color, intensity }], data: Float32Array (SHAFT_STRIDE_BYTES per shaft, WGSL
+ * MoonShaft) }.
  */
 export function buildMoonShafts(priors) {
-  const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
+  const dir = [MOON.slant[0], MOON.slant[1], -1];   // z component −1: the ray parameter is the drop (m)
+  const solids = priors.solids.filter((s) => s.collidable);
   const shafts = [];
   for (const room of priors.rooms) {
-    const { min, max } = room.bounds;
-    const zTop = max[2] - MOON.ceilInset, yTop = max[1] - MOON.backInset;
-    const zBot = min[2] + (min[2] < MOON.pitBelow ? MOON.pitLift : MOON.floorLift), drop = zTop - zBot;
-    for (const [u, intensity] of MOON.anchors[room.id] ?? MOON.anchors.default) {
-      const topX = clamp(min[0] + u * (max[0] - min[0]), min[0] + MOON.topHalfW, max[0] - MOON.topHalfW);
-      shafts.push({
-        roomId: room.id,
-        top: [topX, yTop, zTop],
-        bot: [
-          clamp(topX + MOON.slant[0] * drop, min[0] + MOON.botHalfW, max[0] - MOON.botHalfW),
-          clamp(yTop + MOON.slant[1] * drop, min[1] + MOON.wallInset, max[1] - MOON.wallInset),
-          zBot,
-        ],
-        topHalfW: MOON.topHalfW, botHalfW: MOON.botHalfW, color: MOON_COLOR, intensity,
-      });
-    }
+    const opening = MOON.openings[room.id];
+    if (!opening) continue;
+    const [x, intensity] = opening, { min, max } = room.bounds;
+    const top = [x, max[1] - MOON.wallGap, MOON.topZ];
+    const drop = solids.reduce((t, s) => Math.min(t, rayBoxEntry(top, dir, s.min, s.max)), MOON.topZ - min[2]);
+    shafts.push({
+      roomId: room.id, top, bot: top.map((v, a) => v + dir[a] * drop),
+      topHalfW: MOON.topHalfW, botHalfW: MOON.topHalfW + MOON.spread * drop * Math.hypot(...dir),
+      color: MOON_COLOR, intensity,
+    });
   }
   const data = new Float32Array(shafts.length * SHAFT_FLOATS);
   shafts.forEach((s, i) => {
@@ -1789,8 +1815,8 @@ export async function createRenderer3D({
   const fgMesh = uploadMesh(fgFrame.vertices, fgFrame.indices);
   const fgRangeByRoom = new Map(fgFrame.rooms.map((r) => [r.roomId, r]));
   const moon = buildMoonShafts(priors);
-  const shaftBuf = makeBuffer(moon.data, BU.STORAGE);
   const shaftCount = moon.shafts.length;
+  const shaftBuf = makeBuffer(shaftCount ? moon.data : new Float32Array(SHAFT_FLOATS), BU.STORAGE);   // never 0-sized
 
   // ── Bind group layouts
   const shadowSceneBGL = device.createBindGroupLayout({ entries: [
@@ -2341,7 +2367,7 @@ export async function createRenderer3D({
     drawList(mp, 0);
     if (charSlot >= 0) drawCharacter(mp, skinMainPipe, charSlot);
     mp.setBindGroup(0, vfxBG);
-    if (cinemaFx) {
+    if (cinemaFx && shaftCount > 0) {
       mp.setPipeline(shaftPipe); mp.draw(6, shaftCount);
       drawCalls++;
     }
