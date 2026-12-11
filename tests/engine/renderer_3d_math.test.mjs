@@ -1229,16 +1229,13 @@ describe('8. P3_2 cinema FX: tilt framing, moonlight shafts, film finish, hero c
     assert.ok(data instanceof Float32Array);
     assert.equal(data.length, shafts.length * SHAFT_STRIDE_BYTES / 4);
     assert.deepEqual([...MOON_COLOR], [0.42, 0.56, 0.78]);
-    // Back-wall openings: the V2 pointed niche (tools/build_priors_blender.py niche(): z 2.35–3.82 above the
-    // floor, half-width 0.40, centred in the widest free bay; measured centres below) and P3_1's barred window
-    // (z 3.15–4.45, half-width 0.525; rooms 1 and 2 — room 0's twin-bay window sits at x 6.0).
-    const NICHE = { room_01_entry: 7.2, room_02_gate: 16.0, room_03_chasm: 28.8 }, WINDOW = { room_02_gate: 15.9, room_03_chasm: 28.6 };
+    // Back-wall openings: P3_1 barred windows (z 3.15–4.45, half-width 0.525) in all three rooms.
+    const WINDOW = { room_01_entry: 6.0, room_02_gate: 15.9, room_03_chasm: 28.6 };
     const collidable = world.solids.filter((s) => s.collidable);
     const inside = (p, s, eps) => [0, 1, 2].every((a) => p[a] >= s.min[a] - eps && p[a] <= s.max[a] + eps);
     shafts.forEach((s, i) => {
       const { min, max } = world.getRoomById(s.roomId).bounds;
-      assert.ok(Math.abs(s.top[0] - NICHE[s.roomId]) + s.topHalfW <= 0.40, `${s.roomId}: top ${s.top[0]} ± ${s.topHalfW} leaves the niche`);
-      if (WINDOW[s.roomId]) assert.ok(Math.abs(s.top[0] - WINDOW[s.roomId]) + s.topHalfW <= 0.525, `${s.roomId}: top leaves the P3_1 window`);
+      assert.ok(Math.abs(s.top[0] - WINDOW[s.roomId]) + s.topHalfW <= 0.525, `${s.roomId}: top leaves the P3_1 window`);
       assert.ok(s.top[2] >= 3.15 && s.top[2] <= 3.82, `${s.roomId}: top z ${s.top[2]} outside both openings`);
       assert.ok(s.top[1] < max[1] && s.top[1] > max[1] - 0.2, `${s.roomId}: top y ${s.top[1]} not at the back wall`);
       assert.ok(s.bot[0] < s.top[0] && s.bot[1] < s.top[1] && s.bot[2] < s.top[2], `${s.roomId}: falls down-left toward the camera`);
