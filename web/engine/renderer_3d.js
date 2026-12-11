@@ -2,13 +2,13 @@
 //
 // Two halves (see wiki/game_engine.md, .dagr/briefs/T4_plan.md and .dagr/briefs/V2_plan.md):
 //   (A) Pure-JS builders & packers (binary parsers, graybox/unit-box meshes, UBO/instance packing,
-//       shadow VP, plate projection & manifest parsing, tone curves, articulated dummy). Zero DOM/WebGPU
-//       deps, unit-tested in Node 20+.
+//       shadow VP, plate projection & manifest parsing, tone curves, articulated dummy, cinema foreground
+//       frame & moonlight shafts). Zero DOM/WebGPU deps, unit-tested in Node 20+.
 //   (B) createRenderer3D(): WebGPU device and one HDR frame graph per render():
 //         key shadow → dynamic-only shadow → plate depth (on room change) →
-//         main pass (4× MSAA rgba16float: static PBR + camera-projected NB3 plates, skinned Prince,
-//         smoke, fire, dust) → half-res bloom (bright, blur H, blur V) → ACES composite + vignette +
-//         scalar-Y grain into the swapchain.
+//         main pass (4× MSAA rgba16float: tilt_3d foreground frame, static PBR + camera-projected NB3
+//         plates, skinned Prince, moonlight shafts, smoke, fire, dust) → half-res bloom (bright, blur H,
+//         blur V) → ACES composite + lens vignette + 35mm film grain into the swapchain.
 //       Every GPU object is created at init, resize() or setRoomPlates(); render() only writes buffers
 //       and encodes passes (zero GPU object creation, zero JS heap allocation of its own).
 //
@@ -195,12 +195,13 @@ const put3 = (out, o, v) => { out[o] = v[0]; out[o + 1] = v[1]; out[o + 2] = v[2
 /**
  * Writes the exact 496-byte SceneUBO layout (T4_plan §3.1) into `outF32` (>= 124 floats).
  * `lights`: [{ pos: [x,y,z], radius, color: [r,g,b], intensity }], clamped to MAX_LIGHTS.
+ * heroFootZ / heroFootAO (lightMeta.zw): the grounded Prince's feet height (m) and foot-occlusion strength.
  */
 export function packSceneUBO(outF32, {
   viewProj, lightVP, camPos = ZERO3, simTime = 0,
   keyDir = ZERO3, keyIntensity = 0, keyColor = ZERO3, shadowBias = 0,
   ambientSky = ZERO3, hazeDensity = 0, ambientGnd = ZERO3, hazeHeightFalloff = 0,
-  hazeColor = ZERO3, exposure = 1, shadowTexelSize = 0, lights = [],
+  hazeColor = ZERO3, exposure = 1, shadowTexelSize = 0, heroFootZ = 0, heroFootAO = 0, lights = [],
 }) {
   if (outF32.length < SCENE_UBO_FLOATS) throw new Error(`packSceneUBO: need ${SCENE_UBO_FLOATS} floats, got ${outF32.length}`);
   outF32.set(viewProj, 0);
@@ -212,7 +213,7 @@ export function packSceneUBO(outF32, {
   put3(outF32, 48, ambientGnd); outF32[51] = hazeHeightFalloff;
   put3(outF32, 52, hazeColor); outF32[55] = exposure;
   const n = Math.min(lights.length, MAX_LIGHTS);
-  outF32[56] = n; outF32[57] = shadowTexelSize; outF32[58] = 0; outF32[59] = 0;
+  outF32[56] = n; outF32[57] = shadowTexelSize; outF32[58] = heroFootZ; outF32[59] = heroFootAO;
   for (let i = 0; i < MAX_LIGHTS; i++) {
     const o = LIGHTS_OFFSET + i * LIGHT_FLOATS;
     if (i < n) {
@@ -606,8 +607,14 @@ const PLATE = Object.freeze({
 });
 // V2A lookdev. Hero light (the Prince only, styleId HERO_STYLE): a warm fill from just above the lens
 // plus a torch-side rim, so the white tunic and crimson sash read against the darker stone in every room.
+// P3_2 cohesion (photographed inside the room, not pasted on the plate): matte cloth (roughness lifted
+// toward 1, dielectric F0 0.025), a soft warm wrap of the torches round the tunic, and occlusion fading
+// up from the soles of the grounded Prince (footAO at the soles, e^(−footAOExp·h) above them).
 const HERO_STYLE = 9;
-const HERO = Object.freeze({ fillColor: [1.0, 0.86, 0.70], fillIntensity: 0.75, fillLift: 0.45, rimGain: 2.2, rimPower: 3.0 });
+const HERO = Object.freeze({
+  fillColor: [1.0, 0.84, 0.64], fillIntensity: 0.54, fillLift: 0.45, rimGain: 1.65, rimPower: 3.0,
+  roughLift: 0.35, f0: 0.025, torchWrap: 0.22, footAO: 0.38, footAOExp: 7.5,
+});
 const FLAME_COVER = 0.6;   // how much of the wall behind a torch flame its body hides (premultiplied alpha)
 // Split-tone grade (display-linear, luminance-preserving): deep shadows lean slate/indigo, torch-lit
 // highlights lean amber — the classic PoP warm-vs-cool balance instead of uniformly muddy brown.
@@ -616,6 +623,142 @@ const lumaNorm = (c) => { const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2
 // Gain calibration: plate-camera MRT render (GAIN_GRID × GAIN_BLOCK px) block-summed into GAIN_GRID.
 const GAIN_GRID = Object.freeze([32, 18]), GAIN_BLOCK = 16;
 const CALIB_SIZE = Object.freeze(GAIN_GRID.map((n) => n * GAIN_BLOCK));
+
+// ───────────────────────────── Cinema FX: foreground frame & moonlight shafts ─────────────────────────────
+
+// Dark carved-stone proscenium on each room's near cutaway plane (P3_2_plan §1), drawn only in tilt_3d.
+// Its splayed opening is the room's 0° camera2d frustum at PLATE_DEFAULT_ASPECT scaled by `pad`, so it
+// covers nothing at 0° and slides across the viewport edges under tilt (a diorama depth cue that also
+// hides the void past the room). `back` / `near`: depths (m) in front of the room's front bound; wings
+// (m) reach past the opening so extreme tilts and ultrawide viewports never see past the frame.
+const FG = Object.freeze({
+  pad: 1.008, back: 0.05, near: 0.65, wingX: 6.0, wingZ: 5.0,
+  baseColor: [0.055, 0.050, 0.056], roughness: 0.92, styleId: MATERIAL_PALETTE.stone_pillar.styleId,
+});
+const HEX_VERTS = 24, HEX_INDICES = 36;
+export const FG_SLABS_PER_ROOM = 4;   // left pier, right pier, top lintel, bottom sill (in that order)
+// Hexahedron corner k = x + 2y + 4z (each bit picks the low / high side, as for a box); faces are corner
+// quads, CCW seen from outside: +X, −X, +Y, −Y, +Z, −Z.
+const HEX_FACES = [[1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]];
+
+// Writes one hexahedron with planar (possibly splayed) faces at vertex `v0`: 24 verts / 36 indices in the
+// .hmesh layout, flat normals, world-planar metre UVs across the dominant normal axis, extra = 1.
+function writeHex(verts, idx, v0, i0, corners) {
+  let v = v0, i = i0;
+  for (const face of HEX_FACES) {
+    const [p0, p1, p2] = [corners[face[0]], corners[face[1]], corners[face[2]]];
+    const ax = p1[0] - p0[0], ay = p1[1] - p0[1], az = p1[2] - p0[2];
+    const bx = p2[0] - p0[0], by = p2[1] - p0[1], bz = p2[2] - p0[2];
+    const n = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
+    const len = Math.hypot(n[0], n[1], n[2]);
+    for (let k = 0; k < 3; k++) n[k] /= len;
+    const dom = Math.abs(n[0]) >= Math.abs(n[1]) && Math.abs(n[0]) >= Math.abs(n[2]) ? 0 : Math.abs(n[1]) >= Math.abs(n[2]) ? 1 : 2;
+    const ua = dom === 0 ? 1 : 0, va = dom === 2 ? 1 : 2;
+    const base = v;
+    for (const k of face) {
+      const p = corners[k], o = v * HMESH_FLOATS;
+      put3(verts, o, p); put3(verts, o + 3, n);
+      verts[o + 6] = p[ua]; verts[o + 7] = p[va];
+      verts[o + 8] = 1; verts[o + 9] = 1; verts[o + 10] = 1; verts[o + 11] = 1;
+      v++;
+    }
+    idx[i++] = base; idx[i++] = base + 1; idx[i++] = base + 2;
+    idx[i++] = base; idx[i++] = base + 2; idx[i++] = base + 3;
+  }
+}
+
+// Corners of a slab between the rectangles rn (at y = yN) and rb (at y = yB), each [x0, x1, z0, z1].
+const slabCorners = (rn, rb, yN, yB) => Array.from({ length: 8 }, (_, k) => {
+  const r = k & 2 ? rb : rn;
+  return [r[k & 1], k & 2 ? yB : yN, r[2 + (k >> 2)]];
+});
+
+/**
+ * Foreground framing surround of every room, derived from its camera2d (every PoP camera2d looks along
+ * +Y): 4 watertight splayed stone slabs per room between y = front − FG.near and y = front − FG.back.
+ * Returns { vertices, indices (.hmesh layout), rooms: [{ roomId, firstIndex, indexCount }] }.
+ */
+export function buildForegroundFrameMesh(priors, aspect = PLATE_DEFAULT_ASPECT) {
+  const rooms = priors.rooms;
+  const roomVerts = FG_SLABS_PER_ROOM * HEX_VERTS, roomIndices = FG_SLABS_PER_ROOM * HEX_INDICES;
+  const vertices = new Float32Array(rooms.length * roomVerts * HMESH_FLOATS);
+  const indices = new Uint32Array(rooms.length * roomIndices);
+  const ranges = rooms.map((room, r) => {
+    const cam = room.camera2d, [ex, ey, ez] = cam.pos;
+    const tanY = Math.tan((cam.fovDeg * DEG) / 2) * FG.pad, tanX = tanY * aspect;
+    const yN = room.bounds.min[1] - FG.near, yB = room.bounds.min[1] - FG.back;
+    const opening = (y) => [ex - (y - ey) * tanX, ex + (y - ey) * tanX, ez - (y - ey) * tanY, ez + (y - ey) * tanY];
+    const n = opening(yN), b = opening(yB);
+    const X0 = b[0] - FG.wingX, X1 = b[1] + FG.wingX, Z0 = b[2] - FG.wingZ, Z1 = b[3] + FG.wingZ;
+    const slabs = [
+      [[X0, n[0], n[2], n[3]], [X0, b[0], b[2], b[3]]],   // left pier
+      [[n[1], X1, n[2], n[3]], [b[1], X1, b[2], b[3]]],   // right pier
+      [[X0, X1, n[3], Z1], [X0, X1, b[3], Z1]],           // top lintel (full width: piers meet it on a shared plane)
+      [[X0, X1, Z0, n[2]], [X0, X1, Z0, b[2]]],           // bottom sill
+    ];
+    slabs.forEach(([rn, rb], s) => {
+      writeHex(vertices, indices, r * roomVerts + s * HEX_VERTS, r * roomIndices + s * HEX_INDICES, slabCorners(rn, rb, yN, yB));
+    });
+    return { roomId: room.id, firstIndex: r * roomIndices, indexCount: roomIndices };
+  });
+  return { vertices, indices, rooms: ranges };
+}
+
+export const SHAFT_STRIDE_BYTES = 48;   // WGSL MoonShaft: topRad, botRad, colInt (3 × vec4<f32>)
+export const MOON_COLOR = Object.freeze([0.42, 0.56, 0.78]);
+const SHAFT_FLOATS = SHAFT_STRIDE_BYTES / 4;
+// Cool moonlight falling from high ceiling grates against the warm torches (P3_2_plan §2). One castle-wide
+// slant (m of x / y travel per m of drop: upper-right-back → lower-left-front); per room [u, HDR radiance]
+// anchors (u = 0..1 along the room's x span) sit between the torches and clear of solid lintels, with a
+// generic pair for any other room. Shafts start `ceilInset` below the ceiling and `backInset` in front of
+// the back wall and end `floorLift` above the room's lowest bound (`pitLift` in a pit room); their ends stay
+// inside the room's x / y bounds (x by the half-width, y by `wallInset`). Peak radiance stays far below
+// the bloom threshold.
+const MOON = Object.freeze({
+  slant: [-0.34, -0.36], topHalfW: 0.42, botHalfW: 0.95,
+  ceilInset: 0.20, backInset: 0.35, wallInset: 0.5, floorLift: 0.8, pitLift: 1.3, pitBelow: -1.0,
+  anchors: Object.freeze({
+    room_01_entry: [[0.62, 0.20], [0.15, 0.13]],   // over the terrace lip between the torches; spawn corner
+    room_02_gate: [[0.37, 0.20], [0.89, 0.14]],    // onto the pressure plate, clear of the lintel; past the portcullis
+    room_03_chasm: [[0.50, 0.22], [0.92, 0.14]],   // plunging into the chasm; framing the exit arch
+    default: [[0.42, 0.18], [0.82, 0.13]],
+  }),
+});
+
+/**
+ * Two angled moonlight shafts per room, derived from room.bounds. Returns { shafts: [{ roomId, top, bot,
+ * topHalfW, botHalfW, color, intensity }], data: Float32Array (SHAFT_STRIDE_BYTES per shaft, WGSL MoonShaft) }.
+ */
+export function buildMoonShafts(priors) {
+  const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
+  const shafts = [];
+  for (const room of priors.rooms) {
+    const { min, max } = room.bounds;
+    const zTop = max[2] - MOON.ceilInset, yTop = max[1] - MOON.backInset;
+    const zBot = min[2] + (min[2] < MOON.pitBelow ? MOON.pitLift : MOON.floorLift), drop = zTop - zBot;
+    for (const [u, intensity] of MOON.anchors[room.id] ?? MOON.anchors.default) {
+      const topX = clamp(min[0] + u * (max[0] - min[0]), min[0] + MOON.topHalfW, max[0] - MOON.topHalfW);
+      shafts.push({
+        roomId: room.id,
+        top: [topX, yTop, zTop],
+        bot: [
+          clamp(topX + MOON.slant[0] * drop, min[0] + MOON.botHalfW, max[0] - MOON.botHalfW),
+          clamp(yTop + MOON.slant[1] * drop, min[1] + MOON.wallInset, max[1] - MOON.wallInset),
+          zBot,
+        ],
+        topHalfW: MOON.topHalfW, botHalfW: MOON.botHalfW, color: MOON_COLOR, intensity,
+      });
+    }
+  }
+  const data = new Float32Array(shafts.length * SHAFT_FLOATS);
+  shafts.forEach((s, i) => {
+    const o = i * SHAFT_FLOATS;
+    put3(data, o, s.top); data[o + 3] = s.topHalfW;
+    put3(data, o + 4, s.bot); data[o + 7] = s.botHalfW;
+    put3(data, o + 8, s.color); data[o + 11] = s.intensity;
+  });
+  return { shafts, data };
+}
 
 // ───────────────────────────── WGSL ─────────────────────────────
 
@@ -632,7 +775,7 @@ struct SceneUBO {
   ambientSky : vec4<f32>,   // w = hazeDensity
   ambientGnd : vec4<f32>,   // w = hazeHeightFalloff
   hazeColExp : vec4<f32>,   // w = exposure
-  lightMeta  : vec4<f32>,   // x = lightCount, y = shadow texel size
+  lightMeta  : vec4<f32>,   // x = lightCount, y = shadow texel size, z = hero feet z (m), w = hero foot AO
   lights     : array<PointLight, ${MAX_LIGHTS}>,
 };
 struct InstanceData {
@@ -836,9 +979,12 @@ fn shadePBR(in : VSOut, ff : bool) -> Shade {
   let proc = I.baseCol.rgb * proceduralTint(u32(I.pbrParam.w + 0.5), in.uv, fw);
   let alb = mix(proc, I.baseCol.rgb * pow(max(albT, vec3<f32>(1e-4)), vec3<f32>(2.2)), texSel);
   let ao = mix(1.0, ormT.r, texSel);
-  let rough = clamp(mix(I.pbrParam.x, ormT.g, texSel), 0.04, 1.0);
+  // The Prince's linen and cotton read matte under the plate's torchlight (no plastic sheen).
+  let isHero = u32(I.pbrParam.w + 0.5) == ${HERO_STYLE}u;
+  let rawRough = clamp(mix(I.pbrParam.x, ormT.g, texSel), 0.04, 1.0);
+  let rough = select(rawRough, mix(rawRough, 1.0, ${f8(HERO.roughLift)}), isHero);
   let metal = clamp(mix(I.pbrParam.y, ormT.b, texSel), 0.0, 1.0);
-  let F0 = mix(vec3<f32>(0.04), alb, metal);
+  let F0 = mix(vec3<f32>(select(0.04, ${f8(HERO.f0)}, isHero)), alb, metal);
 
   let camPos = U.camPosTime.xyz;
   let V = normalize(camPos - in.wPos);
@@ -856,7 +1002,8 @@ fn shadePBR(in : VSOut, ff : bool) -> Shade {
   col += U.ambientSky.rgb * pow(1.0 - NdV, 4.0) * 0.6;   // cool rim
   col += I.emissive.rgb;
 
-  // Hero light (the Prince): warm lens-side fill + torch rim on the silhouette (uniform per draw).
+  // Hero light (the Prince): warm lens-side fill, torch rim on the silhouette plus a soft warm wrap of
+  // each torch round the cloth, then contact occlusion fading up from the soles (uniform per draw).
   if (u32(I.pbrParam.w + 0.5) == ${HERO_STYLE}u) {
     let Lf = normalize(V + vec3<f32>(0.0, 0.0, ${f8(HERO.fillLift)}));
     col += brdf(N, V, Lf, alb, F0, rough, metal) * vec3<f32>(${HERO.fillColor.map(f8).join(', ')}) * ${f8(HERO.fillIntensity)};
@@ -866,8 +1013,10 @@ fn shadePBR(in : VSOut, ff : bool) -> Shade {
       let Lv = Lt.posRadius.xyz - in.wPos;
       let d2 = max(dot(Lv, Lv), 1e-6);
       let wrap = saturate(dot(N, Lv * inverseSqrt(d2)) * 0.5 + 0.5);
-      col += alb * Lt.colInt.rgb * (Lt.colInt.w * lightAtten(d2, Lt.posRadius.w) * rimMask * wrap * wrap);
+      let wrapDiff = pow(wrap, 1.6) * ${f8(HERO.torchWrap / Math.PI)};
+      col += alb * Lt.colInt.rgb * (Lt.colInt.w * lightAtten(d2, Lt.posRadius.w) * (rimMask * wrap * wrap + wrapDiff));
     }
+    col *= 1.0 - U.lightMeta.w * exp(-max(in.wPos.z - U.lightMeta.z, 0.0) * ${f8(HERO.footAOExp)});
   }
 
   // Exponential haze, denser in low pits (chasm mist) and thinner toward the ceiling.
@@ -1065,12 +1214,14 @@ struct SVIn { @location(0) pos : vec3<f32>, @location(1) nrm : vec3<f32>, @locat
   }
 
   // Grounded soft elliptical contact shadow under the Prince on upward-facing receivers below his feet
-  // (works on plate, PBR and graybox alike; never reaches floors far below, e.g. the chasm).
+  // (works on plate, PBR and graybox alike; never reaches floors far below, e.g. the chasm): a soft
+  // ambient penumbra plus a tighter, darker boot-sole core (same 100 % peak).
   let dz = P.prince.z - in.wPos.z;
   if (P.prince.w > 0.001 && S.Ng.z > 0.5 && dz >= -0.08 && dz <= P.princeParams.z) {
     let h = max(dz, 0.0);
     let q = (in.wPos.xy - P.prince.xy) / (P.princeParams.xy + vec2<f32>(0.16, 0.10) * h);
-    col *= 1.0 - P.prince.w * exp(-h * 1.45) * exp(-dot(q, q));
+    let r2 = dot(q, q);
+    col *= 1.0 - P.prince.w * exp(-h * 1.45) * (0.65 * exp(-r2) + 0.35 * exp(-r2 * 3.2));
   }
   return vec4<f32>(col, 1.0);
 }
@@ -1179,8 +1330,14 @@ struct VfxUBO {
   dustMin  : vec4<f32>,               // xyz dust box min, w = mote count
   dustMax  : vec4<f32>,               // xyz dust box max
 };
+struct MoonShaft {                    // buildMoonShafts(), SHAFT_STRIDE_BYTES
+  topRad : vec4<f32>,                 // xyz grate anchor (m), w = half-width there (m)
+  botRad : vec4<f32>,                 // xyz lower end (m), w = half-width there (m)
+  colInt : vec4<f32>,                 // rgb moonlight colour, w = HDR radiance
+};
 @group(0) @binding(0) var<uniform> U : SceneUBO;
 @group(0) @binding(1) var<uniform> X : VfxUBO;
+@group(0) @binding(2) var<storage, read> shafts : array<MoonShaft>;
 
 struct VOut {
   @builtin(position) clip : vec4<f32>,
@@ -1342,6 +1499,38 @@ fn flameBase(i : u32) -> vec3<f32> { return U.lights[i].posRadius.xyz + vec3<f32
   let r2 = dot(in.uv, in.uv);
   return vec4<f32>(in.col * exp(-r2 * 3.0) * (1.0 - smoothstep(0.7, 1.0, r2)), 0.0);
 }
+
+// ── Moonlight shafts: one ribbon per shaft, spun about its axis to face the camera (additive).
+@vertex fn shaft_vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  let S = shafts[ii];
+  let c = quadCorner(vi);
+  let v = c.y * 0.5 + 0.5;                               // 0 at the grate, 1 at the lower end
+  let axis = normalize(S.botRad.xyz - S.topRad.xyz);
+  let spine = mix(S.topRad.xyz, S.botRad.xyz, v);
+  let rawSide = cross(axis, U.camPosTime.xyz - spine);
+  let sLen = length(rawSide);
+  // Looking straight down the beam (free orbit) has no defined side: fall back to a fixed one and fade.
+  let side = select(normalize(vec3<f32>(axis.z, 0.0, -axis.x)), rawSide / max(sLen, 1e-4), sLen > 1e-4);
+  let toMid = U.camPosTime.xyz - 0.5 * (S.topRad.xyz + S.botRad.xyz);
+  let viewVis = smoothstep(0.10, 0.42, length(cross(axis, toMid)) / max(length(toMid), 1e-4));
+  var o : VOut;
+  o.clip = U.viewProj * vec4<f32>(spine + side * (c.x * mix(S.topRad.w, S.botRad.w, v)), 1.0);
+  o.uv = vec2<f32>(c.x, v);
+  o.prm = vec4<f32>(f32(ii) * 11.7 + 1.3, 0.0, 0.0, viewVis);
+  o.col = S.colInt.rgb * S.colInt.w;
+  return o;
+}
+
+@fragment fn shaft_fs(in : VOut) -> @location(0) vec4<f32> {
+  let u = in.uv.x;
+  let v = clamp(in.uv.y, 0.0, 1.0);
+  let edge = pow(clamp(1.0 - u * u, 0.0, 1.0), 1.8);                 // soft round cross-section
+  // Grate-bar striations, crisp near the grate and blurring into penumbra further down.
+  let bars = 1.0 - mix(0.45, 0.12, v) * pow(clamp(0.5 + 0.5 * cos(u * PI * 3.0), 0.0, 1.0), 4.0);
+  let vFade = smoothstep(0.0, 0.08, v) * mix(1.0, 0.24, pow(v, 0.85)) * (1.0 - smoothstep(0.76, 1.0, v));
+  let dust = 0.76 + 0.34 * fbm3(vec2<f32>(u * 1.9 + in.prm.x, v * 2.5 - X.camUp.w * 0.14));   // slow drift
+  return vec4<f32>(in.col * (edge * bars * vFade * dust * in.prm.w), 0.0);
+}
 `;
 
 const BLUR_TAPS = computeBlurTaps(6, 3.0);
@@ -1403,24 +1592,31 @@ ${WGSL_BLUR_BODY}
   return vec4<f32>(blur(in.uv, vec2<f32>(0.0, Q.p0.y * Q.p0.z)), 1.0);
 }
 
-// Composite: hdr·exposure + bloom, radial vignette, ACES, split-tone grade, IEC sRGB, scalar-Y grain (wiki/camera.md:
-// shot + read noise in linear light, mapped through d(sRGB)/d(lin), identical on R/G/B → no chroma speckle).
+// Triangular-distributed noise with unit variance from one hash seed.
+fn triNoise(seed : u32) -> f32 { return (hash01(seed) + hash01(seed ^ 0x68bc21ebu) - 1.0) * 2.449; }
+
+// Composite: hdr·exposure + bloom, optical lens vignette, ACES, split-tone grade, IEC sRGB, 35mm film grain.
 @fragment fn composite_fs(in : FSIn) -> @location(0) vec4<f32> {
   let hdr = textureSampleLevel(tSrc, sLin, in.uv, 0.0).rgb * Q.p1.x;
   let bloom = textureSampleLevel(tBloom, sLin, in.uv, 0.0).rgb;
-  let uvC = in.uv * 2.0 - 1.0;
-  let vig = 1.0 - smoothstep(0.45, 1.35, dot(uvC, uvC)) * Q.p1.w;
+  // Lens falloff in scene-linear light, aspect-weighted: corners lose p1.w, the floor centre ~1 %.
+  let uvC = (in.uv * 2.0 - 1.0) * vec2<f32>(1.0, 0.85);
+  let vig = 1.0 - smoothstep(0.55, 1.65, dot(uvC, uvC)) * Q.p1.w;
   let toned = aces((hdr + bloom * Q.p1.y) * vig);
   let Y = dot(toned, vec3<f32>(0.2126, 0.7152, 0.0722));
   let tint = mix(vec3<f32>(${lumaNorm(GRADE.shadowTint).map(f8).join(', ')}), vec3<f32>(${lumaNorm(GRADE.highlightTint).map(f8).join(', ')}),
                  smoothstep(${f8(GRADE.lo)}, ${f8(GRADE.hi)}, Y));
   let lin = toned * mix(vec3<f32>(1.0), tint, ${f8(GRADE.strength)});
-  let px = vec2<u32>(in.pos.xy);
+  // 35mm grain, identical on R/G/B (no chroma speckle): 70 % in a 1080p-sized cell, so it keeps its
+  // apparent size at 4K (wiki/camera.md), + 30 % per-pixel fine grain. Emulsion response: strongest in
+  // shadows and midtones, rolled off in highlights and toward pure black.
   let f = u32(Q.p0.w);
-  let seed = hashu(px.x ^ hashu(px.y ^ hashu(f)));
-  let n = (hash01(seed) + hash01(seed ^ 0x68bc21ebu) - 1.0) * 2.449;   // triangular, unit variance
-  let dSdL = 1.0 / max(2.2 * pow(max(Y, 0.003), 1.2 / 2.2), 0.2);
-  let g = n * Q.p1.z * sqrt(Y + 0.0004) * dSdL;
+  let cell = vec2<u32>(in.pos.xy / max(1.0, 1.0 / (max(Q.p2.y, 1e-5) * 1080.0)));
+  let px = vec2<u32>(in.pos.xy);
+  let n = 0.70 * triNoise(hashu(cell.x ^ hashu(cell.y ^ hashu(f))))
+        + 0.30 * triNoise(hashu(px.x ^ hashu(px.y ^ hashu(f ^ 0x9e3779b9u))));
+  let filmW = smoothstep(0.0, 0.055, Y + 0.012) * (1.0 - smoothstep(0.45, 0.95, Y));
+  let g = n * Q.p1.z * filmW;
   return vec4<f32>(clamp(linearToSrgb(lin) + vec3<f32>(g), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 `;
@@ -1438,10 +1634,11 @@ const LIGHTING = Object.freeze({
   ambientSky: [0.026, 0.030, 0.050], ambientGnd: [0.050, 0.034, 0.020],
   hazeDensity: 0.012, hazeHeightFalloff: 0.35, hazeColor: [0.032, 0.028, 0.034], exposure: 1.5,
 });
-// Filmic post (exposed linear units). Grain σ ≈ 1.5 LSB: a clean cinema look that also dithers banding.
+// Filmic post (exposed linear units). Cinema FX (off with cinemaFx = false): 35mm grain amplitude 1.7 %
+// of full scale in the midtones (also dithers banding) and a 16 % optical corner falloff.
 const POST = Object.freeze({
   bloomStrength: 0.28, bloomThreshold: 1.15, bloomKnee: 0.5, bloomSpread: 1.6,
-  grainStrength: 0.012, vignetteStrength: 0.18,
+  grainStrength: 0.017, vignetteStrength: 0.16,
 });
 // Plate blend constants (V2_plan §1.3–1.6; tolerance in meters).
 const DUST_BOX = Object.freeze({ inset: 0.4, minY: -2.0, maxY: 2.2, minZ: 0.15, maxZ: 4.9 });
@@ -1461,7 +1658,8 @@ const setTranslation = (m, dx, dy, dz) => { m.set(IDENTITY); m[12] = dx; m[13] =
 
 /**
  * Creates the WebGPU renderer. See T4_plan §1.2 / V2_plan §1–3 for the returned API.
- * Throws if WebGPU is unavailable or shader / pipeline creation fails validation.
+ * cinemaFx (P3_2; toggled live by setCinemaFx): tilt_3d foreground frame, moonlight shafts, film grain
+ * and lens vignette. Throws if WebGPU is unavailable or shader / pipeline creation fails validation.
  */
 export async function createRenderer3D({
   canvas,
@@ -1470,6 +1668,7 @@ export async function createRenderer3D({
   msaa = 4,
   shadowSize = 1024,
   ktx2ManifestUrl = null,
+  cinemaFx = true,
   onError = null,
 }) {
   if (!canvas) throw new Error('renderer_3d: canvas is required');
@@ -1495,6 +1694,7 @@ export async function createRenderer3D({
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({ device, format, alphaMode: 'opaque' });
   msaa = msaa > 1 ? 4 : 1;
+  cinemaFx = !!cinemaFx;
 
   const BU = GPUBufferUsage, TU = GPUTextureUsage, VIS_V = GPUShaderStage.VERTEX, VIS_F = GPUShaderStage.FRAGMENT;
   let ktx2Loader = null;
@@ -1585,6 +1785,12 @@ export async function createRenderer3D({
   const grayMesh = uploadMesh(graybox.vertices, graybox.indices);
   const unitBox = buildUnitBoxMesh();
   const boxMesh = uploadMesh(unitBox.vertices, unitBox.indices);
+  const fgFrame = buildForegroundFrameMesh(priors);
+  const fgMesh = uploadMesh(fgFrame.vertices, fgFrame.indices);
+  const fgRangeByRoom = new Map(fgFrame.rooms.map((r) => [r.roomId, r]));
+  const moon = buildMoonShafts(priors);
+  const shaftBuf = makeBuffer(moon.data, BU.STORAGE);
+  const shaftCount = moon.shafts.length;
 
   // ── Bind group layouts
   const shadowSceneBGL = device.createBindGroupLayout({ entries: [
@@ -1621,6 +1827,7 @@ export async function createRenderer3D({
   const vfxBGL = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: VIS_V | VIS_F, buffer: { type: 'uniform' } },
     { binding: 1, visibility: VIS_V | VIS_F, buffer: { type: 'uniform' } },
+    { binding: 2, visibility: VIS_V, buffer: { type: 'read-only-storage' } },   // moonlight shafts
   ] });
   const postBGL = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: VIS_F, buffer: { type: 'uniform' } },
@@ -1646,6 +1853,7 @@ export async function createRenderer3D({
   ] });
   const vfxBG = device.createBindGroup({ layout: vfxBGL, entries: [
     { binding: 0, resource: { buffer: sceneUBO } }, { binding: 1, resource: { buffer: vfxUBO } },
+    { binding: 2, resource: { buffer: shaftBuf } },
   ] });
   const gainSrcBG = (plateView, pbrView) => device.createBindGroup({ layout: gainBGL, entries: [
     { binding: 0, resource: plateView }, { binding: 1, resource: pbrView },
@@ -1733,6 +1941,7 @@ export async function createRenderer3D({
       vfxPipe('smoke_vs', 'smoke_fs', OVER),
       vfxPipe('fire_vs', 'fire_fs', PREMUL),
       vfxPipe('dust_vs', 'dust_fs', ADD),
+      vfxPipe('shaft_vs', 'shaft_fs', ADD),
       postPipe('bloom_bright_fs', postBGL, HDR_FORMAT),
       postPipe('bloom_blur_h_fs', postBGL, HDR_FORMAT),
       postPipe('bloom_blur_v_fs', postBGL, HDR_FORMAT),
@@ -1743,7 +1952,7 @@ export async function createRenderer3D({
     failInit(`pipeline creation failed: ${err?.message ?? err}`);
   }
   const [staticShadowPipe, skinShadowPipe, staticMainPipe, skinMainPipe, plateDepthPipe, calibPipe, gainReducePipe, gainGlobalPipe,
-    smokePipe, firePipe, dustPipe, brightPipe, blurHPipe, blurVPipe, compositePipe] = pipes;
+    smokePipe, firePipe, dustPipe, shaftPipe, brightPipe, blurHPipe, blurVPipe, compositePipe] = pipes;
 
   const initErr = await device.popErrorScope();
   if (initErr) failInit(`init validation failed: ${initErr.message}`);
@@ -1775,6 +1984,7 @@ export async function createRenderer3D({
   const IRON = MATERIAL_PALETTE.iron_spikes;
   const torchParams = { modelMat: new Float32Array(16), baseColor: IRON.baseColor, roughness: IRON.roughness, metallic: IRON.metallic, emissive: ZERO3 };
   const meshParams = { modelMat: new Float32Array(16), baseColor: ZERO3, roughness: 0.8, metallic: 0, texMix: 0, styleId: 0, plateMix: 0 };
+  const fgParams = { modelMat: IDENTITY, baseColor: FG.baseColor, roughness: FG.roughness, metallic: 0, texMix: 0, styleId: FG.styleId, emissive: ZERO3, plateMix: 0 };
   const dummyParts = [];
   const sceneParams = {
     ...LIGHTING, viewProj: null, lightVP: shadowVP, camPos: null, simTime: 0, keyDir: KEY_DIR,
@@ -1963,7 +2173,8 @@ export async function createRenderer3D({
 
   function packFramePost() {
     postF32[0] = 1 / halfW; postF32[1] = 1 / halfH; postF32[2] = POST.bloomSpread * Math.max(1, height / 1080); postF32[3] = frameIndex;
-    postF32[4] = exposure; postF32[5] = POST.bloomStrength; postF32[6] = POST.grainStrength; postF32[7] = POST.vignetteStrength;
+    postF32[4] = exposure; postF32[5] = POST.bloomStrength;
+    postF32[6] = cinemaFx ? POST.grainStrength : 0; postF32[7] = cinemaFx ? POST.vignetteStrength : 0;
     postF32[8] = 1 / width; postF32[9] = 1 / height; postF32[10] = POST.bloomThreshold; postF32[11] = POST.bloomKnee;
   }
 
@@ -1985,6 +2196,17 @@ export async function createRenderer3D({
     const plate = plates.get(roomId) ?? null;
 
     drawCount = 0; instanceCount = 0; drawCalls = 0;
+
+    // Cinema foreground frame of the active room (tilt_3d only; room_2d and free_orbit stay unframed).
+    // First in the main pass so it early-Z rejects the room behind it; flags 0: it never casts a shadow
+    // and never enters the plate-depth or calibration passes.
+    if (cinemaFx && cameraState.mode === 'tilt_3d' && hideCutaway) {
+      const fg = fgRangeByRoom.get(room.id), slot = allocSlots(1);
+      if (slot >= 0) {
+        packInstance(instF32, slot, fgParams);
+        pushDraw(fgMesh, fg.firstIndex, fg.indexCount, slot, 1, 0, defaultMatBG);
+      }
+    }
 
     // Graybox solids: one translation instance each; cutaway solids never cast and hide behind the 2D camera.
     if (grayboxVisible) {
@@ -2062,6 +2284,9 @@ export async function createRenderer3D({
     sceneParams.viewProj = cameraState.viewProj;
     sceneParams.camPos = cameraState.eye;
     sceneParams.simTime = simTime;
+    const grounded = !!playerPose && playerPose.grounded !== false;   // no foot occlusion mid-air
+    sceneParams.heroFootZ = grounded ? playerPose.z : 0;
+    sceneParams.heroFootAO = grounded ? HERO.footAO : 0;
     packSceneUBO(uboF32, sceneParams);
     packFramePlate(plate, room, roomId, playerPose, simTime);
     packFrameVfx(cameraState.view, simTime);
@@ -2115,13 +2340,16 @@ export async function createRenderer3D({
     mp.setBindGroup(2, plate ? plate.bg : defaultPlateBG);
     drawList(mp, 0);
     if (charSlot >= 0) drawCharacter(mp, skinMainPipe, charSlot);
+    mp.setBindGroup(0, vfxBG);
+    if (cinemaFx) {
+      mp.setPipeline(shaftPipe); mp.draw(6, shaftCount);
+      drawCalls++;
+    }
     if (lights.length > 0) {
-      mp.setBindGroup(0, vfxBG);
       mp.setPipeline(smokePipe); mp.draw(6, lights.length * SMOKE_PER_TORCH);
       mp.setPipeline(firePipe); mp.draw(6, lights.length * FIRE_PER_TORCH);
       drawCalls += 2;
     }
-    mp.setBindGroup(0, vfxBG);
     mp.setPipeline(dustPipe); mp.draw(6, DUST_MOTES);
     drawCalls++;
     mp.end();
@@ -2330,10 +2558,13 @@ export async function createRenderer3D({
 
     setGrayboxVisible(visible) { grayboxVisible = !!visible; },
 
+    // Foreground frame, moonlight shafts, film grain and lens vignette on / off (A/B: pop_live ?fx=0).
+    setCinemaFx(enabled) { cinemaFx = !!enabled; },
+
     getStats() {
       return {
         drawCalls, instanceCount, msaa, width, height, mode: roomMeshes.length > 0 ? 'hmesh' : 'graybox',
-        platesLoaded: plates.size, plateActive: plates.has(shadowRoomId),
+        platesLoaded: plates.size, plateActive: plates.has(shadowRoomId), cinemaFx,
       };
     },
   };

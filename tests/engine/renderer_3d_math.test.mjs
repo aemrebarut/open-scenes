@@ -2,8 +2,9 @@
 // Pure-JS half of web/engine/renderer_3d.js: binary parsers, graybox/unit-box meshes, UBO/instance
 // packers, room shadow VP and the articulated dummy. Section 5 drives createRenderer3D against a tiny
 // fake WebGPU device to pin resize / culling / skin-palette / teardown contracts. Section 6 pins the V2
-// plate math (projection, manifest, tone curves, bloom taps) and section 7 the V2 frame graph contracts
-// (zero per-frame GPU object creation, plate routing and lifecycle). No real GPU required.
+// plate math (projection, manifest, tone curves, bloom taps), section 7 the V2 frame graph contracts
+// (zero per-frame GPU object creation, plate routing and lifecycle) and section 8 the P3_2 cinema FX
+// (tilt framing, moonlight shafts, film finish, hero cohesion). No real GPU required.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,8 +18,9 @@ import {
   packPlateUBO, computePlateProjection, computeRoomFlicker, torchFlicker, platesFromManifest,
   srgbToLinear, linearToSrgb, acesFilm, invAcesFilm, computeBlurTaps,
   plateRoomSpan, PLATE_FEATHER_TAPS, plateFeatherVisibility,
+  FG_SLABS_PER_ROOM, buildForegroundFrameMesh, SHAFT_STRIDE_BYTES, MOON_COLOR, buildMoonShafts,
 } from '../../web/engine/renderer_3d.js';
-import { createCameraRig } from '../../web/engine/camera_rig.js';
+import { createCameraRig, TILT_LIMITS } from '../../web/engine/camera_rig.js';
 
 const PRIORS_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/scene_priors.json', import.meta.url));
 const raw = JSON.parse(readFileSync(PRIORS_PATH, 'utf8'));
@@ -382,7 +384,7 @@ function makeFakeGPU() {
   const stats = {
     deviceDestroyed: 0, unconfigured: 0, listeners: 0, lastInstances: null,
     creates: {}, textures: [], texDestroyed: 0, bitmapsClosed: 0, bitmapOpts: null,
-    passes: [], lastPlate: null, shaders: [], pipelines: [],
+    passes: [], draws: [], lastPlate: null, lastScene: null, lastPost: null, shaders: [], pipelines: [],
   };
   const stub = (own = {}) => new Proxy(own, {
     get: (t, k) => (k in t ? t[k] : k === 'then' || typeof k === 'symbol' ? undefined : () => stub()),
@@ -396,7 +398,9 @@ function makeFakeGPU() {
       return (...args) => { stats.creates[k] = (stats.creates[k] ?? 0) + 1; return v(...args); };
     },
   });
-  // Render passes are recorded as { colors: [{ format, size }], depth } (views remember their texture).
+  // Render passes are recorded as { colors: [{ format, size }], depth } (views remember their texture);
+  // their draws go to stats.draws as { pass (index into passes), entry (pipeline vertex entry point),
+  // count, instances, firstIndex, firstInstance }.
   const dims = (sz) => (Array.isArray(sz) ? [...sz] : [sz.width, sz.height ?? 1]);
   const target = (a) => (a.view?.desc?.format ? { format: a.view.desc.format, size: dims(a.view.desc.size) } : 'swapchain');
   const device = counting({
@@ -406,20 +410,29 @@ function makeFakeGPU() {
     },
     createCommandEncoder: () => stub({
       beginRenderPass: (d) => {
-        stats.passes.push({ colors: (d.colorAttachments ?? []).map(target), depth: !!d.depthStencilAttachment });
-        return stub();
+        const pass = stats.passes.push({ colors: (d.colorAttachments ?? []).map(target), depth: !!d.depthStencilAttachment }) - 1;
+        let entry = null;
+        return stub({
+          setPipeline: (p) => { entry = p.desc?.vertex?.entryPoint ?? null; },
+          draw: (count, instances = 1) => { stats.draws.push({ pass, entry, count, instances }); },
+          drawIndexed: (count, instances = 1, firstIndex = 0, baseVertex = 0, firstInstance = 0) => {
+            stats.draws.push({ pass, entry, count, instances, firstIndex, firstInstance });
+          },
+        });
       },
     }),
     features: new Set(),
     limits: { maxTextureDimension2D: 8192 },
     lost: new Promise(() => {}),
-    queue: stub({   // keep the last per-frame instance upload and PlateUBO (the only writes of those sizes)
+    queue: stub({   // keep the last per-frame instance, Scene, Plate and Post uploads (the only writes of those sizes)
       writeBuffer: (buf, off, data, dOff = 0, size) => {
         if (data.length === MAX_INSTANCES * 28) stats.lastInstances = data.slice(dOff, dOff + size);
+        if (data.length === SCENE_UBO_BYTES / 4) stats.lastScene = data.slice();
         if (data.length === PLATE_UBO_BYTES / 4) stats.lastPlate = data.slice();
+        if (data.length === POST_UBO_BYTES / 4) stats.lastPost = data.slice();
       },
     }),
-    createRenderPipelineAsync: async (desc) => { stats.pipelines.push(desc); return stub(); },
+    createRenderPipelineAsync: async (desc) => { stats.pipelines.push(desc); return stub({ desc }); },
     createShaderModule: ({ code }) => { stats.shaders.push(code); return { getCompilationInfo: async () => ({ messages: [] }) }; },
     popErrorScope: async () => null,
     addEventListener: () => { stats.listeners++; },
@@ -439,12 +452,15 @@ function makeFakeGPU() {
   return { gpu, canvas, stats };
 }
 
+// WebGPU enum globals the renderer reads (installed per fake-device section).
+const GPU_FLAGS = {
+  GPUBufferUsage: { VERTEX: 32, INDEX: 16, UNIFORM: 64, STORAGE: 128, COPY_DST: 8 },
+  GPUTextureUsage: { COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 },
+  GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+};
+
 describe('5. createRenderer3D lifecycle on a fake WebGPU device (review regressions)', () => {
-  const FLAGS = {
-    GPUBufferUsage: { VERTEX: 32, INDEX: 16, UNIFORM: 64, STORAGE: 128, COPY_DST: 8 },
-    GPUTextureUsage: { COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 },
-    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
-  };
+  const FLAGS = GPU_FLAGS;
   let fake;
   before(() => { for (const [k, v] of Object.entries(FLAGS)) globalThis[k] = v; });
   after(() => {
@@ -776,11 +792,7 @@ describe('6. V2 plate math: projection, manifest, tone curves, bloom taps', () =
 // ───────────────────────── 7. V2 frame graph on the fake WebGPU device ─────────────────────────
 
 describe('7. V2 frame graph on a fake WebGPU device (plates, VFX, bloom, zero allocation)', () => {
-  const FLAGS = {
-    GPUBufferUsage: { VERTEX: 32, INDEX: 16, UNIFORM: 64, STORAGE: 128, COPY_DST: 8 },
-    GPUTextureUsage: { COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 },
-    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
-  };
+  const FLAGS = GPU_FLAGS;
   let fake;
   before(() => { for (const [k, v] of Object.entries(FLAGS)) globalThis[k] = v; });
   after(() => {
@@ -1037,5 +1049,248 @@ describe('7. V2 frame graph on a fake WebGPU device (plates, VFX, bloom, zero al
     r.resize(1001, 601);
     assert.deepEqual(sizesSince(n).sort(), ['1001x601', '1001x601', '500x300', '500x300']);
     r.destroy();
+  });
+});
+
+describe('8. P3_2 cinema FX: tilt framing, moonlight shafts, film finish, hero cohesion', () => {
+  const SLAB_VERTS = 24, SLAB_INDICES = 36, ROOM_INDICES = FG_SLABS_PER_ROOM * SLAB_INDICES;
+  // Inner (aperture) edge of each slab of room r in NDC: left pier max x, right pier min x, top lintel
+  // min y, bottom sill max y. Every frame vertex must sit in front of the camera.
+  const innerEdges = (vertices, r, vp) => [0, 1, 2, 3].map((s) => {
+    const p = Array.from({ length: SLAB_VERTS }, (_, k) => {
+      const [x, y, z] = vtx(vertices, (r * FG_SLABS_PER_ROOM + s) * SLAB_VERTS + k), c = xform(vp, x, y, z);
+      assert.ok(c[3] > 0, 'frame vertex behind the camera');
+      return [c[0] / c[3], c[1] / c[3]];
+    });
+    const axis = p.map((q) => q[s >> 1]);
+    return s === 0 || s === 3 ? Math.max(...axis) : Math.min(...axis);
+  });
+
+  test('buildForegroundFrameMesh: 4 closed, planar, outward slabs per room on the near cutaway plane', () => {
+    const { vertices, indices, rooms } = buildForegroundFrameMesh(world);
+    const nSlabs = world.rooms.length * FG_SLABS_PER_ROOM;
+    assert.equal(FG_SLABS_PER_ROOM, 4);
+    assert.equal(vertices.length, nSlabs * SLAB_VERTS * FLOATS);
+    assert.equal(indices.length, nSlabs * SLAB_INDICES);
+    assert.deepEqual(rooms, world.rooms.map((r, i) => ({ roomId: r.id, firstIndex: i * ROOM_INDICES, indexCount: ROOM_INDICES })));
+    for (let s = 0; s < nSlabs; s++) {
+      const v0 = s * SLAB_VERTS, pts = Array.from({ length: SLAB_VERTS }, (_, k) => vtx(vertices, v0 + k));
+      const centre = [0, 1, 2].map((a) => pts.reduce((acc, p) => acc + p[a], 0) / SLAB_VERTS);
+      for (const p of pts) assert.ok(p[1] >= -3.2 && p[1] <= -2.5, `slab ${s}: y ${p[1]} outside the near band [-3.2, -2.5]`);
+      for (let k = 0; k < SLAB_VERTS; k++) for (let e = 8; e < 12; e++) assert.equal(vertices[(v0 + k) * FLOATS + e], 1);
+      for (let f = 0; f < 6; f++) {   // one flat quad per face: unit normal, all four corners on its plane
+        const q = v0 + f * 4, n = nrm(vertices, q);
+        close(Math.hypot(...n), 1);
+        for (let k = 1; k < 4; k++) {
+          assert.deepEqual(nrm(vertices, q + k), n);
+          close(dot(n, sub(vtx(vertices, q + k), vtx(vertices, q))), 0, 1e-4);
+        }
+      }
+      for (let t = s * SLAB_INDICES; t < (s + 1) * SLAB_INDICES; t += 3) {
+        const [i0, i1, i2] = [indices[t], indices[t + 1], indices[t + 2]];
+        for (const i of [i0, i1, i2]) assert.ok(i >= v0 && i < v0 + SLAB_VERTS, `slab ${s} index ${i} leaves its slab`);
+        const p0 = vtx(vertices, i0), p1 = vtx(vertices, i1), p2 = vtx(vertices, i2), n = nrm(vertices, i0);
+        assert.ok(dot(cross(sub(p1, p0), sub(p2, p0)), n) > 1e-6, `slab ${s} tri ${t}: CW or degenerate`);
+        const mid = [0, 1, 2].map((a) => (p0[a] + p1[a] + p2[a]) / 3);
+        assert.ok(dot(n, sub(mid, centre)) > 0, `slab ${s} tri ${t}: normal points inward`);
+      }
+    }
+  });
+
+  test('frame: 0 % occlusion at 0°; the near-side edge slides on screen at ±25° yaw and ±15° pitch', () => {
+    const { vertices } = buildForegroundFrameMesh(world);
+    const rig = createCameraRig({ priors: world, aspect: 16 / 9, initialMode: 'tilt_3d' });
+    const fmt = (e) => e.map((v) => v.toFixed(3)).join(', ');
+    world.rooms.forEach((room, r) => {
+      rig.resetToRoom(room.id, 'tilt_3d');
+      const [l, rt, t, b] = innerEdges(vertices, r, rig.getState().viewProj);
+      assert.ok(l <= -1 && rt >= 1 && t >= 1 && b <= -1, `${room.id} 0°: aperture [${fmt([l, rt, t, b])}] cuts into the view`);
+      for (const sgn of [-1, 1]) {
+        rig.setTilt(sgn * TILT_LIMITS.maxYaw, 0);
+        const yaw = innerEdges(vertices, r, rig.getState().viewProj);
+        const nearX = sgn < 0 ? yaw[0] : yaw[1];
+        assert.ok(nearX > -0.90 && nearX < 0.90, `${room.id} yaw ${sgn * 25}°: near pier edge ${nearX.toFixed(3)}`);
+        rig.setTilt(0, sgn * TILT_LIMITS.maxPitch);
+        const pitch = innerEdges(vertices, r, rig.getState().viewProj);
+        const nearY = sgn < 0 ? pitch[3] : pitch[2];
+        assert.ok(nearY > -0.80 && nearY < 0.80, `${room.id} pitch ${sgn * 15}°: near lintel / sill edge ${nearY.toFixed(3)}`);
+      }
+    });
+  });
+
+  test('buildMoonShafts: two cool shafts per room inside its bounds, packed as the 48 B WGSL MoonShaft', () => {
+    const { shafts, data } = buildMoonShafts(world);
+    assert.equal(SHAFT_STRIDE_BYTES, 48);
+    assert.equal(shafts.length, 2 * world.rooms.length);
+    assert.ok(data instanceof Float32Array);
+    assert.equal(data.length, shafts.length * SHAFT_STRIDE_BYTES / 4);
+    assert.deepEqual([...MOON_COLOR], [0.42, 0.56, 0.78]);
+    shafts.forEach((s, i) => {
+      assert.equal(s.roomId, world.rooms[i >> 1].id);
+      const { min, max } = world.getRoomById(s.roomId).bounds;
+      assert.ok(s.top[2] > s.bot[2] && s.top[2] < max[2] && s.bot[2] > min[2], `${s.roomId}: falls inside the room height`);
+      for (const p of [s.top, s.bot]) for (const a of [0, 1]) assert.ok(p[a] > min[a] && p[a] < max[a], `${s.roomId}: ${p} leaves x / y bounds`);
+      assert.ok(s.top[0] - s.topHalfW >= min[0] && s.top[0] + s.topHalfW <= max[0], 'top width inside the room');
+      assert.ok(s.bot[0] - s.botHalfW >= min[0] && s.bot[0] + s.botHalfW <= max[0], 'bottom width inside the room');
+      assert.ok(s.intensity > 0 && s.intensity <= 0.22, 'HDR radiance far below the bloom threshold');
+      const expect = [...s.top, s.topHalfW, ...s.bot, s.botHalfW, ...MOON_COLOR, s.intensity].map(Math.fround);
+      assert.deepEqual([...data.subarray(i * 12, i * 12 + 12)], expect);
+    });
+    const chasm = shafts.find((s) => s.roomId === 'room_03_chasm');
+    assert.ok(chasm.bot[2] < 0, 'the chasm primary shaft plunges into the pit');
+  });
+
+  test('packSceneUBO: hero foot height / AO in lightMeta.zw (floats 58 / 59), 0 by default', () => {
+    const vp = new Float32Array(16), out = new Float32Array(SCENE_UBO_BYTES / 4).fill(NaN);
+    const lights = [{ pos: [1, 2, 3], radius: 7.5, color: [1, 0.6, 0.2], intensity: 6 }];
+    packSceneUBO(out, { viewProj: vp, lightVP: vp, shadowTexelSize: 1 / 1024, lights });
+    assert.deepEqual([out[58], out[59]], [0, 0]);
+    packSceneUBO(out, { viewProj: vp, lightVP: vp, shadowTexelSize: 1 / 1024, lights, heroFootZ: 2.0, heroFootAO: 0.38 });
+    close(out[58], 2.0); close(out[59], 0.38);
+    assert.equal(out[56], 1); close(out[57], 1 / 1024);
+    assert.deepEqual([...out.subarray(60, 68)].map((v) => +v.toFixed(4)), [1, 2, 3, 7.5, 1, 0.6, 0.2, 6]);
+  });
+
+  describe('on a fake WebGPU device', () => {
+    let fake;
+    before(() => { for (const [k, v] of Object.entries(GPU_FLAGS)) globalThis[k] = v; });
+    after(() => {
+      for (const k of Object.keys(GPU_FLAGS)) delete globalThis[k];
+      delete globalThis.navigator.gpu;
+      delete globalThis.createImageBitmap;
+    });
+    const mesh = { vb: {}, ib: {}, nIdx: 36 };
+    const pose = { x: 2, y: 0, z: 0, facing: 1, vx: 0, grounded: true, crouching: false, ledgeId: null, roomId: 'room_01_entry' };
+    const boot = async (opts = {}) => {
+      fake = makeFakeGPU();
+      Object.defineProperty(globalThis.navigator, 'gpu', { value: fake.gpu, configurable: true });
+      const r = await createRenderer3D({ canvas: fake.canvas, priors: world, ...opts });
+      r.setRoomMeshes([{ mesh }, { mesh, dynamic: true }]);
+      r.setGrayboxVisible(false);
+      return r;
+    };
+    // One frame; the frame mesh is the only 144-index draw (room meshes and the Prince draw 36).
+    const frame = (r, cameraState, playerPose = pose) => {
+      fake.stats.passes.length = 0;
+      fake.stats.draws.length = 0;
+      r.render({ cameraState, playerPose });
+      const main = fake.stats.passes.findIndex((p) => p.depth && p.colors.length === 1);
+      const draws = fake.stats.draws;
+      return {
+        main, mainDraws: draws.filter((d) => d.pass === main),
+        frame: draws.filter((d) => d.count === ROOM_INDICES), shafts: draws.filter((d) => d.entry === 'shaft_vs'),
+      };
+    };
+    const tilted = () => {
+      const rig = createCameraRig({ priors: world, initialMode: 'tilt_3d' });
+      rig.setTilt(0.3, 0.1);
+      return rig.getState();
+    };
+
+    test('frame: first main-pass draw in tilt_3d only (plateMix 0), never in shadow, plate-depth or calibration passes', async (t) => {
+      t.mock.method(globalThis, 'fetch', async () => ({ ok: true, status: 200, blob: async () => ({}) }));
+      globalThis.createImageBitmap = async () => ({ width: 64, height: 36, close: () => {} });
+      const r = await boot();
+      assert.equal(await r.setRoomPlates(platesFromManifest(MANIFEST, MANIFEST_URL, world).plates), 3);
+      const rig = createCameraRig({ priors: world, initialMode: 'tilt_3d' });
+      world.rooms.forEach((room, i) => {
+        rig.resetToRoom(room.id, 'tilt_3d');
+        rig.setTilt(-0.3, 0.1);
+        const f = frame(r, rig.getState());
+        assert.ok(fake.stats.passes.some((p) => p.colors.length === 2), `${room.id}: plate depth + calibration ran this frame`);
+        assert.equal(f.frame.length, 1, `${room.id}: one frame draw in the whole frame`);
+        const [d] = f.frame;
+        assert.equal(d.pass, f.main, 'main pass only (flags 0: no shadow, plate depth or calibration)');
+        assert.equal(f.mainDraws[0], d, 'first main-pass draw (early-Z rejects the border behind it)');
+        assert.deepEqual([d.firstIndex, d.instances], [i * ROOM_INDICES, 1], 'the active room\'s slabs');
+        const inst = fake.stats.lastInstances, o = d.firstInstance * 28;
+        assert.deepEqual([...inst.subarray(o, o + 16)], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'world-space mesh');
+        assert.ok(Math.max(...inst.subarray(o + 16, o + 19)) < 0.08, 'dark silhouette albedo');
+        assert.equal(inst[o + 23], MATERIAL_PALETTE.stone_pillar.styleId, 'carved stone joints');
+        assert.equal(inst[o + 27], 0, 'plateMix 0: never takes the plate');
+      });
+      const unframed = [
+        createCameraRig({ priors: world }).getState(),
+        createCameraRig({ priors: world, projection2d: 'ortho' }).getState(),
+        createCameraRig({ priors: world, initialMode: 'free_orbit' }).getState(),
+      ];
+      for (const cs of unframed) assert.equal(frame(r, cs).frame.length, 0, `${cs.mode} / ${cs.projection2d} stays unframed`);
+      r.destroy();
+    });
+
+    test('moonlight shafts: one additive, depth-tested, non-writing main-pass draw of every room\'s shafts', async () => {
+      const r = await boot();
+      const shaftPipes = fake.stats.pipelines.filter((d) => d.vertex.entryPoint === 'shaft_vs');
+      assert.equal(shaftPipes.length, 1);
+      const [desc] = shaftPipes, blend = desc.fragment.targets[0].blend;
+      assert.equal(desc.fragment.entryPoint, 'shaft_fs');
+      assert.deepEqual([blend.color.srcFactor, blend.color.dstFactor], ['one', 'one'], 'additive light');
+      assert.equal(desc.depthStencil.depthWriteEnabled, false);
+      assert.notEqual(desc.depthStencil.depthCompare, 'always', 'occluded by the room and the Prince');
+      const vfxWGSL = fake.stats.shaders.find((c) => c.includes('fn shaft_vs'));
+      assert.match(vfxWGSL, /struct MoonShaft \{[^}]*topRad : vec4<f32>,[^}]*botRad : vec4<f32>,[^}]*colInt : vec4<f32>,[^}]*\}/);
+      assert.match(vfxWGSL, /var<storage, read> shafts : array<MoonShaft>;/);
+      const n = buildMoonShafts(world).shafts.length;
+      for (const cs of [createCameraRig({ priors: world }).getState(), tilted()]) {
+        const f = frame(r, cs);
+        assert.deepEqual(f.shafts.map((d) => [d.pass, d.count, d.instances]), [[f.main, 6, n]], `${cs.mode}`);
+      }
+      r.destroy();
+    });
+
+    test('setCinemaFx(false) / cinemaFx: false drop frame + shafts and zero grain + vignette; ACES + bloom stay', async () => {
+      const cs = tilted();
+      const post = () => [...fake.stats.lastPost.subarray(4, 8)].map((v) => +v.toFixed(4));
+      const r = await boot();
+      const on = frame(r, cs), callsOn = r.getStats().drawCalls;
+      assert.deepEqual([on.frame.length, on.shafts.length, r.getStats().cinemaFx], [1, 1, true]);
+      assert.deepEqual(post(), [1.5, 0.28, 0.017, 0.16], 'exposure, bloom, grain 1.7 %, vignette 16 %');
+      r.setCinemaFx(false);
+      const off = frame(r, cs);
+      assert.deepEqual([off.frame.length, off.shafts.length, r.getStats().cinemaFx], [0, 0, false]);
+      assert.deepEqual(post(), [1.5, 0.28, 0, 0]);
+      assert.equal(r.getStats().drawCalls, callsOn - 2);
+      r.setCinemaFx(true);
+      assert.equal(frame(r, cs).frame.length, 1);
+      const texturesOn = fake.stats.textures.map((d) => `${d.format} ${d.size} ${d.sampleCount ?? 1}`);
+      r.destroy();
+
+      const r2 = await boot({ cinemaFx: false });
+      const off2 = frame(r2, cs);
+      assert.deepEqual([off2.frame.length, off2.shafts.length, post()], [0, 0, [1.5, 0.28, 0, 0]]);
+      assert.deepEqual(fake.stats.textures.map((d) => `${d.format} ${d.size} ${d.sampleCount ?? 1}`), texturesOn,
+        'cinema FX allocates no render target');
+      r2.destroy();
+    });
+
+    test('foot AO follows the grounded Prince only (lightMeta.zw); airborne or absent → 0', async () => {
+      const r = await boot();
+      const cs = createCameraRig({ priors: world }).getState();
+      const foot = () => [...fake.stats.lastScene.subarray(58, 60)].map((v) => +v.toFixed(4));
+      frame(r, cs, { ...pose, z: 2 });
+      assert.deepEqual(foot(), [2, 0.38]);
+      frame(r, cs, { ...pose, z: 2.6, grounded: false });
+      assert.deepEqual(foot(), [0, 0]);
+      frame(r, cs, null);
+      assert.deepEqual(foot(), [0, 0]);
+      r.destroy();
+    });
+
+    test('shader contracts: hero matte cloth, torch wrap and foot AO; scene-linear vignette and luminance-weighted grain', async () => {
+      const r = await boot();
+      const skinWGSL = fake.stats.shaders.find((c) => c.includes('fn skin_fs'));
+      assert.match(skinWGSL, /if \(u32\(I\.pbrParam\.w \+ 0\.5\) == 9u\)/, 'hero light gated per draw by styleId');
+      assert.match(skinWGSL, /let rough = select\(rawRough, mix\(rawRough, 1\.0, 0\.35000000\), isHero\);/, 'cloth roughness lift');
+      assert.match(skinWGSL, /let wrapDiff = pow\(wrap, 1\.6\) \* [\d.]+;/, 'warm torch wrap');
+      assert.match(skinWGSL, /col \*= 1\.0 - U\.lightMeta\.w \* exp\(-max\(in\.wPos\.z - U\.lightMeta\.z, 0\.0\) \* [\d.]+\);/, 'foot AO');
+      const postWGSL = fake.stats.shaders.find((c) => c.includes('fn composite_fs'));
+      const body = postWGSL.slice(postWGSL.indexOf('fn composite_fs'));
+      assert.match(body, /let vig = 1\.0 - smoothstep\([^;]+\) \* Q\.p1\.w;/, 'vignette strength from PostUBO');
+      assert.match(body, /let toned = aces\(\(hdr \+ bloom \* Q\.p1\.y\) \* vig\);/, 'vignette in scene-linear light, before ACES');
+      assert.match(body, /\* 1080\.0/, 'grain cell normalised to 1080p');
+      assert.match(body, /let g = n \* Q\.p1\.z \* filmW;/, 'grain strength from PostUBO, luminance-weighted');
+      assert.match(body, /linearToSrgb\(lin\) \+ vec3<f32>\(g\)/, 'scalar (chroma-free) grain on the display signal');
+      r.destroy();
+    });
   });
 });
