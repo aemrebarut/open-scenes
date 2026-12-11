@@ -236,6 +236,8 @@ async function main() {
   function reset() {
     playerSim.reset();
     roomSim.reset();
+    animGraph.reset();                                   // a retry replays the same variants as a fresh load
+    animGraph.evaluate(pose, skinMatrices);
     levelComplete = false;
     audioPose.events.length = 0;
     cameraRig.update(0, pose);
@@ -263,6 +265,7 @@ async function main() {
     if (roomTick.events.length) pose.events.push(...roomTick.events);
     if (roomTick.dead && pose.state !== 'DEAD') playerSim.kill();
     levelComplete = roomTick.levelComplete;
+    animGraph.evaluate(pose, skinMatrices);              // once per tick: frame rate never changes a pick
 
     if (pose.events.length) audioPose.events.push(...pose.events);
     cameraRig.update(dt, pose);
@@ -287,7 +290,6 @@ async function main() {
 
   function draw() {
     const cameraState = cameraRig.getState();
-    animGraph.evaluate(pose, skinMatrices);
     renderer.render({ cameraState, playerPose: pose, dynamicSolids: roomSim.getDynamicSolidOverrides(), skinMatrices, simTime: loop.getSimTime() });
     audioPose.x = pose.x; audioPose.y = pose.y; audioPose.z = pose.z;
     audio.update(cameraState, audioPose);

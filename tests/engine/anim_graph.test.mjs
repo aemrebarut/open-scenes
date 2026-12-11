@@ -2,7 +2,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HUMANOID_IK_CHAINS, computeInvBindMatrices, createAnimGraph, createHumanoidSkeleton, createProceduralPopClips, quatSlerp,
+  HUMANOID_IK_CHAINS, HUMANOID_SOLES, computeInvBindMatrices, createAnimGraph, createHumanoidSkeleton, createProceduralPopClips,
+  quatSlerp,
 } from '../../web/engine/anim_graph.js';
 
 const POP_STATES = [
@@ -46,6 +47,31 @@ function effectorOf(m, key) {
   const { end, effector } = HUMANOID_IK_CHAINS[key], b = boneIndex.get(end);
   return xform(m, b * 16, [0, 1, 2].map((k) => REST_JOINTS[b * 3 + k] + effector[k]));
 }
+
+// player_sim FEET_PINNED soles (FOOT_FORWARD 0.08, FOOT_SPREAD 0.10) for a character at the origin facing +1.
+const PINNED_SOLES = { lFoot: [0.08, 0.10, 0], rFoot: [-0.08, -0.10, 0] };
+const pinnedSoles = (weight = 1, facing = 1) => ({
+  lFoot: target(toWorld(PINNED_SOLES.lFoot, facing), weight), rFoot: target(toWorld(PINNED_SOLES.rFoot, facing), weight),
+});
+// Boot sole proxy rigid in the foot frame, fitted to the shipped prince.hskin boot: flat from heel to
+// ball, toe tip sprung 2 cm. Its lowest point is the boot's floor clearance.
+const BOOT_SOLE = [[-0.02, 0, -0.08], [0.11, 0, -0.08], [0.20, 0, -0.06]];
+const [HEEL, , TOE] = BOOT_SOLE;
+function solePoint(m, side, o) {
+  const b = boneIndex.get(`foot_${side}`);
+  return xform(m, b * 16, o.map((v, k) => REST_JOINTS[b * 3 + k] + v));
+}
+const soleClearance = (m) => Math.min(...['l', 'r'].flatMap((side) => BOOT_SOLE.map((o) => solePoint(m, side, o)[2])));
+// The shipped boots (HUMANOID_SOLES, kept above pose.z by the grounded floor rule), height above floor z.
+const bootClearance = (m, z = 0) => Math.min(...Object.entries(HUMANOID_SOLES).flatMap(([bone, pts]) => {
+  const b = boneIndex.get(bone);
+  return pts.map((o) => xform(m, b * 16, o.map((v, k) => REST_JOINTS[b * 3 + k] + v))[2]);
+})) - z;
+// World +X axis of a bone (humanoid bind frames are unrotated, so the palette carries the world rotation).
+const axisOf = (m, name) => { const o = boneIndex.get(name) * 16; return [m[o], m[o + 1], m[o + 2]]; };
+const maxJointDelta = (a, b) => { let d = 0; for (let i = 0; i < b.length; i += 3) d = Math.max(d, dist(a.subarray(i), b.subarray(i))); return d; };
+// The primary clip and its variants; [clip] as a clips entry plays just that one.
+const variantsOf = (state) => [clips[state], ...(clips[state].variants ?? [])];
 
 describe('1. skeleton, FK and inverse bind matrices', () => {
   test('humanoid skeleton: 16–20 bones, parents-first, 1.75 m proportions, mirrored sides', () => {
@@ -492,21 +518,6 @@ describe('5. procedural PoP clips', () => {
     assert.ok(dist(run(0), run(0.26)) > 0.3, 'run cycle swings the legs');
   });
 
-  // player_sim FEET_PINNED soles (FOOT_FORWARD 0.08, FOOT_SPREAD 0.10) for a character at the origin.
-  const PINNED_SOLES = { lFoot: [0.08, 0.10, 0], rFoot: [-0.08, -0.10, 0] };
-  const pinnedSoles = (weight = 1) => ({ lFoot: target(PINNED_SOLES.lFoot, weight), rFoot: target(PINNED_SOLES.rFoot, weight) });
-  // Boot sole proxy rigid in the foot frame, fitted to the shipped prince.hskin boot: flat from heel to
-  // ball, toe tip sprung 2 cm. Its lowest point is the boot's floor clearance.
-  const BOOT_SOLE = [[-0.02, 0, -0.08], [0.11, 0, -0.08], [0.20, 0, -0.06]];
-  function soleClearance(m) {
-    let lo = Infinity;
-    for (const side of ['l', 'r']) {
-      const b = boneIndex.get(`foot_${side}`);
-      for (const o of BOOT_SOLE) lo = Math.min(lo, xform(m, b * 16, o.map((v, k) => REST_JOINTS[b * 3 + k] + v))[2]);
-    }
-    return lo;
-  }
-
   test('CROUCH is a grounded athletic squat: low hips, head down, knees forward, soles on the pinned marks', () => {
     for (const t of [0.12, 0.5, 1.0]) {               // planted from the end of the opening gather on
       const g = newGraph(), m = g.evaluate(pose('CROUCH', t));
@@ -625,5 +636,322 @@ describe('7. validation', () => {
     assert.throws(() => createAnimGraph({ skeleton: sk, ikChains: { lHand: { root: 'a', mid: 'c', end: 'b', axis: [0, 1, 0] } } }), /parent → child/);
     assert.throws(() => createAnimGraph({ skeleton: sk, ikChains: { lHand: { root: 'a', mid: 'b', end: 'c' } } }), /axis/);
     assert.throws(() => createAnimGraph({ skeleton: sk, ikChains: { lHand: { root: 'a', mid: 'b', end: 'c', axis: [0, 0, 0] } } }), /axis/);
+  });
+
+  test('variant lists: an array plays its clips in turn per entry; empty, non-array, mixed-loop and bad picks are rejected', () => {
+    const turn = (name, angle, loop = false) => ({ name, duration: 1, loop, tracks: { b: { times: [0], quat: [axisAngle([0, 0, 1], angle)] } } });
+    const g = createAnimGraph({ skeleton: sk, clips: { X: [turn('x0', 0), turn('x1', 1)] } });
+    const angles = [];
+    for (let i = 0; i < 3; i++) {
+      g.evaluate(pose('X', 0.5));
+      angles.push(g.getVariantIndex());
+      g.evaluate(pose('X', 0));                          // stateTime went back: a new entry
+    }
+    assert.deepEqual(angles, [0, 1, 0]);
+    assert.throws(() => createAnimGraph({ skeleton: sk, clips: { X: [] } }), /empty/);
+    assert.throws(() => createAnimGraph({ skeleton: sk, clips: { X: { ...turn('X', 0), variants: {} } } }), /array/);
+    assert.throws(() => createAnimGraph({ skeleton: sk, clips: { X: [turn('a', 0, true), turn('b', 0)] } }), /loop/);
+    assert.throws(() => createAnimGraph({ skeleton: sk, clips: { X: { ...turn('X', 0), variants: [], variantPick: 'random' } } }), /variantPick/);
+  });
+});
+
+describe('8. RUN_TURN / RUN_STOP grounded brake-skid', () => {
+  const ticks = (c) => Math.round(c.duration * 120);
+
+  test('RUN_TURN on either lead boot: boots on the floor every tick, lean back on a dug-in heel, hips whip to −π via −Y', () => {
+    for (const [v, c] of variantsOf('RUN_TURN').entries()) {
+      const lead = v === 0 ? 'l' : 'r', g = newGraph({ clips: { ...clips, RUN_TURN: [c] } });
+      for (let k = 0; k <= ticks(c); k++) {
+        const t = k / 120, m = g.evaluate(pose('RUN_TURN', t)), at = `RUN_TURN#${v}@${t.toFixed(3)}`;
+        assert.ok(soleClearance(m) > -0.005, `${at} boot ${soleClearance(m)} m below the floor`);
+        assert.ok(axisOf(m, 'hips')[1] < 0.02, `${at} hips turn through −Y, toward the camera`);
+        if (t > 0.05) continue;
+        assert.ok(jointOf(g, 'neck')[0] < jointOf(g, 'hips')[0] - 0.08, `${at} torso leans back`);
+        assert.ok(solePoint(m, lead, TOE)[2] > solePoint(m, lead, HEEL)[2] + 0.04, `${at} lead toe cocked over the heel`);
+      }
+      const end = snapshot(g, pose('RUN_TURN', c.duration, { x: 4 }));
+      assert.ok(axisOf(end.m, 'hips')[0] < -0.95, `RUN_TURN#${v} hips end turned back (−π)`);
+      const after = snapshot(g, pose('RUN_START', 0, { x: 4, facing: -1, prevState: 'RUN_TURN', blendAlpha: 0 }));
+      closeArr(after.pos, end.pos, 1e-5);
+      closeArr(after.m, end.m, 1e-5);
+    }
+  });
+
+  test('RUN_STOP on either lead boot brakes onto the planted heel with the boots on the floor every tick', () => {
+    for (const [v, c] of variantsOf('RUN_STOP').entries()) {
+      const lead = v === 0 ? 'l' : 'r', g = newGraph({ clips: { ...clips, RUN_STOP: [c] } });
+      let m;
+      for (let k = 0; k <= 4 * ticks(c); k++) {      // 480 Hz
+        m = g.evaluate(pose('RUN_STOP', k / 480));
+        assert.ok(soleClearance(m) > -0.005, `RUN_STOP#${v}@${k / 480} boot ${soleClearance(m)} m below the floor`);
+      }
+      close(solePoint(m, lead, HEEL)[2], 0.005, 0.01, `RUN_STOP#${v} lead heel dug in`);
+      assert.ok(solePoint(m, lead, TOE)[2] > solePoint(m, lead, HEEL)[2] + 0.04, `RUN_STOP#${v} lead toe cocked`);
+    }
+  });
+
+  // Regression (P3_3): the skid cross-fade slerped a swinging leg through the floor (−12 cm on a back-kick
+  // stride). The skid now leads with the boot nearest its first key; cut a run on every tick of a stride
+  // cycle and follow the skid out (reverse sprint, or a stop to IDLE with the pins easing in).
+  // Regression (P3_3R·a1): cross-fades between running and braking poses slerp a leg through the floor
+  // (−4.3 cm on the shipped mesh in the RUN_TURN → RUN_START fade, −2.6 cm into IDLE after RUN_STOP), and
+  // RUN_LOOP itself grazes it. Cut a run on every tick of a stride cycle and follow the skid out (reverse
+  // sprint, or a stop into IDLE with the pins easing in): every grounded tick, run-up and both hand-offs
+  // included, keeps the shipped boots above −5 mm.
+  test('cutting a run at any stride phase: the skid leads with the forward boot; boots stay above −5 mm through both hand-offs', () => {
+    const cycle = Math.round(clips.RUN_LOOP.duration * 120);
+    const cases = [['RUN_TURN', 'RUN_START', -1], ['RUN_TURN', 'IDLE', -1], ['RUN_STOP', 'IDLE', 1]];
+    for (const [into, exit, facing] of cases) {
+      const shown = into === 'RUN_TURN' ? ticks(clips.RUN_TURN) - 1 : ticks(clips.RUN_STOP);   // the sim flips on the last tick
+      for (let cut = cycle; cut < 2 * cycle; cut++) {
+        const g = newGraph(), at = (k) => `${into} → ${exit} cut @${cut} ${k}`;
+        let prev = null;
+        const check = (m, k) => {
+          const p = g.getWorldBonePositions();
+          assert.ok(allFinite(p), `${at(k)} NaN`);
+          assert.ok(bootClearance(m) > -0.005, `${at(k)}: boot ${(bootClearance(m) * 100).toFixed(2)} cm below the floor`);
+          if (prev) assert.ok(maxJointDelta(p, prev) < 0.3, `${at(k)} joint jumped ${maxJointDelta(p, prev)} m`);
+          prev = Float32Array.from(p);
+        };
+        for (let k = 0; k <= cut; k++) check(g.evaluate(pose('RUN_LOOP', k / 120, { grounded: true })), `RUN_LOOP ${k}`);
+        const forward = jointOf(g, 'foot_l')[0] - jointOf(g, 'foot_r')[0];
+        for (let k = 0; k <= shown; k++) {
+          const t = k / 120;
+          check(g.evaluate(pose(into, t, { prevState: 'RUN_LOOP', blendAlpha: Math.min(1, t / 0.07), grounded: true })), `${into} ${k}`);
+          if (k === 0 && Math.abs(forward) > 0.25) assert.equal(g.getVariantIndex(), forward > 0 ? 0 : 1, `${at(k)} leads with the forward boot`);
+        }
+        for (let k = 0; k <= 12; k++) {
+          const t = k / 120, a = Math.min(1, t / 0.07);
+          const ikTargets = exit === 'IDLE' ? pinnedSoles(a * a, facing) : {};
+          check(g.evaluate(pose(exit, t, { facing, prevState: into, blendAlpha: a, ikTargets, grounded: true })), `${exit} ${k}`);
+        }
+      }
+    }
+  });
+});
+
+describe('9. standing turn pivot (IDLE left ↔ right)', () => {
+  const T0 = 0.5;
+  const idle = (facing, t, extra = {}) => pose('IDLE', t, { facing, ikTargets: pinnedSoles(1, facing), ...extra });
+  const yawOf = (m, name) => { const [x, y] = axisOf(m, name); return Math.atan2(y, x); };
+  const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+
+  test('IDLE ↔ IDLE: no snap on the flip tick, chest to the camera mid-turn with head and chest leading, boots planted, canonical after', () => {
+    for (const from of [1, -1]) {
+      const to = -from, g = newGraph(), before = snapshot(g, idle(from, T0));
+      const flip = snapshot(g, idle(to, T0));          // u = 0: the shown pose, not the new marks 25 cm across
+      closeArr(flip.pos, before.pos, 1e-5);
+      closeArr(flip.m, before.m, 1e-5);
+      let prev = flip.pos;
+      for (let k = 1; k <= 24; k++) {
+        const t = T0 + k / 120, m = g.evaluate(idle(to, t)), p = g.getWorldBonePositions();
+        assert.ok(soleClearance(m) > -0.005, `${from}→${to} @${k} boot ${soleClearance(m)} m below the floor`);
+        assert.ok(axisOf(m, 'hips')[1] < 0.15, `${from}→${to} @${k} turns through −Y, never its back to the camera`);
+        assert.ok(maxJointDelta(p, prev) < 0.25, `${from}→${to} @${k} joint jumped ${maxJointDelta(p, prev)} m`);
+        prev = Float32Array.from(p);
+        if (k >= 15) closeArr(snapshot(g, idle(to, t)).m, snapshot(newGraph(), idle(to, t)).m, 1e-4);   // pivot over by 0.12 s
+      }
+      const mid = newGraph();
+      mid.evaluate(idle(from, T0));
+      mid.evaluate(idle(to, T0));
+      const m = mid.evaluate(idle(to, T0 + 0.06));
+      assert.ok(axisOf(m, 'hips')[1] < -0.95 && axisOf(m, 'chest')[1] < -0.8, `${from}→${to} faces the −Y camera mid-turn`);
+      const ahead = (name) => to * wrap(yawOf(m, name) - yawOf(m, 'hips'));   // toward the new heading
+      assert.ok(ahead('chest') > 0.3, `chest leads the hips by ${ahead('chest')}`);
+      assert.ok(ahead('head') > ahead('chest') + 0.2, `head leads the chest: ${ahead('head')} vs ${ahead('chest')}`);
+    }
+  });
+
+  test('IDLE (+1) → RUN_START (−1): continuous on tick 1, the canonical RUN_START (−1) once pivot and fade end', () => {
+    const g = newGraph(), before = snapshot(g, idle(1, T0));
+    const start = (t, a) => pose('RUN_START', t, { facing: -1, prevState: 'IDLE', blendAlpha: a, ikTargets: pinnedSoles((1 - a) ** 3, -1) });
+    closeArr(snapshot(g, start(0, 0)).pos, before.pos, 1e-5);
+    let prev = before.pos;
+    for (let k = 1; k <= 24; k++) {
+      const t = k / 120, s = snapshot(g, start(t, Math.min(1, t / 0.07)));
+      assert.ok(allFinite(s.m) && maxJointDelta(s.pos, prev) < 0.25, `tick ${k} joint jumped ${maxJointDelta(s.pos, prev)} m`);
+      prev = s.pos;
+    }
+    closeArr(snapshot(g, start(0.2, 1)).m, snapshot(newGraph(), start(0.2, 1)).m, 1e-4);
+  });
+
+  test('reversing mid-pivot turns back from the shown heading along the short arc with no jump', () => {
+    for (const turned of [2, 4, 8, 12]) {
+      const g = newGraph();
+      g.evaluate(idle(1, T0));
+      for (let k = 1; k <= turned; k++) g.evaluate(idle(-1, T0 + k / 120));
+      let prev = Float32Array.from(g.getWorldBonePositions()), reached = Math.abs(yawOf(g.evaluate(idle(-1, T0 + turned / 120)), 'hips'));
+      for (let k = turned + 1; k <= turned + 24; k++) {
+        const t = T0 + k / 120, m = g.evaluate(idle(1, t)), p = g.getWorldBonePositions();
+        const jump = maxJointDelta(p, prev);
+        if (k === turned + 1) assert.ok(jump < 0.02, `reversal after ${turned} ticks jumped ${jump} m`);
+        const yaw = Math.abs(yawOf(m, 'hips'));
+        assert.ok(axisOf(m, 'hips')[1] < 0.15 && yaw <= reached + 1e-6, `after ${turned}: short arc back (yaw ${yaw} vs ${reached})`);
+        reached = yaw;
+        prev = Float32Array.from(p);
+      }
+      closeArr(snapshot(g, idle(1, T0 + (turned + 24) / 120)).m, snapshot(newGraph(), idle(1, T0 + (turned + 24) / 120)).m, 1e-4);
+    }
+  });
+
+  // Regression (P3_3R·a1): turning toward a ledge kept the pivot through LEDGE_GRAB, turning the world-space
+  // hand targets about the Prince (59 cm off the lip on the first grab tick).
+  test('a ledge move or DEAD ends a pivot on its first call: ledge hands land exactly on their world targets', () => {
+    for (const airborne of [1, 4, 8]) {
+      const run = (g, from, ikTargets = {}) => {
+        g.evaluate(idle(from, T0));
+        for (let k = 0; k < airborne; k++) {
+          g.evaluate(pose('JUMP_STANDING', k / 120, { prevState: 'IDLE', blendAlpha: Math.min(1, k / 120 / 0.07), z: 0.02 * k }));
+        }
+        return snapshot(g, pose('LEDGE_GRAB', 0, { prevState: 'JUMP_STANDING', blendAlpha: 0, z: 0.2, ikTargets }));
+      };
+      const probe = newGraph();
+      run(probe, 1);
+      const reach = (hand, arm) => {                        // a lip 10 % of the way in toward the shoulder
+        const [x, y, z] = jointOf(probe, hand), u = jointOf(probe, arm);
+        return { x: x + 0.1 * (u[0] - x), y: y + 0.1 * (u[1] - y), z: z + 0.1 * (u[2] - z), weight: 1 };
+      };
+      const hands = { lHand: reach('hand_l', 'upperarm_l'), rHand: reach('hand_r', 'upperarm_r') };
+      const turned = newGraph(), straight = newGraph();
+      const a = run(turned, -1, hands), b = run(straight, 1, hands);     // flip absorbed by a pivot vs. no flip
+      for (const [key, bone] of [['lHand', 'hand_l'], ['rHand', 'hand_r']]) {
+        const { x, y, z } = hands[key];
+        assert.ok(dist(jointOf(turned, bone), [x, y, z]) < 1e-6, `${airborne} ticks: ${key} ${dist(jointOf(turned, bone), [x, y, z])} m off its target`);
+      }
+      closeArr(a.m, b.m, 1e-6);
+    }
+    const g = newGraph();
+    g.evaluate(idle(-1, T0));
+    g.evaluate(pose('JUMP_STANDING', 0, { prevState: 'IDLE', blendAlpha: 0 }));
+    closeArr(snapshot(g, pose('DEAD', 0.2)).m, snapshot(newGraph(), pose('DEAD', 0.2)).m, 1e-6);
+  });
+
+  test('a skeleton without spine / chest / head pivots too; non-IDLE flips stay a cut', () => {
+    const bone = (name, parent, restPos) => ({ name, parent, restPos, restQuat: [0, 0, 0, 1] });
+    const sk = { bones: [bone('root', -1, [0, 0, 1]), bone('tip', 0, [1, 0, 0])] };
+    const still = (name) => ({ name, duration: 1, loop: true, tracks: { tip: { times: [0, 1], quat: [[0, 0, 0, 1], [0, 0, 0, 1]] } } });
+    const g = createAnimGraph({ skeleton: sk, clips: { IDLE: still('IDLE'), RUN: still('RUN') } });
+    const tipAt = (facing, t, state = 'IDLE') => { g.evaluate(pose(state, t, { facing })); return Array.from(g.getWorldBonePositions().subarray(3, 6)); };
+    closeArr(tipAt(1, 0), [1, 0, 1], 1e-6);
+    closeArr(tipAt(-1, 0), [1, 0, 1], 1e-6);
+    closeArr(tipAt(-1, 0.06), [0, -1, 1], 1e-6);       // mid-turn: facing the −Y camera
+    closeArr(tipAt(-1, 0.2), [-1, 0, 1], 1e-6);
+    closeArr(tipAt(-1, 0, 'RUN'), [-1, 0, 1], 1e-6);
+    closeArr(tipAt(1, 0.1, 'RUN'), [1, 0, 1], 1e-6);   // a flip out of any other state cuts at once
+  });
+});
+
+describe('10. deterministic clip variants and reset()', () => {
+  const COUNTS = { IDLE: 3, JUMP_STANDING: 3, JUMP_RUNNING: 3, LAND_SOFT: 2, LAND_HARD: 2, RUN_TURN: 2, RUN_STOP: 2 };
+  const solo = (state, c) => newGraph({ clips: { [state]: [c] } });
+
+  test('variant counts: IDLE / JUMP_STANDING / JUMP_RUNNING 3, LAND_SOFT / LAND_HARD 2; the skids pick their lead boot', () => {
+    for (const s of Object.keys(clips)) assert.equal(variantsOf(s).length, COUNTS[s] ?? 1, s);
+    for (const s of ['RUN_TURN', 'RUN_STOP']) assert.equal(clips[s].variantPick, 'closest', s);
+    for (const s of Object.keys(COUNTS)) {
+      for (const c of variantsOf(s)) assert.equal(c.loop, clips[s].loop, `${c.name} loops like ${s}`);
+    }
+  });
+
+  test('every variant evaluates finite; IDLE variants loop seamlessly and chain across 2.4 / 4.8 / 7.2 s', () => {
+    for (const s of Object.keys(COUNTS)) {
+      for (const c of variantsOf(s)) {
+        const g = solo(s, c);
+        for (let i = 0; i <= 20; i++) assert.ok(allFinite(g.evaluate(pose(s, (i / 20) * c.duration))), `${c.name} @${i / 20}`);
+        if (c.loop) assert.ok(maxJointDelta(snapshot(solo(s, c), pose(s, 0)).pos, snapshot(solo(s, c), pose(s, c.duration - 1e-4)).pos) < 2e-3, `${c.name} seam`);
+      }
+    }
+    const g = newGraph();
+    for (const [T, v] of [[2.4, 1], [4.8, 2], [7.2, 0]]) {
+      const a = snapshot(g, pose('IDLE', T - 1e-4)).pos;
+      const b = snapshot(g, pose('IDLE', T)).pos;
+      assert.equal(g.getVariantIndex(), v, `IDLE @${T}`);
+      assert.ok(maxJointDelta(a, b) < 2e-3, `IDLE chains at ${T} s: ${maxJointDelta(a, b)} m`);
+    }
+  });
+
+  test('variants of a state are visibly different: every pair > 5 cm apart mid-clip', () => {
+    for (const s of Object.keys(COUNTS)) {
+      const poses = variantsOf(s).map((c) => snapshot(solo(s, c), pose(s, 0.5 * c.duration)).pos);
+      for (let i = 0; i < poses.length; i++) {
+        for (let j = i + 1; j < poses.length; j++) assert.ok(maxJointDelta(poses[i], poses[j]) > 0.05, `${s} #${i} vs #${j}: ${maxJointDelta(poses[i], poses[j])}`);
+      }
+    }
+  });
+
+  test('grounded variants keep the boots on the floor in FK and with the soles pinned (IDLE, LAND_SOFT, LAND_HARD)', () => {
+    for (const s of ['IDLE', 'LAND_SOFT', 'LAND_HARD']) {
+      for (const c of variantsOf(s)) {
+        const fk = solo(s, c), ik = solo(s, c);
+        for (let k = 0; k <= Math.ceil(c.duration * 240); k++) {
+          const t = Math.min(c.duration, k / 240);
+          const a = soleClearance(fk.evaluate(pose(s, t))), b = soleClearance(ik.evaluate(pose(s, t, { ikTargets: pinnedSoles() })));
+          assert.ok(a > -0.005 && b > -0.005, `${c.name}@${t.toFixed(3)} boot FK ${a} / pinned ${b} m below the floor`);
+        }
+      }
+    }
+  });
+
+  test('variants cycle per entry, 0 first; reset() replays bit-for-bit like a fresh graph', () => {
+    function play(g) {
+      const frames = [], picks = {};
+      let prev = 'IDLE';
+      const run = (state, n, ikTargets = {}) => {
+        for (let k = 0; k <= n; k++) {
+          const t = k / 120;
+          frames.push(Float32Array.from(g.evaluate(pose(state, t, { prevState: prev, blendAlpha: Math.min(1, t / 0.07), ikTargets }))));
+          if (k === 0) (picks[state] ??= []).push(g.getVariantIndex());
+        }
+        prev = state;
+      };
+      for (let i = 0; i < 4; i++) { run('IDLE', 30, pinnedSoles()); run('JUMP_STANDING', 40); run('LAND_SOFT', 10, pinnedSoles()); }
+      for (let i = 0; i < 4; i++) { run('JUMP_RUNNING', 40); run('LAND_HARD', 27, pinnedSoles()); }
+      return { frames, picks };
+    }
+    const g = newGraph(), first = play(g);
+    assert.deepEqual(first.picks, {
+      IDLE: [0, 1, 2, 0], JUMP_STANDING: [0, 1, 2, 0], LAND_SOFT: [0, 1, 0, 1], JUMP_RUNNING: [0, 1, 2, 0], LAND_HARD: [0, 1, 0, 1],
+    });
+    g.reset();
+    const replay = play(g);
+    assert.deepEqual(replay.picks, first.picks);
+    assert.deepEqual(replay.frames, first.frames);
+    assert.deepEqual(play(newGraph()).frames, first.frames);
+  });
+});
+
+describe('11. grounded floor (HUMANOID_SOLES)', () => {
+  const free = (opts = {}) => newGraph({ soles: {}, ...opts });
+
+  test('a grounded pose sinking a boot is lifted rigidly by exactly the deficit; clear, airborne and sole-less poses are untouched', () => {
+    const g = free();
+    let worst = { c: Infinity, t: 0 };
+    for (let k = 0; k < 120; k++) {
+      const t = (k / 120) * clips.RUN_LOOP.duration, c = bootClearance(g.evaluate(pose('RUN_LOOP', t)));
+      if (c < worst.c) worst = { c, t };
+    }
+    assert.ok(worst.c < -0.01, `RUN_LOOP grazes the floor without the rule (${worst.c} m)`);
+    for (const z of [0, 2]) {
+      const at = pose('RUN_LOOP', worst.t, { z, grounded: true });
+      const raw = snapshot(free(), at), lifted = snapshot(newGraph(), at);
+      close(bootClearance(lifted.m, z), -0.001, 1e-6, `floor ${z}: lowest sole at the 1 mm slack`);
+      const lift = -0.001 - bootClearance(raw.m, z);
+      for (let i = 0; i < raw.pos.length; i += 3) {
+        close(lifted.pos[i], raw.pos[i], 1e-9); close(lifted.pos[i + 1], raw.pos[i + 1], 1e-9);
+        close(lifted.pos[i + 2] - raw.pos[i + 2], lift, 1e-6, 'rigid lift');
+      }
+    }
+    for (const extra of [{}, { grounded: false }, { grounded: true, state: 'IDLE', ikTargets: pinnedSoles() }]) {
+      const at = pose('RUN_LOOP', worst.t, extra);
+      assert.deepEqual(snapshot(newGraph(), at).m, snapshot(free(), at).m, JSON.stringify(extra));
+    }
+  });
+
+  test('soles must be point lists; sole bones the skeleton lacks are skipped', () => {
+    assert.throws(() => newGraph({ soles: { foot_l: [] } }), /sole "foot_l"/);
+    assert.throws(() => newGraph({ soles: { foot_l: [[0, 0]] } }), /sole "foot_l" point 0/);
+    const g = newGraph({ soles: { toe_l: [[0, 0, -1]] } });
+    const at = pose('RUN_LOOP', 0.2, { grounded: true });
+    assert.deepEqual(snapshot(g, at).m, snapshot(free(), at).m);
   });
 });

@@ -7,7 +7,7 @@
 // Geometry thresholds are read from scene_priors.json, never re-typed.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createWorldPriors } from '../../web/engine/priors.js';
 import { createGameLoop, createInputRecorder, createInputReplayer } from '../../web/engine/game_loop.js';
@@ -15,6 +15,7 @@ import { createInputManager } from '../../web/engine/input.js';
 import { createRoomSim } from '../../web/games/pop/room_sim.js';
 import { createPlayerSim, PLAYER_STATES, PLAYER_CONFIG } from '../../web/games/pop/player_sim.js';
 import { createAnimGraph, createHumanoidSkeleton, createProceduralPopClips, HUMANOID_IK_CHAINS } from '../../web/engine/anim_graph.js';
+import { parseHSkinBuffer, HSKIN_STRIDE } from '../../web/engine/renderer_3d.js';
 
 const PRIORS_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/scene_priors.json', import.meta.url));
 const PRIORS_JSON = readFileSync(PRIORS_PATH, 'utf8');
@@ -755,6 +756,90 @@ describe('Responsive modern controls', () => {
     assert.equal(r.pose.state, 'RUN_TURN', 'reversing out of a fast stop skids');
   });
 
+  test('RUN_TURN is a 0.10–0.14 s brake-skid that a jump, a crouch or a crouch-walk cancels on its first tick', () => {
+    const toRunLoop = () => { const w = createWorld(); w.hold('right'); w.until((p) => p.state === 'RUN_LOOP', 60, 'RUN_LOOP'); return w; };
+    const w = toRunLoop();
+    const m = w.mark();
+    w.hold('left');
+    w.tick();
+    assert.equal(w.pose.state, 'RUN_TURN');
+    assert.ok(w.eventsSince(m).includes('turn_skid'));
+    let ticks = 0;
+    while (w.pose.state === 'RUN_TURN') { ticks++; w.tick(); }
+    assert.ok(ticks * DT >= 0.10 && ticks * DT <= 0.14, `skid shown for ${ticks * DT} s`);
+    assert.deepEqual([w.pose.state, w.pose.facing], ['RUN_START', -1]);
+    for (const [held, state, facing] of [[['jump', 'left'], 'JUMP_STANDING', -1], [['down'], 'CROUCH', 1], [['down', 'left'], 'CROUCH_WALK', -1]]) {
+      const c = toRunLoop();
+      c.hold('left');
+      c.tick();
+      assert.equal(c.pose.state, 'RUN_TURN');
+      c.hold(...held);
+      c.tick();
+      assert.deepEqual([c.pose.state, c.pose.facing], [state, facing], `${held.join(' + ')} cancels the skid on its first tick`);
+    }
+  });
+
+  test('standing turns have no input lag: left runs, left + jump jumps, a tap toward a wall turns in place, all on tick 1', () => {
+    const w = createWorld();
+    const x0 = w.pose.x;
+    assert.deepEqual([w.pose.state, w.pose.facing], ['IDLE', 1]);
+    w.hold('left');
+    w.tick();
+    assert.deepEqual([w.pose.state, w.pose.facing], ['RUN_START', -1]);
+    assert.ok(w.pose.x < x0, `moved left on tick 1: ${fmt(w.pose)}`);
+    const j = createWorld();
+    j.hold('left', 'jump');
+    j.tick();
+    assert.deepEqual([j.pose.state, j.pose.facing], ['JUMP_STANDING', -1]);
+
+    // Flush against r0_terrace's left face, facing away: right is blocked, so the Prince turns in place,
+    // and the anim graph shows the flip as a pivot that starts from the pose on screen (no 180° snap).
+    const flush = terrace.min[0] - HW;
+    const b = createWorld({ spawn: { x: flush, z: 0, facing: -1 } });
+    const skeleton = createHumanoidSkeleton();
+    const graph = createAnimGraph({ skeleton, clips: createProceduralPopClips(skeleton), ikChains: HUMANOID_IK_CHAINS });
+    b.tick();
+    graph.evaluate(b.pose);
+    const before = Float32Array.from(graph.getWorldBonePositions());
+    b.tap('right');
+    assert.deepEqual([b.pose.state, b.pose.facing], ['IDLE', 1]);
+    close(b.pose.x, flush, 1e-12, 'no step into the wall');
+    graph.evaluate(b.pose);
+    const after = graph.getWorldBonePositions();
+    let jump = 0;
+    for (let i = 0; i < after.length; i += 3) jump = Math.max(jump, Math.hypot(after[i] - before[i], after[i + 1] - before[i + 1], after[i + 2] - before[i + 2]));
+    assert.ok(jump < 0.02, `pivot starts from the shown pose (moved ${jump} m)`);
+  });
+
+  // Regression (P3_3R·a1): a standing jump that turns toward the terrace starts a pivot; it must end on the
+  // grab, or it turns the world-space hand targets about the Prince (59 cm off the lip on tick 1).
+  test('a turning standing jump grabs the terrace lip with both hands exactly on their targets from the first LEDGE_GRAB tick', () => {
+    const skeleton = createHumanoidSkeleton();
+    const clips = createProceduralPopClips(skeleton);
+    const hands = [['lHand', 'hand_l'], ['rHand', 'hand_r']].map(([k, b]) => [k, skeleton.bones.findIndex((x) => x.name === b) * 3]);
+    const grab = (facing) => {
+      const w = createWorld({ spawn: { x: terrace.min[0] - 0.3, z: 0, facing } });
+      const graph = createAnimGraph({ skeleton, clips, ikChains: HUMANOID_IK_CHAINS });
+      const joints = graph.getWorldBonePositions();
+      for (let i = 0; i < 30; i++) graph.evaluate(w.tick());
+      w.hold('right', 'jump');
+      for (let i = 0; i < 120 && w.pose.state !== 'LEDGE_GRAB'; i++) graph.evaluate(w.tick());
+      const p = w.pose;
+      assert.equal(p.state, 'LEDGE_GRAB', `facing ${facing}: grabbed the terrace`);
+      assert.equal(p.stateTime, 0, 'first grab tick');
+      return hands.map(([k, j]) => {
+        const t = p.ikTargets[k];
+        assert.equal(t.weight, 1, `${k} at full weight`);
+        return Math.hypot(joints[j] - t.x, joints[j + 1] - t.y, joints[j + 2] - t.z);
+      });
+    };
+    const turned = grab(-1), straight = grab(1);
+    for (const [i, [k]] of hands.entries()) {
+      assert.ok(turned[i] < 1e-5, `${k} ${(turned[i] * 100).toFixed(1)} cm off the lip after turning toward it`);
+      assert.ok(straight[i] < 1e-5, `${k} ${(straight[i] * 100).toFixed(1)} cm off the lip from a straight jump`);
+    }
+  });
+
   test('variable jump height: a tapped standing jump is a short hop; running jumps are never trimmed', () => {
     const standing = (holdTicks) => {
       const w = createWorld();
@@ -983,11 +1068,18 @@ describe('Full 3-room playthrough & determinism', () => {
     const policy = playthroughPolicy();
     const rooms = [w.pose.roomId];
     let room3Tick = -1;
-    for (let i = 0; i < 4000; i++) {
+    // The anim graph follows the PlayerPose stream; its skinning palettes must replay bit-for-bit too.
+    const skeleton = createHumanoidSkeleton();
+    const graph = createAnimGraph({ skeleton, clips: createProceduralPopClips(skeleton), ikChains: HUMANOID_IK_CHAINS });
+    const size = graph.boneCount * 16, MAX_TICKS = 4000;
+    const palettes = new Float32Array(MAX_TICKS * size), variants = new Set();
+    for (let i = 0; i < MAX_TICKS; i++) {
       const held = policy(w.pose, w);
       if (!held) break;
       w.hold(...held);
       w.tick();
+      graph.evaluate(w.pose, palettes.subarray(i * size, (i + 1) * size));
+      variants.add(`${w.pose.state}#${graph.getVariantIndex()}`);
       assert.notEqual(w.pose.state, 'DEAD', `died: ${fmt(w.pose)}`);
       if (rooms[rooms.length - 1] !== w.pose.roomId) rooms.push(w.pose.roomId);
       if (room3Tick < 0 && w.pose.roomId === 'room_03_chasm') room3Tick = w.ticks;
@@ -1001,12 +1093,86 @@ describe('Full 3-room playthrough & determinism', () => {
     assert.ok(!w.events.some((e) => e.name === 'gate_close' && e.tick < room3Tick), 'gate stayed open until the Prince was through');
 
     const replay = createWorld({ replayer: createInputReplayer(recorder.toJSON()) });
-    replay.tick(w.ticks);
+    graph.reset();
+    const replayed = new Float32Array(palettes.length);
+    for (let i = 0; i < w.ticks; i++) {
+      replay.tick();
+      graph.evaluate(replay.pose, replayed.subarray(i * size, (i + 1) * size));
+    }
     assert.equal(replay.ticks, w.ticks);
+    assert.ok(palettes.subarray(0, w.ticks * size).every(Number.isFinite), 'finite palettes');
+    assert.deepEqual(replayed, palettes, 'reset() + replay: bit-for-bit identical skinning palettes');
+    const played = [...variants].filter((v) => !v.endsWith('#0'));
+    assert.ok(played.length > 0, `the run plays more than the primary clips: ${[...variants].sort().join(' ')}`);
     assert.deepEqual(replay.trace, w.trace, 'per-tick (x, z, vx, vz, state, roomId) identical');
     assert.deepEqual(replay.events, w.events, 'identical event stream');
     const pick = (p) => [p.x, p.z, p.vx, p.vz, p.state, p.roomId];
     assert.deepEqual(pick(replay.pose), pick(w.pose));
     assert.equal(replay.roomTick.levelComplete, true);
+  });
+});
+
+// ───────────────────────────── Shipped Prince mesh on the floor ─────────────────────────────
+
+const HSKIN_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/bundle/prince.hskin', import.meta.url));
+const skipMesh = existsSync(HSKIN_PATH) ? false : 'prince.hskin not built — run tools/build_pop_prince_blender.py';
+
+describe('Shipped Prince mesh through the live sim', { skip: skipMesh }, () => {
+  // Regression (P3_3R·a1): cross-fades into and out of the brake-skid and the stop put a boot 2–4 cm
+  // through the floor on the skinned mesh. Run right from spawn and, on every tick of the run-up and one
+  // full stride, reverse, release, or release and reverse mid-brake; every grounded tick keeps every
+  // skinned boot vertex above −5 mm.
+  test('every grounded tick of run / reverse / stop / brake-and-reverse keeps the skinned boots above −5 mm', () => {
+    const bytes = readFileSync(HSKIN_PATH);
+    const { nv, vertices } = parseHSkinBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    const dv = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
+    const boots = [];                                    // bind-pose vertices below the knee: x, y, z, then (joint, weight) pairs
+    for (let v = 0; v < nv; v++) {
+      const o = v * HSKIN_STRIDE, z = dv.getFloat32(o + 8, true);
+      if (z >= 0.35) continue;
+      const jw = [];
+      for (let k = 0; k < 4; k++) if (vertices[o + 36 + k]) jw.push(vertices[o + 32 + k] * 16, vertices[o + 36 + k] / 255);
+      boots.push([dv.getFloat32(o, true), dv.getFloat32(o + 4, true), z, jw]);
+    }
+    const lowest = (m) => {
+      let min = Infinity;
+      for (const [x, y, z, jw] of boots) {
+        let h = 0;
+        for (let k = 0; k < jw.length; k += 2) { const M = jw[k]; h += jw[k + 1] * (m[M + 2] * x + m[M + 6] * y + m[M + 10] * z + m[M + 14]); }
+        min = Math.min(min, h);
+      }
+      return min;
+    };
+
+    const skeleton = createHumanoidSkeleton();
+    const clips = createProceduralPopClips(skeleton);
+    const cycle = Math.round(clips.RUN_LOOP.duration / DT);
+    const probe = createWorld().hold('right');
+    probe.until((p) => p.state === 'RUN_LOOP', 120, 'RUN_LOOP');
+    const plans = [[['left', 80]], [[null, 80]], [[null, 4], ['left', 80]]];
+    let checked = 0;
+    const worst = { clear: Infinity };
+    for (let held = 1; held <= probe.ticks + cycle; held++) {
+      for (const plan of plans) {
+        const w = createWorld();
+        const graph = createAnimGraph({ skeleton, clips, ikChains: HUMANOID_IK_CHAINS });
+        const m = new Float32Array(graph.boneCount * 16);
+        const go = (action, n) => {
+          w.hold(...(action ? [action] : []));
+          for (let i = 0; i < n; i++) {
+            const p = w.tick();
+            graph.evaluate(p, m);
+            if (!p.grounded) continue;
+            const clear = lowest(m) - p.z;
+            if (clear < worst.clear) Object.assign(worst, { clear, at: `held ${held} then ${JSON.stringify(plan)}: ${p.prevState} → ${p.state} a=${p.blendAlpha.toFixed(2)}` });
+            checked++;
+          }
+        };
+        go('right', held);
+        for (const [action, n] of plan) go(action, n);
+      }
+    }
+    assert.ok(checked > 20000, `${checked} grounded ticks checked`);
+    assert.ok(worst.clear > -0.005, `boot ${(worst.clear * 100).toFixed(2)} cm below the floor at ${worst.at}`);
   });
 });

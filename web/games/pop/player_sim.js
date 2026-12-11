@@ -40,7 +40,7 @@ export const PLAYER_CONFIG = Object.freeze({
   stepDuration: 0.25,
   runStartDuration: 0.08,      // 0 → runSpeed ramp time (the ramp starts at runStartMinVx)
   runStartMinVx: 1.6,          // a run moves on its very first tick
-  runTurnDuration: 0.10,
+  runTurnDuration: 0.12,      // RUN_TURN brake-skid; jump / crouch cancel it on the next tick
   runStopDuration: 0.09,
   jumpStandVz: 6.4,
   jumpStandVx: 3.1,
