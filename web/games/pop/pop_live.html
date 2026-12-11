@@ -51,7 +51,8 @@ import { createPopAudio } from './pop_audio.js';
 // `npm run serve` roots at web/ (and maps /scenes/), the verify-live harness roots at the repo.
 // ?priors=<url> overrides both; soundscape.json is read from the same directory.
 // ?graybox=1 skips all art · ?plates=0 skips the NB3 room plates · ?plates=<url> overrides their manifest
-// · ?cam=room_2d|tilt_3d|free_orbit picks the starting camera (default tilt_3d).
+// · ?cam=room_2d|tilt_3d|free_orbit picks the starting camera (default tilt_3d)
+// · ?fx=0 turns off the cinema finish (tilt framing, moonlight shafts, film grain, lens vignette) for A/B.
 const QUERY = new URLSearchParams(location.search);
 const PRIORS_URL = new URL(QUERY.get('priors')
   ?? (location.pathname.startsWith('/web/') ? '../../../' : '../../') + 'scenes/04-pop-dungeon/scene_priors.json', location.href);
@@ -62,6 +63,7 @@ const PLATES_PARAM = QUERY.get('plates');
 const PLATES_URL = PLATES_PARAM === '0' ? null : new URL(PLATES_PARAM || new URL('plates_manifest.json', BUNDLE_URL).href, location.href);
 const CAMERA_MODES = ['room_2d', 'tilt_3d', 'free_orbit'];
 const INITIAL_CAMERA = CAMERA_MODES.includes(QUERY.get('cam')) ? QUERY.get('cam') : 'tilt_3d';
+const CINEMA_FX = QUERY.get('fx') !== '0';
 
 const BINDINGS = { ...DEFAULT_BINDINGS, ortho: ['KeyO'], mute: ['KeyM'], retry: ['Enter', 'Backspace'] };
 
@@ -200,7 +202,7 @@ async function main() {
   ]);
 
   let gpuErrors = 0;
-  const renderer = await createRenderer3D({ canvas, priors, onError: () => { gpuErrors++; } });
+  const renderer = await createRenderer3D({ canvas, priors, cinemaFx: CINEMA_FX, onError: () => { gpuErrors++; } });
   const skeleton = createHumanoidSkeleton();
   // Plates project onto the Blender room meshes, so they load only once that art is in.
   const [platesLoaded, hasPrinceArt] = await Promise.all([
