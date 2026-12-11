@@ -741,7 +741,7 @@ const SHAFT_FLOATS = SHAFT_STRIDE_BYTES / 4;
 // bloom threshold.
 const MOON = Object.freeze({
   slant: [-0.30, -0.22], topZ: 3.5, wallGap: 0.1, topHalfW: 0.28, spread: 0.12,
-  openings: Object.freeze({ room_01_entry: [6.0, 0.20], room_02_gate: [15.95, 0.20], room_03_chasm: [28.7, 0.22] }),
+  openings: Object.freeze({ room_01_entry: [6.0, 0.20], room_02_gate: [16.08, 0.20], room_03_chasm: [30.16, 0.22] }),
 });
 
 // Ray parameter where o + t·d enters the box [min, max] (0 when o is inside), Infinity on a miss.

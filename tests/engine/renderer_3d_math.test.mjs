@@ -1230,7 +1230,7 @@ describe('8. P3_2 cinema FX: tilt framing, moonlight shafts, film finish, hero c
     assert.equal(data.length, shafts.length * SHAFT_STRIDE_BYTES / 4);
     assert.deepEqual([...MOON_COLOR], [0.42, 0.56, 0.78]);
     // Back-wall openings: P3_1 barred windows (z 3.15–4.45, half-width 0.525) in all three rooms.
-    const WINDOW = { room_01_entry: 6.0, room_02_gate: 15.9, room_03_chasm: 28.6 };
+    const WINDOW = { room_01_entry: 6.0, room_02_gate: 16.08, room_03_chasm: 30.16 };
     const collidable = world.solids.filter((s) => s.collidable);
     const inside = (p, s, eps) => [0, 1, 2].every((a) => p[a] >= s.min[a] - eps && p[a] <= s.max[a] + eps);
     shafts.forEach((s, i) => {
