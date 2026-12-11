@@ -51,6 +51,20 @@ function load(entry) {
 const inBox = (s, x, y, z, e = EPS) =>
   x >= s.min[0] - e && x <= s.max[0] + e && y >= s.min[1] - e && y <= s.max[1] + e && z >= s.min[2] - e && z <= s.max[2] + e;
 
+// The only static geometry allowed outside every collider: the stepped stone brackets seating a crouch lintel's
+// shoulders on the wall that closes a joist end — beside and just below the lintel, against that wall, far behind
+// the walk plane (thresholds are builder bounds: 0.22 m out, 0.48 m deep, 0.32 m drop, plus margin).
+const LINTELS = priors.solids.filter((s) => s.material === 'wood_lintel' && !s.cutaway);
+const inLintelBracket = (x, y, z) => Math.abs(y - priors.gameplayPlaneY) > 1.0 && LINTELS.some((s) =>
+  x >= s.min[0] - 0.32 && x <= s.max[0] + 0.32 && z >= s.min[2] - 0.35 && z <= s.min[2] + EPS
+  && ((y >= s.max[1] - 0.6 && y <= s.max[1] + EPS) || (y <= s.min[1] + 0.6 && y >= s.min[1] - EPS)));
+// Camera-facing back walls (thick, long, behind the walk plane): the builder sinks recessed bays and a window in them.
+const BACK_WALLS = priors.solids.filter((s) => s.material === 'stone_wall' && !s.cutaway && s.min[1] > priors.gameplayPlaneY
+  && s.max[1] - s.min[1] >= 0.35 && s.max[0] - s.min[0] >= 3);
+// Ceiling slabs: thin, wide stone high above the spawn floor (the builder vaults their undersides).
+const CEILINGS = priors.solids.filter((s) => s.material === 'stone_wall' && !s.cutaway && s.max[2] - s.min[2] <= 0.8
+  && s.max[0] - s.min[0] >= 4 && s.max[1] - s.min[1] >= 3 && s.min[2] >= priors.spawn.z + 3);
+
 function* triangles(mesh) {
   const { vertices: V, indices: I } = mesh;
   for (let t = 0; t < I.length; t += 3) {
@@ -67,33 +81,36 @@ function triGeom(V, a, b, c) {
   return { n: [nx / (len || 1), ny / (len || 1), nz / (len || 1)], area: 0.5 * len };
 }
 
-// Uniform XY grid over static triangles for vertical ray casts.
-function buildRayGrid(entries, cell = 0.5) {
+// Uniform grid over static triangles for axis-aligned ray casts along axis `along` (0 = x, 1 = y, 2 = z), binned
+// on the two other axes (u, v) in increasing axis order: along = 2 → cast(x, y), along = 1 → cast(x, z).
+function buildRayGrid(entries, along = 2, cell = 0.5) {
+  const [ua, va] = [0, 1, 2].filter((k) => k !== along);
   const grid = new Map();
   for (const e of entries) {
     const { vertices: V } = load(e);
     for (const [a, b, c] of triangles(load(e))) {
-      const x0 = Math.floor(Math.min(V[a], V[b], V[c]) / cell), x1 = Math.floor(Math.max(V[a], V[b], V[c]) / cell);
-      const y0 = Math.floor(Math.min(V[a + 1], V[b + 1], V[c + 1]) / cell), y1 = Math.floor(Math.max(V[a + 1], V[b + 1], V[c + 1]) / cell);
-      for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) {
+      const i0 = Math.floor(Math.min(V[a + ua], V[b + ua], V[c + ua]) / cell), i1 = Math.floor(Math.max(V[a + ua], V[b + ua], V[c + ua]) / cell);
+      const j0 = Math.floor(Math.min(V[a + va], V[b + va], V[c + va]) / cell), j1 = Math.floor(Math.max(V[a + va], V[b + va], V[c + va]) / cell);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
         const k = `${i},${j}`;
         if (!grid.has(k)) grid.set(k, []);
         grid.get(k).push([V, a, b, c]);
       }
     }
   }
-  // Returns every z where the vertical line through (x, y) crosses a (non-vertical) triangle, with its up-normal.
-  return (x, y) => {
+  // Returns every t (coordinate along the ray axis) where the line through (u, v) crosses a triangle not parallel
+  // to it, with that triangle's normal component n along the axis.
+  return (u, v) => {
     const hits = [];
-    for (const [V, a, b, c] of grid.get(`${Math.floor(x / cell)},${Math.floor(y / cell)}`) ?? []) {
-      const x1 = V[a], y1 = V[a + 1], x2 = V[b], y2 = V[b + 1], x3 = V[c], y3 = V[c + 1];
+    for (const [V, a, b, c] of grid.get(`${Math.floor(u / cell)},${Math.floor(v / cell)}`) ?? []) {
+      const x1 = V[a + ua], y1 = V[a + va], x2 = V[b + ua], y2 = V[b + va], x3 = V[c + ua], y3 = V[c + va];
       const det = (y2 - y3) * (x1 - x3) + (x3 - x2) * (y1 - y3);
       if (Math.abs(det) < 1e-12) continue;
-      const l1 = ((y2 - y3) * (x - x3) + (x3 - x2) * (y - y3)) / det;
-      const l2 = ((y3 - y1) * (x - x3) + (x1 - x3) * (y - y3)) / det;
+      const l1 = ((y2 - y3) * (u - x3) + (x3 - x2) * (v - y3)) / det;
+      const l2 = ((y3 - y1) * (u - x3) + (x1 - x3) * (v - y3)) / det;
       const l3 = 1 - l1 - l2;
       if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
-      hits.push({ z: l1 * V[a + 2] + l2 * V[b + 2] + l3 * V[c + 2], nz: triGeom(V, a, b, c).n[2] });
+      hits.push({ t: l1 * V[a + along] + l2 * V[b + along] + l3 * V[c + along], n: triGeom(V, a, b, c).n[along] });
     }
     return hits;
   };
@@ -275,13 +292,14 @@ describe('HMSH v1 meshes', { skip: SKIP }, () => {
 });
 
 describe('alignment with scene_priors.json', { skip: SKIP }, () => {
-  test('every static vertex lies inside a priors solid AABB (sconces: within 0.75 m of their torch)', () => {
+  test('every static vertex lies inside a priors solid AABB (sconces: within 0.75 m of their torch; lintel brackets)', () => {
     for (const m of staticEntries) {
       const { vertices: V, nv } = load(m);
       for (let v = 0; v < nv; v++) {
         const x = V[v * F], y = V[v * F + 1], z = V[v * F + 2];
         const ok = priors.solids.some((s) => inBox(s, x, y, z))
-          || priors.torches.some((t) => Math.hypot(x - t.pos[0], y - t.pos[1], z - t.pos[2]) < 0.75);
+          || priors.torches.some((t) => Math.hypot(x - t.pos[0], y - t.pos[1], z - t.pos[2]) < 0.75)
+          || (m.material === 'stone_pillar' && inLintelBracket(x, y, z));
         assert.ok(ok, `${m.id} vertex (${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)}) outside every solid`);
       }
     }
@@ -352,9 +370,9 @@ describe('alignment with scene_priors.json', { skip: SKIP }, () => {
       for (let x = s.min[0] + 0.06; x <= s.max[0] - 0.06; x += 0.21) {
         for (let y = s.min[1] + 0.06; y <= s.max[1] - 0.06; y += 0.21) {
           if (resting.some((o) => x > o.min[0] - 0.15 && x < o.max[0] + 0.15 && y > o.min[1] - 0.15 && y < o.max[1] + 0.15)) continue;
-          const below = cast(x, y).filter((h) => h.z <= top + 0.9);
+          const below = cast(x, y).filter((h) => h.t <= top + 0.9);
           assert.ok(below.length > 0, `${s.id}: hole at (${x.toFixed(2)}, ${y.toFixed(2)})`);
-          const hz = Math.max(...below.map((h) => h.z));
+          const hz = Math.max(...below.map((h) => h.t));
           assert.ok(hz <= top + FLUSH, `${s.id}: bump ${hz.toFixed(4)} above top ${top} at (${x.toFixed(2)}, ${y.toFixed(2)})`);
           assert.ok(hz > top - 0.1, `${s.id}: surface sunk to ${hz.toFixed(3)} at (${x.toFixed(2)}, ${y.toFixed(2)})`);
           n++;
@@ -389,9 +407,88 @@ describe('alignment with scene_priors.json', { skip: SKIP }, () => {
     assert.ok(spandrels.length >= 2, 'found the doorway spandrels');
     for (const s of spandrels) {
       const x = 0.5 * (s.min[0] + s.max[0]);
-      const above = cast(x, priors.gameplayPlaneY).filter((h) => h.z > s.min[2] - 0.5).map((h) => h.z);
+      const above = cast(x, priors.gameplayPlaneY).filter((h) => h.t > s.min[2] - 0.5).map((h) => h.t);
       assert.ok(above.length > 0, `${s.id}: arch present`);
       assert.ok(Math.min(...above) > s.min[2] + 0.5, `${s.id}: arch intrados ${Math.min(...above).toFixed(2)} not above ${s.min[2]} + 0.5`);
+    }
+  });
+
+  test('vaulted ceilings: ribs flush with the slab soffit, segmental bays rising between them', () => {
+    assert.ok(CEILINGS.length > 0, 'found the ceiling slabs');
+    const cast = buildRayGrid(staticEntries);
+    const y = priors.gameplayPlaneY;
+    for (const s of CEILINGS) {
+      // walls resting under the slab across the walk plane (lintels, gate headers, spandrels) end the vault bays
+      const under = priors.solids.filter((o) => o !== s && Math.abs(o.max[2] - s.min[2]) < 1e-6 && o.min[1] <= y && o.max[1] >= y);
+      const soffit = [];
+      for (let x = s.min[0] + 0.025; x < s.max[0]; x += 0.05) {
+        if (under.some((o) => x > o.min[0] - 0.05 && x < o.max[0] + 0.05)) continue;
+        const hits = cast(x, y).filter((h) => h.t >= s.min[2] - EPS && h.t <= s.max[2] + EPS).map((h) => h.t);
+        assert.ok(hits.length > 0, `${s.id}: hole in the ceiling at x=${x.toFixed(2)}`);
+        soffit.push(Math.min(...hits));
+      }
+      assert.ok(soffit.length > 20, `${s.id}: sampled ${soffit.length} points`);
+      const lo = Math.min(...soffit), hi = Math.max(...soffit);
+      assert.ok(lo >= s.min[2] - EPS && lo <= s.min[2] + 0.08, `${s.id}: ribs reach ${lo.toFixed(3)}, soffit is ${s.min[2]}`);
+      assert.ok(hi - lo >= 0.18, `${s.id}: vault crowns rise only ${(hi - lo).toFixed(3)} m above the ribs`);
+    }
+  });
+
+  test('crouch lintels: stone corbel shoulders at both ends, brackets on a closing wall, crouch passage clear', () => {
+    assert.ok(LINTELS.length > 0, 'found the crouch lintels');
+    const stone = staticEntries.filter((m) => m.material === 'stone_pillar' && !m.cutaway).map(load);
+    const anyStone = (pred) => stone.some(({ vertices: V, nv }) => {
+      for (let v = 0; v < nv; v++) if (pred(V[v * F], V[v * F + 1], V[v * F + 2])) return true;
+      return false;
+    });
+    for (const s of LINTELS) {
+      const z0 = s.min[2];
+      for (const [e, sg] of [[s.min[0], 1], [s.max[0], -1]]) {
+        assert.ok(anyStone((x, y, z) => (x - e) * sg >= -EPS && (x - e) * sg <= 0.4 && y >= s.min[1] - EPS && y <= s.max[1] + EPS
+          && z >= z0 - EPS && z <= z0 + 1.0), `${s.id}: stone corbel shoulder at x=${e}`);
+        for (const [face, k] of [[s.max[1], 0], [s.min[1], 1]]) {   // k: which bound of the closing wall touches the face
+          const walled = priors.solids.some((o) => o !== s && !o.cutaway && !movingSolidIds.has(o.id)
+            && Math.abs((k ? o.max[1] : o.min[1]) - face) < 1e-6 && o.min[2] < z0 && o.max[2] > z0 && o.min[0] < s.max[0] && o.max[0] > s.min[0]);
+          if (!walled) continue;
+          assert.ok(anyStone((x, y, z) => Math.abs(x - e) <= 0.32 && Math.abs(y - face) <= 0.6 && z >= z0 - 0.35 && z <= z0 - 0.1),
+            `${s.id}: stepped bracket under the x=${e} shoulder against the wall at y=${face}`);
+        }
+      }
+      for (const m of staticEntries) {   // nothing may hang into the crouch passage under (or beside) the lintel
+        const { vertices: V, nv } = load(m);
+        for (let v = 0; v < nv; v++) {
+          const x = V[v * F], y = V[v * F + 1], z = V[v * F + 2];
+          assert.ok(!(x > s.min[0] - 0.5 && x < s.max[0] + 0.5 && Math.abs(y - priors.gameplayPlaneY) < 1.0
+            && z > priors.spawn.z + FLUSH && z < z0 - EPS),
+          `${s.id}: ${m.id} vertex (${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)}) inside the crouch passage`);
+        }
+      }
+    }
+  });
+
+  test('back walls: a deep recessed blind-arch bay and a high barred window in each', () => {
+    assert.ok(BACK_WALLS.length > 0, 'found the camera-facing back walls');
+    const castY = buildRayGrid(staticEntries, 1, 0.25);
+    const iron = staticEntries.filter((m) => m.material === 'iron_gate' && !m.cutaway).map(load);
+    const z = priors.spawn.z + Math.max(...priors.torches.map((t) => t.pos[2] - priors.spawn.z));   // flame height
+    for (const s of BACK_WALLS) {
+      let run = 0, best = 0;
+      for (let x = s.min[0] + 0.025; x < s.max[0]; x += 0.05) {
+        const hits = castY(x, z).filter((h) => h.t > priors.gameplayPlaneY + 0.35).map((h) => h.t);
+        const first = hits.length ? Math.min(...hits) : Infinity;
+        run = first >= s.min[1] + 0.22 && first <= s.max[1] ? run + 0.05 : 0;
+        best = Math.max(best, run);
+      }
+      assert.ok(best >= 0.9, `${s.id}: widest visible recess (>= 0.22 m deep) at z=${z} is only ${best.toFixed(2)} m`);
+      const bars = iron.some(({ vertices: V, nv }) => {
+        for (let v = 0; v < nv; v++) {
+          const o = v * F;
+          if (V[o] > s.min[0] && V[o] < s.max[0] && V[o + 1] >= s.min[1] + 0.12 && V[o + 1] <= s.max[1] - 0.04
+            && V[o + 2] >= priors.spawn.z + 2.8) return true;
+        }
+        return false;
+      });
+      assert.ok(bars, `${s.id}: iron window grate set into the wall above head height`);
     }
   });
 
