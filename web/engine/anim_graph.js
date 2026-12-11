@@ -37,12 +37,17 @@ const wrapPi = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 // (−Y, so the chest faces the default 2D camera mid-turn) while spine, chest and head turn ahead of the
 // hips. A flip during the pivot turns back from the heading and lead on screen along the short arc. IK
 // targets (the sim's foot marks sit by facing around the character) turn with the shown heading about the
-// root, so pinned soles orbit with the body instead of jumping 25 cm across. Ledge moves and DEAD never
-// start a pivot. Presentation only: the sim's facing is final on the flip tick.
+// root, so pinned soles orbit with the body instead of jumping 25 cm across. Ledge moves and DEAD hold
+// world-space targets (hands on the lip): they never start or re-aim a pivot and end one on their first
+// call. Presentation only: the sim's facing is final on the flip tick.
 const PIVOT_FROM = 'IDLE';
-const PIVOT_NEVER_INTO = new Set(['LEDGE_GRAB', 'LEDGE_HANG', 'LEDGE_CLIMB_UP', 'LEDGE_DROP', 'CLIMB_DOWN', 'DEAD']);
+const NO_PIVOT = new Set(['LEDGE_GRAB', 'LEDGE_HANG', 'LEDGE_CLIMB_UP', 'LEDGE_DROP', 'CLIMB_DOWN', 'DEAD']);
 const PIVOT_DURATION = 0.12;                           // seconds for a full half turn
 const PIVOT_LEAD = { spine: 0.22, chest: 0.26, head: 0.36 };   // peak yaw (rad) each bone turns ahead
+// Grounded floor. Cross-fades slerp joint rotations, which can swing a boot through the floor between two
+// grounded poses (and a few running keys graze it); a grounded pose whose lowest sole point sinks more than
+// FLOOR_SLACK below pose.z is lifted by the deficit. Poses already clear are untouched.
+const FLOOR_SLACK = 0.001;
 
 // ---------------------------------------------------------------- flat-array math (no allocations)
 // Arguments come in (array, offset) pairs. Every helper reads all inputs before writing, so `out`
@@ -246,6 +251,13 @@ function compileChain(key, c, index, parentSlot) {
   return { key, root, mid, end, axis, effector, prevBend: new Float64Array(3), active: false };
 }
 
+function compileSole(name, pts, index) {
+  if (!Array.isArray(pts) || pts.length === 0) throw new Error(`anim_graph: sole "${name}" needs an array of points`);
+  const points = new Float64Array(pts.length * 3);
+  pts.forEach((p, k) => writeVec3(points, k * 3, p, `sole "${name}" point ${k}`));
+  return { bone: index.get(name), points };
+}
+
 // World transforms in parents-first `order`; slot n of wp / wq holds the character root.
 function forwardKinematics(order, parentSlot, lp, lq, wp, wq) {
   for (let k = 0; k < order.length; k++) {
@@ -277,14 +289,17 @@ export function computeInvBindMatrices(bones) {
 // ---------------------------------------------------------------- anim graph
 
 /**
- * @param {{ skeleton: { bones: object[] }, clips?: Object<string, object>, ikChains?: Object<string, object> }} opts
+ * @param {{ skeleton: { bones: object[] }, clips?: Object<string, object>, ikChains?: Object<string, object>,
+ *   soles?: Object<string, number[][]> }} opts
  *   clips are keyed by PlayerPose.state: a clip, a clip with a `variants` array of clips, or an array of
  *   clips. ikChains are keyed by ikTargets key: { root, mid, end, axis, effector? }.
  *   axis (character frame) is the mid joint's hinge axis: the mid joint bends toward axis × (goal − root).
  *   effector (end-bone frame, default [0, 0, 0]) is the point IK places on the target.
+ *   soles maps bone name → sole outline points (bone frame, offsets from the joint) kept above the floor
+ *   while pose.grounded (default HUMANOID_SOLES; bones missing from the skeleton are skipped).
  *   Bones without invBindMat get computeInvBindMatrices().
  */
-export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
+export function createAnimGraph({ skeleton, clips = {}, ikChains = {}, soles: soleMap = HUMANOID_SOLES } = {}) {
   const { n, index, parentSlot, order, restPos, restQuat } = readSkeleton(skeleton);
   const ROOT = n;
   const invBind = new Float64Array(n * 16);
@@ -297,6 +312,7 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
   const clipMap = new Map(Object.entries(clips).map(([key, entry], id) => [key, { id, ...compileClipList(key, entry, index) }]));
   const entryCounts = new Int32Array(clipMap.size);                              // state entries so far, per clip id
   const chains = Object.entries(ikChains).map(([key, c]) => compileChain(key, c, index, parentSlot));
+  const soles = Object.entries(soleMap).filter(([name]) => index.has(name)).map(([name, pts]) => compileSole(name, pts, index));
   const leadBones = Object.keys(PIVOT_LEAD).filter((name) => index.has(name));   // optional bones
   const leadIdx = Int32Array.from(leadBones, (name) => index.get(name));
   const leadYaw = Float64Array.from(leadBones, (name) => PIVOT_LEAD[name]);
@@ -358,8 +374,8 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
   // re-aims a pivot on a facing flip. Returns true when the pivot absorbs this call's flip.
   function updatePivot(pose, flipped, entered) {
     if (pivoting) pivotTime += entered ? Math.max(0, pose.stateTime) : pose.stateTime - curTime;
-    const absorbs = flipped && evaluated &&
-      (pivoting || (curState === PIVOT_FROM && clipMap.has(PIVOT_FROM) && !PIVOT_NEVER_INTO.has(pose.state)));
+    const absorbs = flipped && evaluated && !NO_PIVOT.has(pose.state) &&
+      (pivoting || (curState === PIVOT_FROM && clipMap.has(PIVOT_FROM)));
     if (absorbs) {
       // Keep the heading on screen: in the new facing frame (π away) it is pivotYaw + π; turn home from
       // there. A full half turn (from rest, or a flip at the very end of a pivot) goes via −Y.
@@ -368,9 +384,9 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
       pivoting = true; pivotFrom = from; leadFrom = pivotLead; pivotTime = 0;
       pivotDuration = Math.max(0.03, PIVOT_DURATION * Math.abs(from) / Math.PI);
     }
-    if (pivoting && pivotTime >= pivotDuration) {
+    if (pivoting && (pivotTime >= pivotDuration || NO_PIVOT.has(pose.state))) {
       pivoting = false;
-      for (let c = 0; c < chains.length; c++) chains[c].active = false;   // re-seed bends in the final frame
+      for (let c = 0; c < chains.length; c++) chains[c].active = false;   // re-seed bends in the unturned frame
     }
     const u = pivoting ? pivotTime / pivotDuration : 1, s = smoothstep(u);
     pivotYaw = pivoting ? pivotFrom * (1 - s) : 0;
@@ -384,6 +400,17 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
     const c = Math.cos(pivotYaw), s = Math.sin(pivotYaw), dx = t.x - pose.x, dy = t.y - pose.y;
     pivotTarget.x = pose.x + c * dx - s * dy; pivotTarget.y = pose.y + s * dx + c * dy; pivotTarget.z = t.z;
     return pivotTarget;
+  }
+
+  // World height of the lowest sole point (only the z row of each sole bone's world rotation is needed).
+  function lowestSole() {
+    let low = Infinity;
+    for (const { bone, points } of soles) {
+      const q = bone * 4, x = wq[q], y = wq[q + 1], z = wq[q + 2], w = wq[q + 3];
+      const rx = 2 * (x * z - w * y), ry = 2 * (y * z + w * x), rz = 1 - 2 * (x * x + y * y), jz = wp[bone * 3 + 2];
+      for (let k = 0; k < points.length; k += 3) low = Math.min(low, jz + rx * points[k] + ry * points[k + 1] + rz * points[k + 2]);
+    }
+    return low;
   }
 
   function sampleClip(clip, time, pos, quat) {
@@ -531,6 +558,10 @@ export function createAnimGraph({ skeleton, clips = {}, ikChains = {} } = {}) {
       solveChain(chains[c], pivoting ? turnTarget(t, pose) : t, w);
       forwardKinematics(order, parentSlot, lp, lq, wp, wq);
     }
+    if (pose.grounded && soles.length) {               // the whole body rises: joint angles, IK bends unchanged
+      const lift = pose.z - FLOOR_SLACK - lowestSole();
+      if (lift > 0) for (let i = 0; i < n; i++) wp[i * 3 + 2] += lift;
+    }
     evaluated = true;
 
     for (let i = 0; i < n; i++) {
@@ -611,6 +642,19 @@ export const HUMANOID_IK_CHAINS = Object.freeze({
   rHand: chain('upperarm_r', 'forearm_r', 'hand_r', [0, 1, 0], [0, 0, 0]),
   lFoot: chain('thigh_l', 'shin_l', 'foot_l', [0, -1, 0], [0, 0, -ANKLE_HEIGHT]),
   rFoot: chain('thigh_r', 'shin_r', 'foot_r', [0, -1, 0], [0, 0, -ANKLE_HEIGHT]),
+});
+
+/**
+ * Boot soles for createHumanoidSkeleton() (createAnimGraph's default `soles`): foot-frame offsets from the
+ * ankle joint of the shipped Prince mesh (scenes/04-pop-dungeon/bundle/prince.hskin) vertices that end up
+ * lowest under every foot orientation grounded play produces, within 1.5 mm of the full boot. The meshed
+ * boots are not mirror images: the left one stands 5 cm further forward and its sole 1.3 cm higher.
+ */
+export const HUMANOID_SOLES = Object.freeze({
+  foot_l: [[0.196, 0.074, -0.038], [0.046, -0.014, -0.067], [0.278, 0.045, -0.002], [0.271, 0.066, -0.006],
+    [0.039, -0.029, -0.066], [0.233, 0.077, -0.026], [0.165, 0.064, -0.047], [0.25, 0.007, -0.013], [0.258, 0.077, -0.014]],
+  foot_r: [[0.124, -0.055, -0.079], [0.151, -0.06, -0.075], [-0.027, 0.041, -0.077], [0.218, -0.038, -0.054],
+    [0.205, -0.059, -0.06], [0, 0.013, -0.079], [0.091, -0.044, -0.08]],
 });
 
 // Poses: bone → [pitch about +Y, roll about +X, yaw about +Z] (radians, bone-local over restQuat; a number

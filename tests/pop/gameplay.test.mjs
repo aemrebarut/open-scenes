@@ -7,7 +7,7 @@
 // Geometry thresholds are read from scene_priors.json, never re-typed.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createWorldPriors } from '../../web/engine/priors.js';
 import { createGameLoop, createInputRecorder, createInputReplayer } from '../../web/engine/game_loop.js';
@@ -15,6 +15,7 @@ import { createInputManager } from '../../web/engine/input.js';
 import { createRoomSim } from '../../web/games/pop/room_sim.js';
 import { createPlayerSim, PLAYER_STATES, PLAYER_CONFIG } from '../../web/games/pop/player_sim.js';
 import { createAnimGraph, createHumanoidSkeleton, createProceduralPopClips, HUMANOID_IK_CHAINS } from '../../web/engine/anim_graph.js';
+import { parseHSkinBuffer, HSKIN_STRIDE } from '../../web/engine/renderer_3d.js';
 
 const PRIORS_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/scene_priors.json', import.meta.url));
 const PRIORS_JSON = readFileSync(PRIORS_PATH, 'utf8');
@@ -810,6 +811,35 @@ describe('Responsive modern controls', () => {
     assert.ok(jump < 0.02, `pivot starts from the shown pose (moved ${jump} m)`);
   });
 
+  // Regression (P3_3R·a1): a standing jump that turns toward the terrace starts a pivot; it must end on the
+  // grab, or it turns the world-space hand targets about the Prince (59 cm off the lip on tick 1).
+  test('a turning standing jump grabs the terrace lip with both hands exactly on their targets from the first LEDGE_GRAB tick', () => {
+    const skeleton = createHumanoidSkeleton();
+    const clips = createProceduralPopClips(skeleton);
+    const hands = [['lHand', 'hand_l'], ['rHand', 'hand_r']].map(([k, b]) => [k, skeleton.bones.findIndex((x) => x.name === b) * 3]);
+    const grab = (facing) => {
+      const w = createWorld({ spawn: { x: terrace.min[0] - 0.3, z: 0, facing } });
+      const graph = createAnimGraph({ skeleton, clips, ikChains: HUMANOID_IK_CHAINS });
+      const joints = graph.getWorldBonePositions();
+      for (let i = 0; i < 30; i++) graph.evaluate(w.tick());
+      w.hold('right', 'jump');
+      for (let i = 0; i < 120 && w.pose.state !== 'LEDGE_GRAB'; i++) graph.evaluate(w.tick());
+      const p = w.pose;
+      assert.equal(p.state, 'LEDGE_GRAB', `facing ${facing}: grabbed the terrace`);
+      assert.equal(p.stateTime, 0, 'first grab tick');
+      return hands.map(([k, j]) => {
+        const t = p.ikTargets[k];
+        assert.equal(t.weight, 1, `${k} at full weight`);
+        return Math.hypot(joints[j] - t.x, joints[j + 1] - t.y, joints[j + 2] - t.z);
+      });
+    };
+    const turned = grab(-1), straight = grab(1);
+    for (const [i, [k]] of hands.entries()) {
+      assert.ok(turned[i] < 1e-5, `${k} ${(turned[i] * 100).toFixed(1)} cm off the lip after turning toward it`);
+      assert.ok(straight[i] < 1e-5, `${k} ${(straight[i] * 100).toFixed(1)} cm off the lip from a straight jump`);
+    }
+  });
+
   test('variable jump height: a tapped standing jump is a short hop; running jumps are never trimmed', () => {
     const standing = (holdTicks) => {
       const w = createWorld();
@@ -1079,5 +1109,70 @@ describe('Full 3-room playthrough & determinism', () => {
     const pick = (p) => [p.x, p.z, p.vx, p.vz, p.state, p.roomId];
     assert.deepEqual(pick(replay.pose), pick(w.pose));
     assert.equal(replay.roomTick.levelComplete, true);
+  });
+});
+
+// ───────────────────────────── Shipped Prince mesh on the floor ─────────────────────────────
+
+const HSKIN_PATH = fileURLToPath(new URL('../../scenes/04-pop-dungeon/bundle/prince.hskin', import.meta.url));
+const skipMesh = existsSync(HSKIN_PATH) ? false : 'prince.hskin not built — run tools/build_pop_prince_blender.py';
+
+describe('Shipped Prince mesh through the live sim', { skip: skipMesh }, () => {
+  // Regression (P3_3R·a1): cross-fades into and out of the brake-skid and the stop put a boot 2–4 cm
+  // through the floor on the skinned mesh. Run right from spawn and, on every tick of the run-up and one
+  // full stride, reverse, release, or release and reverse mid-brake; every grounded tick keeps every
+  // skinned boot vertex above −5 mm.
+  test('every grounded tick of run / reverse / stop / brake-and-reverse keeps the skinned boots above −5 mm', () => {
+    const bytes = readFileSync(HSKIN_PATH);
+    const { nv, vertices } = parseHSkinBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    const dv = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
+    const boots = [];                                    // bind-pose vertices below the knee: x, y, z, then (joint, weight) pairs
+    for (let v = 0; v < nv; v++) {
+      const o = v * HSKIN_STRIDE, z = dv.getFloat32(o + 8, true);
+      if (z >= 0.35) continue;
+      const jw = [];
+      for (let k = 0; k < 4; k++) if (vertices[o + 36 + k]) jw.push(vertices[o + 32 + k] * 16, vertices[o + 36 + k] / 255);
+      boots.push([dv.getFloat32(o, true), dv.getFloat32(o + 4, true), z, jw]);
+    }
+    const lowest = (m) => {
+      let min = Infinity;
+      for (const [x, y, z, jw] of boots) {
+        let h = 0;
+        for (let k = 0; k < jw.length; k += 2) { const M = jw[k]; h += jw[k + 1] * (m[M + 2] * x + m[M + 6] * y + m[M + 10] * z + m[M + 14]); }
+        min = Math.min(min, h);
+      }
+      return min;
+    };
+
+    const skeleton = createHumanoidSkeleton();
+    const clips = createProceduralPopClips(skeleton);
+    const cycle = Math.round(clips.RUN_LOOP.duration / DT);
+    const probe = createWorld().hold('right');
+    probe.until((p) => p.state === 'RUN_LOOP', 120, 'RUN_LOOP');
+    const plans = [[['left', 80]], [[null, 80]], [[null, 4], ['left', 80]]];
+    let checked = 0;
+    const worst = { clear: Infinity };
+    for (let held = 1; held <= probe.ticks + cycle; held++) {
+      for (const plan of plans) {
+        const w = createWorld();
+        const graph = createAnimGraph({ skeleton, clips, ikChains: HUMANOID_IK_CHAINS });
+        const m = new Float32Array(graph.boneCount * 16);
+        const go = (action, n) => {
+          w.hold(...(action ? [action] : []));
+          for (let i = 0; i < n; i++) {
+            const p = w.tick();
+            graph.evaluate(p, m);
+            if (!p.grounded) continue;
+            const clear = lowest(m) - p.z;
+            if (clear < worst.clear) Object.assign(worst, { clear, at: `held ${held} then ${JSON.stringify(plan)}: ${p.prevState} → ${p.state} a=${p.blendAlpha.toFixed(2)}` });
+            checked++;
+          }
+        };
+        go('right', held);
+        for (const [action, n] of plan) go(action, n);
+      }
+    }
+    assert.ok(checked > 20000, `${checked} grounded ticks checked`);
+    assert.ok(worst.clear > -0.005, `boot ${(worst.clear * 100).toFixed(2)} cm below the floor at ${worst.at}`);
   });
 });
