@@ -2,9 +2,10 @@
 //
 // Validates the Nano Banana 3 room plates written by tools/build_pop_nb3_plates.py: the tracked
 // plates_manifest.json always (schema, freshness hashes, camera2d pixel lock recomputed with camera_rig.js,
-// HDR split, frame-lock and sconce-anchor stats), and when present the static art inputs (fingerprint), the
-// gitignored plate JPEGs (content-hashed names, sha256 match, no unreferenced leftovers) and the NB3 cache. Binary
-// suites skip only when NO such file is on disk (fresh checkout); if any exists, the full set must exist.
+// HDR split, frame-lock and sconce-anchor stats, textureless semantic guide mode, anchor-room style chain), and when
+// present the static art inputs (fingerprint), the gitignored plate JPEGs (content-hashed names, sha256 match, no
+// unreferenced leftovers) and the NB3 cache. Binary suites skip only when NO such file is on disk (fresh checkout);
+// if any exists, the full set must exist.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
@@ -26,6 +27,8 @@ const rooms = Object.values(manifest.rooms);
 const DEG = Math.PI / 180;
 const KINDS = ['base', 'torch', 'nrm'];
 const PASSES = ['lit', 'base', 'nrm'];
+const GUIDE_MODE = 'semantic-depth-edge-v1';   // tools/build_pop_nb3_plates.py GUIDE['mode']
+const GUIDE_RENDERS = [['guide', 'png'], ['sem', 'png'], ['depth', 'exr'], ['macro_nrm', 'exr'], ['sconce_mask', 'png']];
 const LOCK_MAX_SHIFT_PX = 3;   // tools/build_pop_nb3_plates.py LOCK_MAX_SHIFT_PX / VOID_LEAK_MAX / ANCHOR_MIN_SCORE
 const VOID_LEAK_MAX = 0.01;
 const ANCHOR_MIN_SCORE = 0.65;
@@ -33,6 +36,7 @@ const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const HEX64 = /^[0-9a-f]{64}$/;
 const art = JSON.parse(ART_RAW);
 const roomById = new Map(priors.rooms.map((r) => [r.id, r]));
+const ANCHOR = priors.rooms[0].id;   // style anchor: every other room's lit pass matches its approved lit output
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const maxAbsDiff = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
@@ -88,6 +92,7 @@ describe('plates_manifest.json', () => {
       assert.ok(manifest.format[k].length > 0, `format.${k} non-empty`);
     }
     assert.equal(manifest.format.transfer, 'iec-srgb');
+    assert.equal(manifest.format.guideMode, GUIDE_MODE, 'plates were built from the textureless semantic guide');
   });
 
   test('staticInputsSha256 fingerprints the static meshes and PBR maps on disk (geometry edits invalidate plates)',
@@ -212,6 +217,15 @@ describe('build stats', () => {
       for (const k of ['guide', ...PASSES]) assert.match(r.sources?.[k] ?? '', /^[0-9a-f]{16}$/, `${r.roomId} sources.${k}`);
     }
   });
+
+  test(`style chain: every other room's lit pass matches ${ANCHOR}'s lit output (or a pinned file)`, () => {
+    for (const r of rooms) {
+      const ref = r.sources?.styleRef;
+      if (/^file:[0-9a-f]{16}$/.test(ref ?? '')) continue;   // --style-ref / --anchor-ref: a pinned approved still
+      if (r.roomId === ANCHOR) assert.equal(ref, undefined, `${ANCHOR}: guide alone or a pinned still`);
+      else assert.equal(ref, manifest.rooms[ANCHOR]?.sources?.lit, `${r.roomId} sources.styleRef = ${ANCHOR} sources.lit`);
+    }
+  });
 });
 
 // ───────────────────────────── generated binaries ─────────────────────────────
@@ -263,9 +277,25 @@ describe('NB3 cache', { skip: SKIP_CACHE }, () => {
         assert.match(meta.promptSha256, /^[0-9a-f]{64}$/);
       }
       const guides = existsSync(new URL('guides/', CACHE)) ? readdirSync(new URL('guides/', CACHE)) : [];
-      for (const f of [`guide_${r.sources.guide}.png`, `macro_nrm_${r.sources.guide}.exr`, `sconce_mask_${r.sources.guide}.png`]) {
-        assert.ok(guides.includes(`${r.roomId}_${f}`), `${r.roomId}_${f} cached`);
+      for (const [kind, ext] of GUIDE_RENDERS) {
+        const f = `${r.roomId}_${kind}_${r.sources.guide}.${ext}`;
+        assert.ok(guides.includes(f), `${f} cached`);
       }
+    }
+  });
+
+  test('style-referenced lit passes record the sha256 of the exact reference image they were sent', () => {
+    for (const r of rooms.filter((x) => x.sources.styleRef)) {
+      const meta = JSON.parse(readFileSync(new URL(`${r.roomId}_lit_${r.sources.lit}.meta.json`, CACHE), 'utf8'));
+      assert.match(meta.styleRefSha256 ?? '', HEX64, `${r.roomId} lit styleRefSha256`);
+      if (r.sources.styleRef?.startsWith('file:')) {
+        assert.equal(meta.styleRefSha256.slice(0, 16), r.sources.styleRef.slice(5), `${r.roomId} pinned style file`);
+        continue;
+      }
+      const stem = `${ANCHOR}_lit_${r.sources.styleRef}`;
+      const raw = cacheFiles.find((f) => f === `${stem}.png` || f === `${stem}.jpg`);
+      assert.ok(raw, `${stem} raw output cached`);
+      assert.equal(meta.styleRefSha256, sha256(readFileSync(new URL(raw, CACHE))), `${r.roomId} style = ${stem}`);
     }
   });
 });
@@ -295,6 +325,13 @@ describe('security and hygiene', () => {
     const src = readFileSync(TOOL, 'utf8');
     assert.match(src, /class NoRedirect\(urllib\.request\.HTTPRedirectHandler\)[\s\S]*?raise RuntimeError/);
     assert.match(src, /build_opener\(NoRedirect\(\)\)/);
+  });
+
+  test('guides are textureless renders, and concurrent builds are serialised by an advisory publish lock', () => {
+    const src = readFileSync(TOOL, 'utf8');
+    assert.match(src, new RegExp(`mode='${GUIDE_MODE}'`));
+    assert.doesNotMatch(src, /def (pbr_material|load_texture)\b/, 'no PBR-textured guide materials');
+    assert.match(src, /fcntl\.flock\([^)]*LOCK_EX/);
   });
 
   test('generated plates and the NB3 cache are gitignored', () => {

@@ -93,12 +93,22 @@ BEVEL_MIN_DEG = 30.0      # only edges sharper than this get beveled
 PLANE = {0: (1, 2), 1: (0, 2), 2: (0, 1)}  # in-plane axes for a face/prism along `axis`
 
 # Dressing dimensions (metres).
-FLAG = dict(course=0.62, lens=(0.5, 0.95), depth=0.06, bevel=0.006, gap=0.003)
-ASHLAR = dict(course=0.45, lens=(0.6, 1.15), depth=0.12, bevel=0.014, gap=0.004)
+FLAG = dict(course=0.72, lens=(0.6, 1.15), depth=0.06, bevel=0.006, gap=0.003)
+ASHLAR = dict(course=0.45, lens=(0.6, 1.15), depth=0.12, bevel=0.014, gap=0.004, chip=0.3)
 SOFFIT = dict(course=0.9, lens=(0.8, 1.3), depth=0.08, bevel=0.012, gap=0.004)
+CHIP = (0.025, 0.055)     # spalled-corner size range; only corners inside a face (its edges stay crisp)
 DRESS_MIN_HEIGHT = 0.6    # floor faces shorter than this stay a plain slab
-CORNICE_H, CORNICE_RECESS = 0.22, 0.03
-NICHE_DEPTH = 0.16        # back-wall skin depth = niche recess
+# Ledge (grip edge) profile, top down: monumental coping course, stepped molding, recessed lower courses.
+LEDGE = dict(coping_h=0.20, coping_lens=(0.85, 1.45), coping_bevel=0.045,
+             mold_h=0.14, mold_lens=(0.7, 1.2), mold_inset=0.02, mold_bevel=0.025,
+             lower_course=0.52, lower_lens=(0.65, 1.35), lower_inset=0.045, lower_jitter=0.012)
+# Camera-facing back walls: deep skin with recessed four-centred blind-arch bays and one high barred window.
+BAY = dict(depth=0.28, low=2.2, margin=0.15, torch_clear=0.7, edge=0.3, max_span=3.6, min_span=1.25, pier=0.12,
+           pilaster=0.14, ring=0.16, apex_below_top=0.55, sill_h=0.12, sill_over=0.06, head_inset=0.03)
+WINDOW = dict(z0=3.15, z1=4.45, hw=0.525, frame=0.10, front=0.14, depth=0.34, bar_gap=0.025, bar_r=0.018, clear=0.85)
+VAULT = dict(rib=0.36, h=0.34, spring=0.06, rise=0.26, bay_max=3.8, segs=7)   # ceiling ribs + segmental bays
+LINTEL = dict(corbel_w=0.36, corbel_h=0.88, tiers=(0.10, 0.07, 0.04), above_inset=0.04, infill_recess=0.06,
+              bracket=((0.10, 0.16, 0.24), (0.16, 0.23, 0.36), (0.22, 0.30, 0.48)), bracket_drop=0.32)
 CORE_OVERLAP = 0.02
 PLATE_FRAME = 0.08
 
@@ -247,6 +257,34 @@ def chip(poly, i, c):
     return poly[:i] + [tuple(pa), tuple(pb)] + poly[i + 1:]
 
 
+def bm_chipped_stone(axis, w0, w1, front_hi, rect, face, rng, bevel, chip_prob):
+    """Block on a PLANE[axis] rect (u0, u1, v0, v1) extruded w0..w1 along axis, its visible face at w1 (front_hi) or
+    w0. With chip_prob, each of up to two corners strictly inside `face` (the whole dressed face: its outer edges meet
+    other solids, the void or a walking / bearing surface, so they stay crisp) is spalled: the corner is truncated by
+    a plane through points c along both face edges and ~c deep. The chip is shallow and convex, so it never opens a
+    view through the skin, and its edges stay longer than 2.5 bevels (no bevel slivers)."""
+    u0, u1, v0, v1 = rect
+    m = min(u1 - u0, v1 - v0)
+    c_lo, c_hi = max(CHIP[0], 2.5 * bevel), min(CHIP[1], 0.2 * m, 0.8 * (w1 - w0))
+    corners = [(u, v) for v in (v0, v1) for u in (u0, u1)]
+    inner = lambda x, lo, hi: lo + EPS < x < hi - EPS
+    picks = [(u, v) for u, v in corners if inner(u, face[0], face[1]) and inner(v, face[2], face[3])
+             and rng.random() < chip_prob][:2] if chip_prob > 0 and m >= 0.25 and c_lo <= c_hi else []
+    if not picks:
+        return bm_box(point3(axis, w0, u0, v0), point3(axis, w1, u1, v1))
+    front, back, into = (w1, w0, -1.0) if front_hi else (w0, w1, 1.0)
+    pts = [point3(axis, back, u, v) for u, v in corners]
+    for u, v in corners:
+        if (u, v) not in picks:
+            pts.append(point3(axis, front, u, v))
+            continue
+        c = rng.uniform(c_lo, c_hi)
+        su, sv = (1.0 if u == u0 else -1.0), (1.0 if v == v0 else -1.0)
+        pts += [point3(axis, front, u + su * c, v), point3(axis, front, u, v + sv * c),
+                point3(axis, front + into * c * rng.uniform(0.6, 1.0), u, v)]
+    return bm_hull(pts)
+
+
 # ───────────────────────────── arches ─────────────────────────────
 
 def four_centered_arch(h, rise, n_haunch=8, n_crown=14):
@@ -290,6 +328,26 @@ def resample(poly, fracs):
     cum = np.concatenate([[0.0], np.cumsum(seg)])
     t = np.asarray(fracs) * cum[-1]
     return np.stack([np.interp(t, cum, pts[:, 0]), np.interp(t, cum, pts[:, 1])], axis=1), cum[-1]
+
+
+def arch_profile(h, rise):
+    """Right half of four_centered_arch(h, rise), apex → springing, as arrays (s increasing, z decreasing):
+    height at offset s is np.interp(s, s_arr, z_arr), half-width at height z is np.interp(z, z_arr[::-1], s_arr[::-1])."""
+    pts = np.asarray(four_centered_arch(h, rise))
+    right = pts[len(pts) // 2:]
+    return right[:, 0], right[:, 1]
+
+
+def voussoirs(g, rng, intra, extra, axis, w0, w1):
+    """Ring of beveled voussoir stones between an intrados and an extrados polyline, extruded w0..w1 along axis."""
+    li, le = resample(intra, [1.0])[1], resample(extra, [1.0])[1]
+    n = max(5, int(round(li / 0.38)) | 1)
+    gi, ge = 0.004 / li, 0.004 / le
+    for i in range(n):
+        f0, f1 = i / n, (i + 1) / n
+        pi, _ = resample(intra, np.linspace(f0 + gi, f1 - gi, 4))
+        pe, _ = resample(extra, np.linspace(f1 - ge, f0 + ge, 4))
+        g.add(bm_prism([tuple(p) for p in pi] + [tuple(p) for p in pe], axis, w0, w1), rng, bevel=0.012, segs=2)
 
 
 # ───────────────────────────── textures ─────────────────────────────
@@ -660,8 +718,10 @@ class Builder:
 
     # ── masonry ──
     def masonry(self, g, rng, box, axis, sign, rect, holes, course, lens, depth, bevel, gap,
-                inset=0.0, jitter=0.0, segs=1):
-        """Courses of beveled stones on one face; outer faces at plane − inset (never beyond the AABB)."""
+                inset=0.0, jitter=0.0, segs=1, chip=0.0, face=None):
+        """Courses of beveled stones on one face; outer faces at plane − inset (never beyond the AABB). Stones on
+        vertical faces may get spalled corners (probability chip), only inside `face` (default rect: the whole dressed
+        face rect when rect is one band of it)."""
         a0, a1, b0, b1 = rect
         if a1 - a0 < 0.05 or b1 - b0 < 0.05:
             return
@@ -682,9 +742,9 @@ class Builder:
                 for q in clip_rects(q0, holes):
                     ins = inset + jitter * rng.random()
                     w0, w1 = (plane - depth, plane - ins) if sign > 0 else (plane + ins, plane + depth)
-                    mn, mx = point3(axis, w0, q[0], q[2]), point3(axis, w1, q[1], q[3])
                     bev = min(bevel, 0.3 * min(q[1] - q[0], q[3] - q[2], depth - ins))
-                    g.add(bm_box(mn, mx), rng, bevel=bev, segs=segs)
+                    g.add(bm_chipped_stone(axis, w0, w1, sign > 0, q, face or rect, rng, bev,
+                                           chip if axis != 2 else 0.0), rng, bevel=bev, segs=segs)
 
     def dress_solid(self, s, material, box=None, faces=None, extra=(), allow_up=False, rng=None):
         """Generic dressing: masonry skin on exposed faces + a recessed core box. Returns dressed faces."""
@@ -703,10 +763,11 @@ class Builder:
         for axis, sign in faces:
             if axis == 2:
                 depth[(axis, sign)] = SOFFIT['depth']
-            elif axis == 1 and sign < 0 and not s['cutaway']:
-                depth[(axis, sign)] = NICHE_DEPTH
+            elif self.is_back_wall(s, box, axis, sign):
+                depth[(axis, sign)] = BAY['depth']
             else:
                 depth[(axis, sign)] = ASHLAR['depth']
+        cut = None
         for axis, sign in faces:
             a, b = PLANE[axis]
             lo, hi = {a: box[0][a], b: box[0][b]}, {a: box[1][a], b: box[1][b]}
@@ -723,58 +784,150 @@ class Builder:
                 self.masonry(g, rng, box, axis, sign, rect, holes, SOFFIT['course'], SOFFIT['lens'], d,
                              SOFFIT['bevel'], SOFFIT['gap'])
                 continue
-            if d == NICHE_DEPTH:
-                holes = holes + self.niche(g, rng, s, box, axis, sign, rect, d)
+            if d == BAY['depth']:
+                bay_holes, cut = self.wall_bays(g, rng, s, box, axis, rect)
+                holes = holes + bay_holes
             self.masonry(g, rng, box, axis, sign, rect, holes, ASHLAR['course'], ASHLAR['lens'], d,
-                         ASHLAR['bevel'], ASHLAR['gap'], jitter=0.006)
-        self.core(g, rng, box, depth)
+                         ASHLAR['bevel'], ASHLAR['gap'], jitter=0.006, chip=ASHLAR['chip'])
+        self.core(g, rng, box, depth, cut)
         return faces
 
-    def core(self, g, rng, box, depth):
+    def core(self, g, rng, box, depth, cut=None):
+        """Recessed core box behind the dressed skins. cut = (axis, face rect, w_back): that rect of the core's
+        −axis face is recessed back to w_back (the high window opening)."""
         mn, mx = [list(box[0]), list(box[1])]
         for (axis, sign), d in depth.items():
             if sign > 0:
                 mx[axis] -= d - CORE_OVERLAP
             else:
                 mn[axis] += d - CORE_OVERLAP
-        if all(mx[i] - mn[i] > 1e-3 for i in range(3)):
+        if not all(mx[i] - mn[i] > 1e-3 for i in range(3)):
+            return
+        if cut is None:
             g.add(bm_box(mn, mx), rng, ao=0.45)
+            return
+        axis, hole, w_back = cut
+        a, b = PLANE[axis]
+        for q in clip_rects((mn[a], mx[a], mn[b], mx[b]), [hole]):
+            g.add(bm_box(point3(axis, mn[axis], q[0], q[2]), point3(axis, mx[axis], q[1], q[3])), rng, ao=0.45)
+        g.add(bm_box(point3(axis, w_back, hole[0], hole[2]), point3(axis, mx[axis], hole[1], hole[3])), rng, ao=0.3)
 
-    def niche(self, g, rng, s, box, axis, sign, rect, depth):
-        """Recessed pointed niche on a camera-facing wall face, placed in its widest free span."""
+    def is_back_wall(self, s, box, axis, sign):
+        """A long, thick, camera-facing (−Y) wall face that is not cut away: it gets recessed bays."""
+        return (axis == 1 and sign < 0 and not s['cutaway'] and box[1][1] - box[0][1] >= BAY['depth'] + 0.07
+                and box[1][0] - box[0][0] >= 3.0)
+
+    def wall_bays(self, g, rng, s, box, axis, rect):
+        """Recessed four-centred blind-arch bays (pilaster jambs, voussoir surround, inset spandrel fill, stone sill)
+        in every free span of a camera-facing back wall face, between the solids resting against it and clear of
+        its torches (their sconces must hit solid masonry). Low solids (a terrace) only raise the sill. Spans wider
+        than BAY max_span become twin bays. The widest bay clear of every torch also gets the high barred window.
+        Returns (face rects without masonry, core cut of the window or None)."""
         a = PLANE[axis][0]
-        zb, zs, rise, hw = self.floor_z + 2.35, self.floor_z + 3.4, 0.42, 0.4
-        ztop = zs + rise + 0.12
-        if rect[2] > zb - 0.1 or rect[3] < ztop + 0.1 or rect[1] - rect[0] < 3.0:
-            return []
-        plane = box[0][axis] if sign < 0 else box[1][axis]
-        busy = []
+        plane, fz, top = box[0][axis], self.floor_z, rect[3]
+        busy, low = [], []
         for o in self.solids:
-            near = o['max'][axis] >= plane - 0.01 and o['min'][axis] <= plane + 0.01 if sign < 0 else \
-                o['min'][axis] <= plane + 0.01 and o['max'][axis] >= plane - 0.01
-            if o is not s and near and overlap_1d(o['min'][2], o['max'][2], zb - 0.1, ztop + 0.1) > 0:
-                busy.append((o['min'][a] - 0.2, o['max'][a] + 0.2))
-        for t in self.p.get('torches', []):
-            if abs(t['pos'][axis] - plane) < 0.8:
-                busy.append((t['pos'][a] - 0.6, t['pos'][a] + 0.6))
-        free, cur = [], rect[0] + 0.3
+            if o is s or o['cutaway'] or o['id'] in self.moving:
+                continue
+            if not (o['max'][axis] >= plane - 0.01 and o['min'][axis] <= plane + 0.01) or \
+               overlap_1d(o['min'][a], o['max'][a], rect[0], rect[1]) <= 0:
+                continue
+            if o['max'][2] <= fz + BAY['low']:
+                low.append(o)
+            elif overlap_1d(o['min'][2], o['max'][2], fz + 0.3, top) > 0:
+                busy.append((o['min'][a] - BAY['margin'], o['max'][a] + BAY['margin']))
+        torches = [t['pos'][a] for t in self.p.get('torches', [])
+                   if abs(t['pos'][axis] - plane) < 0.9 and rect[0] <= t['pos'][a] <= rect[1]]
+        busy += [(x - BAY['torch_clear'], x + BAY['torch_clear']) for x in torches]
+        spans, cur = [], rect[0] + BAY['edge']
         for b0, b1 in sorted(busy):
             if b0 > cur:
-                free.append((cur, b0))
+                spans.append((cur, b0))
             cur = max(cur, b1)
-        if rect[1] - 0.3 > cur:
-            free.append((cur, rect[1] - 0.3))
-        if not free:
-            return []
-        f0, f1 = max(free, key=lambda f: f[1] - f[0])
-        if f1 - f0 < 2 * hw + 0.5:
-            return []
-        cx = 0.5 * (f0 + f1)
-        w0, w1 = (plane, plane + depth) if sign < 0 else (plane - depth, plane)
-        head = [(cx + u, zs + z) for u, z in four_centered_arch(hw, rise)] + [(cx + hw, ztop), (cx - hw, ztop)]
-        g.add(bm_prism(head, axis, w0, w1), rng, bevel=0.01, segs=1)
-        g.add(bm_box(point3(axis, w0, cx - hw - 0.04, zb - 0.08), point3(axis, w1, cx + hw + 0.04, zb)), rng, bevel=0.012)
-        return [(cx - hw - 0.04, cx + hw + 0.04, zb - 0.08, ztop)]
+        if rect[1] - BAY['edge'] > cur:
+            spans.append((cur, rect[1] - BAY['edge']))
+        bays = []
+        for f0, f1 in spans:
+            n = max(1, math.ceil((f1 - f0) / BAY['max_span']))
+            for k in range(n):
+                u0, u1 = f0 + (f1 - f0) * k / n, f0 + (f1 - f0) * (k + 1) / n
+                if u1 - u0 >= BAY['min_span']:
+                    bays.append((u0 + BAY['pier'], u1 - BAY['pier']))
+        geo = []
+        for u0, u1 in bays:
+            cx, ho = 0.5 * (u0 + u1), 0.5 * (u1 - u0)
+            hw = ho - BAY['pilaster']
+            lo_top = max([o['max'][2] for o in low if overlap_1d(o['min'][a], o['max'][a], u0, u1) > 0], default=fz)
+            zb = max(fz + 0.35, lo_top + 0.25)
+            rise = min(0.8 * hw, 1.0)
+            zs = top - BAY['apex_below_top'] - rise
+            if zs - zb >= 0.6:
+                geo.append((cx, ho, hw, zb, rise, zs))
+        fits = [b for b in geo if self.window_fits(b, torches)]
+        win = max(fits, key=lambda b: b[1]) if fits else None
+        holes, cut = [], None
+        w0, w1 = plane, plane + BAY['depth']
+        for cx, ho, hw, zb, rise, zs in geo:
+            ring = BAY['ring']
+            intra = [(cx + u, zs + z) for u, z in four_centered_arch(hw, rise)]
+            extra = [(cx + u, zs + z) for u, z in four_centered_arch(ho, rise + 1.15 * ring)]
+            ztop = zs + rise + 1.15 * ring + 0.08
+            voussoirs(g, rng, intra, extra, axis, w0, w1)
+            g.add(bm_prism(extra + [(cx + ho, ztop), (cx - ho, ztop)], axis, w0 + BAY['head_inset'], w1), rng,
+                  bevel=0.012, segs=1, ao=0.8)
+            for p0, p1 in ((cx - ho, cx - hw), (cx + hw, cx + ho)):        # pilaster jambs
+                g.add(bm_box(point3(axis, w0, p0, zb), point3(axis, w1, p1, zs)), rng, bevel=0.02, segs=2)
+            so = BAY['sill_over']
+            g.add(bm_box(point3(axis, w0, cx - ho - so, zb - BAY['sill_h']), point3(axis, w1, cx + ho + so, zb)), rng,
+                  bevel=0.02, segs=2)
+            holes += [(cx - ho, cx + ho, zb, ztop), (cx - ho - so, cx + ho + so, zb - BAY['sill_h'], zb)]
+            if win is not None and cx == win[0]:
+                cut = self.window(g, rng, axis, plane, cx)
+        if win is None:
+            print(f'[build_priors] {s["id"]}: no bay fits the high window', flush=True)
+        return holes, cut
+
+    def window_fits(self, bay, torches):
+        """The high window (frame included) fits under this bay's arch, above its sill, and keeps WINDOW clear
+        metres from every torch (its iron must stay out of the sconce anchor checks)."""
+        cx, _, hw, zb, rise, zs = bay
+        if any(abs(cx - x) < WINDOW['clear'] for x in torches) or zb > self.floor_z + WINDOW['z0'] - 0.3:
+            return False
+        need = WINDOW['hw'] + WINDOW['frame'] + 0.05
+        dz = self.floor_z + WINDOW['z1'] + WINDOW['frame'] - zs
+        s_arr, z_arr = arch_profile(hw, rise)
+        return hw >= need and (dz <= 0 or (dz < rise and np.interp(dz, z_arr[::-1], s_arr[::-1]) >= need))
+
+    def window(self, g, rng, axis, plane, cx):
+        """High barred prison window in a bay: pointed stone frame (head, jambs, sill) standing proud of the bay's
+        recessed core, a forged-iron grate of octagonal bars set into it, and the core cut back behind the opening.
+        Returns the core cut (axis, face rect, w_back)."""
+        W, a = WINDOW, PLANE[axis][0]
+        hw, ho = W['hw'], W['hw'] + W['frame']
+        zw0, za = self.floor_z + W['z0'], self.floor_z + W['z1']
+        rise = min(0.9 * hw, za - zw0 - 0.3)
+        zs = za - rise
+        f0, f1 = plane + W['front'], plane + W['depth'] + 0.02
+        arch = [(cx + u, zs + z) for u, z in four_centered_arch(hw, rise)]
+        g.add(bm_prism([(cx - ho, zs)] + arch + [(cx + ho, zs), (cx + ho, za + W['frame']), (cx - ho, za + W['frame'])],
+                       axis, f0, f1), rng, bevel=0.012, segs=2)
+        for p0, p1 in ((cx - ho, cx - hw), (cx + hw, cx + ho)):
+            g.add(bm_box(point3(axis, f0, p0, zw0), point3(axis, f1, p1, zs)), rng, bevel=0.012, segs=2)
+        g.add(bm_box(point3(axis, f0 - 0.04, cx - ho - 0.05, zw0 - 0.1), point3(axis, f1, cx + ho + 0.05, zw0)), rng,
+              bevel=0.015, segs=2)
+        iron = self.group(IRON, False)
+        # Bars hug the back pane: the pane strips they hide in the 2D plate (PBR fallback) and the plate's own painted
+        # bars only part by gap·tan(tilt), ~1 cm at ±25°, instead of opening brown stripes beside every bar.
+        by, r = plane + W['depth'] - W['bar_gap'], W['bar_r']
+        s_arr, z_arr = arch_profile(hw, rise)
+        for f in (-0.6, -0.2, 0.2, 0.6):
+            bx = cx + f * hw
+            zt = zs + float(np.interp(abs(f) * hw, s_arr, z_arr)) + 0.03
+            iron.add(bm_loft([[point3(axis, w, u, z) for u, w in ngon(bx, by, r)] for z in (zw0 - 0.03, zt)]), rng)
+        for k in (1, 2):
+            zc = zw0 + (zs - zw0) * k / 3
+            iron.add(bm_prism(ngon(by, zc, r), a, cx - hw - 0.03, cx + hw + 0.03), rng)
+        return axis, (cx - hw, cx + hw, zw0, za), plane + W['depth']
 
     # ── per-material builders ──
     def build_floor(self, s):
@@ -809,16 +962,22 @@ class Builder:
             holes = self.face_holes(s, box, ax, sg)
             ledge = ax == 0 and any(l.get('solidId') == s['id'] and int(l.get('normalX', 0)) == sg
                                     and abs(float(l['z']) - top) < EPS for l in self.ledges)
-            if ledge:
-                self.masonry(g, rng, box, ax, sg, (lo[a], hi[a], lo[b], top - CORNICE_H), holes,
-                             ASHLAR['course'], ASHLAR['lens'], ASHLAR['depth'], ASHLAR['bevel'], ASHLAR['gap'],
-                             inset=CORNICE_RECESS)
-                self.masonry(g, rng, box, ax, sg, (lo[a], hi[a], top - CORNICE_H, top), holes,
-                             CORNICE_H, (0.9, 1.4), ASHLAR['depth'], 0.035, ASHLAR['gap'], segs=3)
+            if ledge:   # grip edge: monumental coping, stepped molding, recessed irregular courses below
+                L, d, gap = LEDGE, ASHLAR['depth'], ASHLAR['gap']
+                zc = top - L['coping_h']
+                zm = zc - L['mold_h']
+                face = (lo[a], hi[a], lo[b], hi[b])
+                self.masonry(g, rng, box, ax, sg, (lo[a], hi[a], lo[b], zm), holes, L['lower_course'],
+                             L['lower_lens'], d, ASHLAR['bevel'], gap, inset=L['lower_inset'],
+                             jitter=L['lower_jitter'], chip=ASHLAR['chip'], face=face)
+                self.masonry(g, rng, box, ax, sg, (lo[a], hi[a], zm, zc), holes, L['mold_h'], L['mold_lens'], d,
+                             L['mold_bevel'], gap, inset=L['mold_inset'], segs=2)
+                self.masonry(g, rng, box, ax, sg, (lo[a], hi[a], zc, top), holes, L['coping_h'], L['coping_lens'], d,
+                             L['coping_bevel'], gap, segs=3, chip=ASHLAR['chip'], face=face)
             else:
                 self.masonry(g, rng, box, ax, sg, (lo[a], hi[a], lo[b], hi[b]), holes,
                              ASHLAR['course'], ASHLAR['lens'], ASHLAR['depth'], ASHLAR['bevel'], ASHLAR['gap'],
-                             jitter=0.006)
+                             jitter=0.006, chip=ASHLAR['chip'])
         self.core(g, rng, box, depth)
 
     def plate_frames(self, floor, rng):
@@ -873,15 +1032,7 @@ class Builder:
         extra = [(sc + u, zs + z) for u, z in four_centered_arch(h + ring_t, rise + 1.15 * ring_t)]
         core = [(s0, zs)] + extra + [(s1, zs), (s1, z1), (s0, z1)]
         g.add(bm_prism(core, t, t0 + recess, t1 - recess), rng, ao=0.8)
-        li, le = resample(intra, [1.0])[1], resample(extra, [1.0])[1]
-        n = max(5, int(round(li / 0.38)) | 1)
-        for i in range(n):
-            f0, f1 = i / n, (i + 1) / n
-            gi, ge = 0.004 / li, 0.004 / le
-            pi, _ = resample(intra, np.linspace(f0 + gi, f1 - gi, 4))
-            pe, _ = resample(extra, np.linspace(f1 - ge, f0 + ge, 4))
-            poly = [tuple(p) for p in pi] + [tuple(p) for p in pe]
-            g.add(bm_prism(poly, t, t0, t1), rng, bevel=0.012, segs=2)
+        voussoirs(g, rng, intra, extra, t, t0, t1)
         apex_e = zs + rise + 1.15 * ring_t
         bar0, bar1 = apex_e + 0.06, apex_e + 0.16
         if bar1 <= z1 - 0.03:
@@ -897,7 +1048,84 @@ class Builder:
         op = self.spandrel_opening(s)
         if op and self.build_arch(s, *op):
             return
+        if self.is_ceiling(s):
+            self.build_ceiling(s)
+            return
         self.dress_solid(s, s['material'])
+
+    def is_ceiling(self, s):
+        """A thin, wide stone slab high above the floor whose underside is visible."""
+        (x0, y0, z0), (x1, y1, z1) = self.box(s)
+        return (s['material'] == 'stone_wall' and not s['cutaway'] and z1 - z0 <= 0.8 and x1 - x0 >= 4.0
+                and y1 - y0 >= 3.0 and z0 >= self.floor_z + 3.0 and self.face_exposed(s, self.box(s), 2, -1))
+
+    def build_ceiling(self, s):
+        """Vaulted ceiling inside the slab: transverse ribs (soffit flush with min z) over every column resting
+        against it, more ribs so no bay exceeds VAULT bay_max, shallow segmental barrel vaults spanning between them
+        (open toward the camera, so the cut front shows each arch), and the rest of the slab as a backing cap.
+        Walls resting on the slab across its full depth (lintel, gate header, spandrels) end the bays."""
+        box = self.box(s)
+        rng = seeded('ceiling:' + s['id'])
+        g = self.group(s['material'], s['cutaway'], s)
+        (x0, y0, z0), (x1, y1, z1) = box
+        V = VAULT
+        zt, hr = z0 + V['h'], 0.5 * V['rib']
+        full, centres = [], []
+        for h in self.face_holes(s, box, 2, -1):
+            h0, h1 = max(h[0], x0), min(h[1], x1)
+            if h1 - h0 <= EPS:
+                continue
+            if h[3] - h[2] >= 0.9 * (y1 - y0):
+                full.append((h0, h1))
+            else:
+                centres.append(0.5 * (h[0] + h[1]))
+        free, cur = [], x0
+        for h0, h1 in sorted(full):
+            if h0 > cur:
+                free.append((cur, h0))
+            cur = max(cur, h1)
+        if x1 > cur:
+            free.append((cur, x1))
+        # a wall standing against the slab's +Y edge closes each vault there (else its lunette opens onto the void)
+        back = any(o is not s and not o['cutaway'] and abs(o['min'][1] - y1) < EPS and o['min'][2] < z0 <= o['max'][2] + EPS
+                   and overlap_1d(o['min'][0], o['max'][0], x0, x1) > 0 for o in self.solids)
+        for f0, f1 in free:
+            if f1 - f0 < V['rib'] + 0.3:
+                g.add(bm_box((f0, y0, z0), (f1, y1, zt)), rng)
+                continue
+            cs = sorted(c for c in centres if f0 + V['rib'] < c < f1 - V['rib'])
+            stops = [f0] + cs + [f1]
+            for p, q in zip(stops, stops[1:]):
+                n = max(1, math.ceil((q - p) / V['bay_max']))
+                cs += [p + (q - p) * k / n for k in range(1, n)]
+            # wall ribs flush with the interval ends, transverse ribs centred on the columns and the subdivisions
+            ribs = sorted([(f0, f0 + hr), (f1 - hr, f1)] + [(c - hr, c + hr) for c in cs])
+            for r0, r1 in ribs:
+                g.add(bm_box((r0, y0, z0), (r1, y1, zt)), rng, bevel=0.03, segs=2)
+            for (_, p), (q, _) in zip(ribs, ribs[1:]):
+                self.vault_bay(g, rng, p, q, y0, y1, z0, zt, back)
+        for h0, h1 in full:    # hidden filler over the walls that end the bays
+            g.add(bm_box((h0, y0, z0), (h1, y1, zt)), rng, ao=0.6)
+        self.dress_solid(s, s['material'], box=[[x0, y0, zt], [x1, y1, z1]], extra=([[x0, y0, z0], [x1, y1, zt]],),
+                         rng=rng)
+
+    @staticmethod
+    def vault_bay(g, rng, p, q, y0, y1, z0, zt, back):
+        """Segmental barrel vault between ribs at x = p and q, extruded along y; its soffit rises from z0 + spring
+        at the ribs to z0 + spring + rise at the crown, solid up to zt. back: a thin tympanum closes it at y1."""
+        V, span = VAULT, q - p
+        zs = z0 + V['spring']
+        rise = min(V['rise'], 0.45 * span, zt - zs - 0.015)
+        if span < 0.3 or rise <= 0.01:
+            g.add(bm_box((p, y0, z0), (q, y1, zt)), rng)
+            return
+        R = (0.25 * span * span + rise * rise) / (2 * rise)
+        cx, cz, half = 0.5 * (p + q), zs + rise - R, math.asin(min(1.0, 0.5 * span / R))
+        arc = [(cx + R * math.sin(t), cz + R * math.cos(t)) for t in np.linspace(-half, half, V['segs'] + 1)]
+        arc[0], arc[-1] = (p, zs), (q, zs)
+        g.add(bm_prism(arc + [(q, zt), (p, zt)], 1, y0, y1), rng, bevel=0.015, segs=1, ao=0.85)
+        if back:
+            g.add(bm_prism([(p, z0), (q, z0)] + arc[::-1], 1, y1 - 0.03, y1), rng, ao=0.7)
 
     def build_pillar(self, s):
         box = self.box(s)
@@ -963,20 +1191,28 @@ class Builder:
             iron.add(bm_box(point3(t, b0, o0 + 0.03, zb), point3(t, b1, o1 - 0.03, zb + 0.06)), rng, bevel=0.004)
 
     def build_lintel(self, s):
-        """Chamfered timber joists flush with min z, iron straps, ashlar above."""
+        """Chamfered timber joists flush with min z, spanning between stepped stone corbel shoulders at both ends
+        (each tier steps outward as it rises, carrying the inset ashlar above), a recessed infill over the joists,
+        iron straps; where a wall closes a joist end, stepped stone brackets seat the shoulders against it, below
+        min z but far behind the walk plane."""
         box = self.box(s)
         rng = seeded('lintel:' + s['id'])
+        L = LINTEL
         (x0, y0, z0), (x1, y1, z1) = box
         span = 1 if y1 - y0 >= x1 - x0 else 0   # joists run along the longer horizontal axis
         across = 1 - span
         a0, a1 = box[0][across], box[1][across]
-        bd = min(0.42, 0.3 * (z1 - z0))
-        n = max(1, round((a1 - a0) / 0.36))
+        s0, s1 = box[0][span], box[1][span]
+        cw = L['corbel_w'] if a1 - a0 >= 4 * L['corbel_w'] and z1 - z0 >= L['corbel_h'] + 0.5 else 0.0
+        bd = min(0.42, 0.3 * (z1 - z0), L['corbel_h'] - 0.12 if cw else 1.0)
+        zc = z0 + (L['corbel_h'] if cw else bd)          # top of the corbels + infill (else of the joists)
+        j0, j1 = a0 + cw, a1 - cw
+        n = max(1, round((j1 - j0) / 0.36))
         outer, gapj, strap = 0.022, 0.024, 0.01
-        w = (a1 - a0 - 2 * outer - (n - 1) * gapj) / n
+        w = (j1 - j0 - 2 * outer - (n - 1) * gapj) / n
         wood = self.group(s['material'], s['cutaway'], s)
         iron = self.group(IRON, s['cutaway'])
-        s0, s1 = box[0][span], box[1][span]
+        stone = self.group('stone_pillar', s['cutaway'])
         nstrap = max(1, int((s1 - s0) // 1.6))
         strap_pos = [s0 + (s1 - s0) * (k + 1) / (nstrap + 1) for k in range(nstrap)]
 
@@ -986,20 +1222,59 @@ class Builder:
             return p
 
         for k in range(n):
-            b0 = a0 + outer + k * (w + gapj)
+            b0 = j0 + outer + k * (w + gapj)
             b1 = b0 + w
-            wood.add(bm_box(pt(b0, s0, z0), pt(b1, s1, z0 + bd)), rng, bevel=0.04, segs=1)
+            wood.add(bm_box(pt(b0, s0, z0), pt(b1, s1, z0 + bd)), rng, bevel=0.05, segs=2)
             for sp_ in strap_pos:
                 for side, (c0, c1) in ((-1, (b0 - strap, b0)), (1, (b1, b1 + strap))):
                     iron.add(bm_box(pt(c0, sp_ - 0.03, z0 + 0.03), pt(c1, sp_ + 0.03, z0 + bd)), rng, bevel=0.002)
                     edge = (k == 0 and side < 0) or (k == n - 1 and side > 0)
-                    if edge:
+                    if edge and not cw:
                         h0, h1 = (c0 - 0.012, c0) if side < 0 else (c1, c1 + 0.012)
                         for zb in (z0 + 0.1, z0 + bd - 0.1):
                             iron.add(bm_box(pt(h0, sp_ - 0.015, zb - 0.015), pt(h1, sp_ + 0.015, zb + 0.015)), rng, bevel=0.004)
-        joists = [[x0, y0, z0], [x1, y1, z0 + bd]]
-        above = [[x0, y0, z0 + bd], [x1, y1, z1]]
-        self.dress_solid(s, 'stone_wall', box=above, extra=(joists,), rng=rng)
+        if cw:
+            tiers = L['tiers']
+            for t, ins in enumerate(tiers):                 # stepped corbel shoulders, coursed along the span
+                za, zb = z0 + (zc - z0) * t / len(tiers), z0 + (zc - z0) * (t + 1) / len(tiers)
+                cuts = [s0]
+                while cuts[-1] < s1 - 1.0:
+                    cuts.append(cuts[-1] + rng.uniform(0.7, 1.2))
+                cuts[-1] = s1
+                for c0, c1 in zip(cuts, cuts[1:]):
+                    q0, q1 = c0 + 0.002 * (c0 > s0), c1 - 0.002 * (c1 < s1)
+                    for u0, u1 in ((a0 + ins, j0), (j1, a1 - ins)):
+                        stone.add(bm_box(pt(u0, q0, za), pt(u1, q1, zb)), rng, bevel=0.025, segs=2)
+            r = L['infill_recess']
+            self.group('stone_wall', s['cutaway']).add(bm_box(pt(j0, s0 + r, z0 + bd), pt(j1, s1 - r, zc)), rng,
+                                                       bevel=0.01, ao=0.7)
+            self.lintel_brackets(s, span, across, stone, rng)
+        ai = L['above_inset'] if cw else 0.0
+        self.dress_solid(s, 'stone_wall', box=[pt(a0 + ai, s0, zc), pt(a1 - ai, s1, z1)],
+                         extra=([pt(a0, s0, z0), pt(a1, s1, zc)],), rng=rng)
+
+    def lintel_brackets(self, s, span, across, stone, rng):
+        """Stepped stone brackets under both shoulders of a lintel, against every non-cutaway wall closing one of its
+        joist ends: each tier deeper and wider than the one below, the top tier flush with the lintel's min z."""
+        L = LINTEL
+        a0, a1, z0 = s['min'][across], s['max'][across], s['min'][2]
+        for face, inward in ((s['max'][span], -1), (s['min'][span], 1)):
+            walled = any(o is not s and not o['cutaway'] and o['id'] not in self.moving
+                         and abs((o['min'][span] if inward < 0 else o['max'][span]) - face) < EPS
+                         and o['min'][2] < z0 < o['max'][2] and overlap_1d(o['min'][across], o['max'][across], a0, a1) > 0
+                         for o in self.solids)
+            if not walled:
+                continue
+            tiers = L['bracket']
+            for t, (out, inn, dep) in enumerate(tiers):
+                za = z0 - L['bracket_drop'] * (1 - t / len(tiers))
+                zb = z0 - L['bracket_drop'] * (1 - (t + 1) / len(tiers))
+                for e, sg in ((a0, 1), (a1, -1)):           # sg: direction from the lintel end into its span
+                    u0, u1 = sorted((e - sg * out, e + sg * inn))
+                    w0, w1 = sorted((face, face + inward * dep))
+                    p0, p1 = [0.0, 0.0, za], [0.0, 0.0, zb]
+                    p0[across], p0[span], p1[across], p1[span] = u0, w0, u1, w1
+                    stone.add(bm_box(p0, p1), rng, bevel=0.02, segs=2)
 
     def build_gate(self, s):
         """Portcullis: two grilles of octagonal bars whose outer flats lie ON the solid's two contact
