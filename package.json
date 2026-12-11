@@ -24,6 +24,8 @@
   },
   "scripts": {
     "serve": "node server/director.mjs",
+    "serve:tailscale": "node scripts/serve_tailscale.mjs",
+    "serve:tailscale:http": "node scripts/serve_tailscale.mjs --http",
     "fetch-assets": "node scripts/fetch_assets.mjs",
     "fetch-assets:quick": "node scripts/fetch_assets.mjs --skip-actors",
     "smoke": "node harness/lib/audit_actor.mjs --smoke",
