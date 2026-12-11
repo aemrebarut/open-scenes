@@ -105,7 +105,7 @@ LEDGE = dict(coping_h=0.20, coping_lens=(0.85, 1.45), coping_bevel=0.045,
 # Camera-facing back walls: deep skin with recessed four-centred blind-arch bays and one high barred window.
 BAY = dict(depth=0.28, low=2.2, margin=0.15, torch_clear=0.7, edge=0.3, max_span=3.6, min_span=1.25, pier=0.12,
            pilaster=0.14, ring=0.16, apex_below_top=0.55, sill_h=0.12, sill_over=0.06, head_inset=0.03)
-WINDOW = dict(z0=3.15, z1=4.45, hw=0.525, frame=0.10, front=0.14, depth=0.34, bar_y=0.18, bar_r=0.018, clear=0.85)
+WINDOW = dict(z0=3.15, z1=4.45, hw=0.525, frame=0.10, front=0.14, depth=0.34, bar_gap=0.025, bar_r=0.018, clear=0.85)
 VAULT = dict(rib=0.36, h=0.34, spring=0.06, rise=0.26, bay_max=3.8, segs=7)   # ceiling ribs + segmental bays
 LINTEL = dict(corbel_w=0.36, corbel_h=0.88, tiers=(0.10, 0.07, 0.04), above_inset=0.04, infill_recess=0.06,
               bracket=((0.10, 0.16, 0.24), (0.16, 0.23, 0.36), (0.22, 0.30, 0.48)), bracket_drop=0.32)
@@ -916,7 +916,9 @@ class Builder:
         g.add(bm_box(point3(axis, f0 - 0.04, cx - ho - 0.05, zw0 - 0.1), point3(axis, f1, cx + ho + 0.05, zw0)), rng,
               bevel=0.015, segs=2)
         iron = self.group(IRON, False)
-        by, r = plane + W['bar_y'], W['bar_r']
+        # Bars hug the back pane: the pane strips they hide in the 2D plate (PBR fallback) and the plate's own painted
+        # bars only part by gap·tan(tilt), ~1 cm at ±25°, instead of opening brown stripes beside every bar.
+        by, r = plane + W['depth'] - W['bar_gap'], W['bar_r']
         s_arr, z_arr = arch_profile(hw, rise)
         for f in (-0.6, -0.2, 0.2, 0.6):
             bx = cx + f * hw

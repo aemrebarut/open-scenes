@@ -218,14 +218,12 @@ describe('build stats', () => {
     }
   });
 
-  test(`style chain: ${ANCHOR} is the anchor; every other lit pass matches its lit output (or a pinned file)`, () => {
+  test(`style chain: every other room's lit pass matches ${ANCHOR}'s lit output (or a pinned file)`, () => {
     for (const r of rooms) {
       const ref = r.sources?.styleRef;
-      if (r.roomId === ANCHOR) {
-        assert.equal(ref, undefined, `${ANCHOR} is generated from its guide alone`);
-      } else if (!/^file:[0-9a-f]{16}$/.test(ref ?? '')) {
-        assert.equal(ref, manifest.rooms[ANCHOR]?.sources?.lit, `${r.roomId} sources.styleRef = ${ANCHOR} sources.lit`);
-      }
+      if (/^file:[0-9a-f]{16}$/.test(ref ?? '')) continue;   // --style-ref / --anchor-ref: a pinned approved still
+      if (r.roomId === ANCHOR) assert.equal(ref, undefined, `${ANCHOR}: guide alone or a pinned still`);
+      else assert.equal(ref, manifest.rooms[ANCHOR]?.sources?.lit, `${r.roomId} sources.styleRef = ${ANCHOR} sources.lit`);
     }
   });
 });
@@ -286,8 +284,8 @@ describe('NB3 cache', { skip: SKIP_CACHE }, () => {
     }
   });
 
-  test('style-chained lit passes record the sha256 of the exact reference image they were sent', () => {
-    for (const r of rooms.filter((x) => x.roomId !== ANCHOR)) {
+  test('style-referenced lit passes record the sha256 of the exact reference image they were sent', () => {
+    for (const r of rooms.filter((x) => x.sources.styleRef)) {
       const meta = JSON.parse(readFileSync(new URL(`${r.roomId}_lit_${r.sources.lit}.meta.json`, CACHE), 'utf8'));
       assert.match(meta.styleRefSha256 ?? '', HEX64, `${r.roomId} lit styleRefSha256`);
       if (r.sources.styleRef?.startsWith('file:')) {

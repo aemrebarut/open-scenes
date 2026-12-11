@@ -164,7 +164,8 @@ LIT_PROMPT = (
     "or UI, no vignette and no letterbox bars."
 )
 STYLE_CHAIN_CLAUSE = (
-    " Image 2 is the approved finished still of another room of this same dungeon: match its exact 35mm film stock "
+    " Image 2 is an approved finished still from this same dungeon (another room, or an earlier take of this one): "
+    "match its exact 35mm film stock "
     "and grain, its sandstone and lime-plaster material language, its colour grading and its torchlight / moonlight "
     "balance, but take all architecture, layout and framing strictly from Image 1 and never copy Image 2's layout."
 )
@@ -987,7 +988,7 @@ def process_room(ctx, room):
         return path, key, out
 
     guide = to_plate(guide_path, canvas, (W, H))[..., :3]
-    style, style_id = ctx['style_ref']() if rid != ctx['anchor'] else (None, None)
+    style, style_id = ctx['style_ref']() if rid != ctx['anchor'] else ctx['anchor_ref']
     lit_prompt = LIT_PROMPT.format(anchor=room_anchor(ctx['priors'], room)) + (STYLE_CHAIN_CLAUSE if style else '')
     lit_path, k_lit, lit = nb3_pass('lit', lit_prompt, guide_path, guide, iron_darkness, smooth_r=2, style_ref=style)
     if rid == ctx['anchor']:
@@ -1104,6 +1105,12 @@ def publish(files, manifest, path, out):
     return len(pruned)
 
 
+def file_ref(path):
+    """(image bytes, sources.styleRef) for a style reference given as a file."""
+    data = Path(path).read_bytes()
+    return data, f'file:{sha256(data)[:16]}'
+
+
 @contextlib.contextmanager
 def build_lock(path):
     """Exclusive fcntl.flock on path for the whole build (previous manifest → staging → publish → prune), so two
@@ -1140,6 +1147,9 @@ def main(argv):
                     help='publish only the rooms built now to <out>/preview/plates_manifest.json (live manifest untouched)')
     ap.add_argument('--style-ref', default=None, metavar='IMAGE',
                     help="style reference for the non-anchor rooms' lit passes (default: the anchor room's lit output)")
+    ap.add_argument('--anchor-ref', default=None, metavar='IMAGE',
+                    help="approved still the anchor room's own lit pass matches (keeps a signed-off look when a geometry "
+                         'edit forces the anchor to re-roll); the other rooms still chain from its new lit output')
     args = ap.parse_args(argv)
 
     priors_path = Path(args.priors).resolve()
@@ -1176,7 +1186,8 @@ def main(argv):
     ctx = dict(scene=scene, cam=cam, macro_mat=macro_mat, depth_mat=depth_mat, priors=priors, cache=cache,
                plate=(W, H), canvas=(Wc, Hc), guide_key=guide_key, skip_nb3=args.skip_nb3, force_guides=args.force_guides,
                nb3=NB3Cache(cache, force_nb3, args.env_dir, f'{W // g}:{H // g}'), anchor=room_ids[0],
-               manifest_path=manifest_path, jpeg_dir=manifest_path.parent if args.preview else out)
+               manifest_path=manifest_path, jpeg_dir=manifest_path.parent if args.preview else out,
+               anchor_ref=file_ref(args.anchor_ref) if args.anchor_ref else (None, None))
     if args.skip_nb3:
         for r in rooms:
             process_room(ctx, r)
@@ -1189,8 +1200,7 @@ def main(argv):
             """(image bytes, sources.styleRef) the non-anchor lit passes match: --style-ref, else the anchor room's lit
             output from this run, else the one its live manifest entry was built from (still in the NB3 cache)."""
             if args.style_ref:
-                data = Path(args.style_ref).read_bytes()
-                return data, f'file:{sha256(data)[:16]}'
+                return file_ref(args.style_ref)
             if 'anchor_lit' in ctx:
                 return ctx['anchor_lit']
             key = previous.get(ctx['anchor'], {}).get('sources', {}).get('lit')

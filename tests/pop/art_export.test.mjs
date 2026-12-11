@@ -480,15 +480,23 @@ describe('alignment with scene_priors.json', { skip: SKIP }, () => {
         best = Math.max(best, run);
       }
       assert.ok(best >= 0.9, `${s.id}: widest visible recess (>= 0.22 m deep) at z=${z} is only ${best.toFixed(2)} m`);
-      const bars = iron.some(({ vertices: V, nv }) => {
+      const grate = [];
+      for (const { vertices: V, nv } of iron) {
         for (let v = 0; v < nv; v++) {
           const o = v * F;
           if (V[o] > s.min[0] && V[o] < s.max[0] && V[o + 1] >= s.min[1] + 0.12 && V[o + 1] <= s.max[1] - 0.04
-            && V[o + 2] >= priors.spawn.z + 2.8) return true;
+            && V[o + 2] >= priors.spawn.z + 2.8) grate.push([V[o], V[o + 1], V[o + 2]]);
         }
-        return false;
-      });
-      assert.ok(bars, `${s.id}: iron window grate set into the wall above head height`);
+      }
+      assert.ok(grate.length > 0, `${s.id}: iron window grate set into the wall above head height`);
+      // The bars hug the window's back pane: the pane strips they hide in the 2D plate (PBR fallback) and the
+      // plate's painted bars then part by only ~1 cm at ±25° tilt instead of opening stripes beside every bar.
+      const xs = grate.map((p) => p[0]);
+      const xc = 0.5 * (Math.min(...xs) + Math.max(...xs));                // between the two middle bars
+      const zc = Math.min(...grate.map((p) => p[2])) + 0.12;               // above the sill, below the low crossbar
+      const pane = Math.min(...castY(xc, zc).filter((h) => h.t > s.min[1] + 0.12).map((h) => h.t));
+      const gap = pane - Math.max(...grate.map((p) => p[1]));
+      assert.ok(gap >= 0 && gap <= 0.03, `${s.id}: grate stands ${gap.toFixed(3)} m in front of the window back pane (<= 0.03)`);
     }
   });
 

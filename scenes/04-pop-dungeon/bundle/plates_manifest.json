@@ -6,29 +6,30 @@
   "model": "gemini-nano-banana-3",
   "priors": "scene_priors.json",
   "priorsSha256": "3513532bf03fb0aaf84ec40d9d48a43b6205a09a901f39f017ca2fd4f5adadc1",
-  "artManifestSha256": "fd0c0d47a35d60afd308859df9dc97cd237250118a72ca45f96a8f32e85b5485",
-  "staticInputsSha256": "6cb22355a7442ce14355126b9424970c69f36f6ce57e82b1bd40142b39b37c53",
+  "artManifestSha256": "ce5177a7682fbd352dc9d85dd9518997c5cf2a0dde72f8ef93152ab690ffedb6",
+  "staticInputsSha256": "f450da5dd2e2c3c1de3fa95de7e0a541587c22e2c7133399607c797f6b8ea1ba",
   "format": {
     "base": "sRGB JPEG, upright top-row-first (v=0 top), torches-OFF energy-conserving base plate",
     "torch": "sRGB JPEG, upright top-row-first, additive linear-HDR torch layer scaled by torchGain: lin(lit) = lin(base) + flicker * torchGain * lin(torch)",
     "nrm": "standard OpenGL camera-space normal JPEG, upright top-row-first: n_cam = normalize(rgb*2 - 1), +X=camRight, +Y=camUp, +Z=camBack (Macro-Anchored RNM fused)",
     "projection": "column-major 4x4 WebGPU viewProj (NDC z in [0, 1]); plateUV = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5)",
-    "transfer": "iec-srgb"
+    "transfer": "iec-srgb",
+    "guideMode": "semantic-depth-edge-v1"
   },
   "rooms": {
     "room_01_entry": {
       "roomId": "room_01_entry",
       "width": 2048,
       "height": 1152,
-      "base": "plates/room_01_entry_base_f32fd82887a0f8fe.jpg",
-      "torch": "plates/room_01_entry_torch_4014129639f8bef3.jpg",
-      "nrm": "plates/room_01_entry_nrm_2e3041178c8104b0.jpg",
+      "base": "plates/room_01_entry_base_29e8fcc33f9b6fa9.jpg",
+      "torch": "plates/room_01_entry_torch_0faa7769d8eaef4a.jpg",
+      "nrm": "plates/room_01_entry_nrm_a65d2b781c514828.jpg",
       "sha256": {
-        "base": "f32fd82887a0f8fe5e49d187efdff53165abc29e59f062cdb1fcd829235ba484",
-        "torch": "4014129639f8bef34588487d576de8cf29478c166a96e93b0b2f65c457fbf41f",
-        "nrm": "2e3041178c8104b0af2ca7747ae65d780f9f7b5b36aa0410eb0535bf2d8cbd89"
+        "base": "29e8fcc33f9b6fa9ac5d231b00a82221bd7f8396f5b8f0877b7e22042394761f",
+        "torch": "0faa7769d8eaef4a624b6e260ef9550887a80dd4b413d46be59f56964e76dab9",
+        "nrm": "a65d2b781c514828c0d2fda0c7fddd3f38a69a7e308a31cbe17f4a8b024ac257"
       },
-      "torchGain": 0.678548,
+      "torchGain": 0.9135,
       "camera2d": {
         "eye": [
           6.0,
@@ -84,54 +85,55 @@
         ]
       },
       "stats": {
-        "reconstructRmseLinear": 0.003926,
-        "torchMeanLinear": 0.031025,
-        "torchMaxLinear": 0.678548,
+        "reconstructRmseLinear": 0.004293,
+        "torchMeanLinear": 0.016603,
+        "torchMaxLinear": 0.9135,
         "lockShiftPx": {
-          "lit": 0,
+          "lit": 1,
           "base": 0,
-          "nrm": 1
+          "nrm": 0
         },
         "voidLeak": {
-          "lit": 0.000108,
+          "lit": 0.000272,
           "base": 0.0,
           "nrm": 0.0
         },
         "sconceAnchorScore": {
           "lit": {
-            "torch_r0_1": 0.983,
-            "torch_r0_2": 0.968
+            "torch_r0_1": 0.991,
+            "torch_r0_2": 0.993
           },
           "base": {
-            "torch_r0_1": 0.99,
-            "torch_r0_2": 0.984
+            "torch_r0_1": 0.988,
+            "torch_r0_2": 1.0
           },
           "nrm": {
-            "torch_r0_1": 0.975,
+            "torch_r0_1": 0.987,
             "torch_r0_2": 1.0
           }
         }
       },
       "sources": {
-        "guide": "64cdff593efe7c67",
-        "lit": "920c2a26b7a22070",
-        "base": "1e6c198b71807ae9",
-        "nrm": "f9a250d19ae709be"
+        "guide": "4e1674e4f6517235",
+        "lit": "222d50b3798b5576",
+        "base": "0b5de96c3f5982fc",
+        "nrm": "c0bbfece945dff00",
+        "styleRef": "file:a30fc6cf6ba73a04"
       }
     },
     "room_02_gate": {
       "roomId": "room_02_gate",
       "width": 2048,
       "height": 1152,
-      "base": "plates/room_02_gate_base_164141a1ecbc23da.jpg",
-      "torch": "plates/room_02_gate_torch_69f6138461a595ed.jpg",
-      "nrm": "plates/room_02_gate_nrm_4d672659ba75a671.jpg",
+      "base": "plates/room_02_gate_base_01f46b8906fbfc53.jpg",
+      "torch": "plates/room_02_gate_torch_448beb8adb727de2.jpg",
+      "nrm": "plates/room_02_gate_nrm_4fd42d16f7f60819.jpg",
       "sha256": {
-        "base": "164141a1ecbc23da2682d784503b64a3ed967a1752c65f5a3f451a0792c0f842",
-        "torch": "69f6138461a595ed6b77919b3428f7cc1ac318c351000b511c56083aeb343c76",
-        "nrm": "4d672659ba75a67115511cdb3f327d31f4d73fba0d3b3a487d97f61ded4e89a2"
+        "base": "01f46b8906fbfc5384f8ed304a6ddc5e2dbdeccac640b28b1dd229dd475380b7",
+        "torch": "448beb8adb727de2d3fd8730b8d45d0be135d1157580befb26f75598cd71276e",
+        "nrm": "4fd42d16f7f6081988cd3d1b5b821f6c9693c3da87853e1e75fd2544528258c4"
       },
-      "torchGain": 0.912967,
+      "torchGain": 0.948791,
       "camera2d": {
         "eye": [
           18.0,
@@ -187,54 +189,55 @@
         ]
       },
       "stats": {
-        "reconstructRmseLinear": 0.004157,
-        "torchMeanLinear": 0.035286,
-        "torchMaxLinear": 0.912967,
+        "reconstructRmseLinear": 0.004769,
+        "torchMeanLinear": 0.019012,
+        "torchMaxLinear": 0.948791,
         "lockShiftPx": {
-          "lit": 0,
+          "lit": 1,
           "base": 0,
           "nrm": 0
         },
         "voidLeak": {
-          "lit": 0.000429,
-          "base": 0.002368,
+          "lit": 0.005749,
+          "base": 0.000733,
           "nrm": 0.0
         },
         "sconceAnchorScore": {
           "lit": {
-            "torch_r1_1": 0.945,
-            "torch_r1_2": 0.964
+            "torch_r1_1": 0.916,
+            "torch_r1_2": 0.985
           },
           "base": {
-            "torch_r1_1": 0.964,
-            "torch_r1_2": 0.969
+            "torch_r1_1": 0.892,
+            "torch_r1_2": 0.987
           },
           "nrm": {
-            "torch_r1_1": 0.94,
+            "torch_r1_1": 1.0,
             "torch_r1_2": 1.0
           }
         }
       },
       "sources": {
-        "guide": "64cdff593efe7c67",
-        "lit": "f5fbeba8acd0641f",
-        "base": "a73e307a4c77a3aa",
-        "nrm": "4d1d4693ba184211"
+        "guide": "4e1674e4f6517235",
+        "lit": "c571aa11a953fc84",
+        "base": "b6518b8ff0cd0314",
+        "nrm": "d2d8d3cbd89b2248",
+        "styleRef": "222d50b3798b5576"
       }
     },
     "room_03_chasm": {
       "roomId": "room_03_chasm",
       "width": 2048,
       "height": 1152,
-      "base": "plates/room_03_chasm_base_afa400b7dc680e5d.jpg",
-      "torch": "plates/room_03_chasm_torch_f67e581c5c3191d5.jpg",
-      "nrm": "plates/room_03_chasm_nrm_5ee34f184ac3c1c9.jpg",
+      "base": "plates/room_03_chasm_base_607ebfe1bb9bd1da.jpg",
+      "torch": "plates/room_03_chasm_torch_6e8a889929e82d3d.jpg",
+      "nrm": "plates/room_03_chasm_nrm_4ba3fef2cbd91e72.jpg",
       "sha256": {
-        "base": "afa400b7dc680e5de0a483f154835eea3a8a3d89ac95a9dcfdc5dd6f7a88c88a",
-        "torch": "f67e581c5c3191d520c896c7926ea61544b9964d4d12ea9286081b6079fddac1",
-        "nrm": "5ee34f184ac3c1c9c7495bda0c12777ef7cf8c124b73eb11388a3960057098c1"
+        "base": "607ebfe1bb9bd1dac3f46d50e00c14606eaf165ad8c5e6763a253da71e242735",
+        "torch": "6e8a889929e82d3d79cdb047a3598bb12b67136038d8d5ba4278ea965c6470be",
+        "nrm": "4ba3fef2cbd91e720e1f61651fe336fd29391c474eb477f18c5a96f01b852afd"
       },
-      "torchGain": 0.995609,
+      "torchGain": 0.912469,
       "camera2d": {
         "eye": [
           30.0,
@@ -290,39 +293,40 @@
         ]
       },
       "stats": {
-        "reconstructRmseLinear": 0.003365,
-        "torchMeanLinear": 0.023994,
-        "torchMaxLinear": 0.995609,
+        "reconstructRmseLinear": 0.003949,
+        "torchMeanLinear": 0.014259,
+        "torchMaxLinear": 0.912469,
         "lockShiftPx": {
-          "lit": 0,
+          "lit": 1,
           "base": 0,
-          "nrm": 1
+          "nrm": 0
         },
         "voidLeak": {
-          "lit": 2.4e-05,
-          "base": 0.000241,
+          "lit": 0.001423,
+          "base": 0.000463,
           "nrm": 0.0
         },
         "sconceAnchorScore": {
           "lit": {
-            "torch_r2_1": 0.981,
-            "torch_r2_2": 0.959
+            "torch_r2_1": 0.71,
+            "torch_r2_2": 0.966
           },
           "base": {
-            "torch_r2_1": 0.999,
-            "torch_r2_2": 0.989
+            "torch_r2_1": 0.792,
+            "torch_r2_2": 0.948
           },
           "nrm": {
-            "torch_r2_1": 0.901,
-            "torch_r2_2": 0.958
+            "torch_r2_1": 0.918,
+            "torch_r2_2": 1.0
           }
         }
       },
       "sources": {
-        "guide": "64cdff593efe7c67",
-        "lit": "bf3a7523f6df9be3",
-        "base": "af6c2184b23e02e4",
-        "nrm": "91db1760b8f9e440"
+        "guide": "4e1674e4f6517235",
+        "lit": "f69f2d892b726d48",
+        "base": "3b40ac9c515c65c5",
+        "nrm": "a24ec30a6dfe4c40",
+        "styleRef": "222d50b3798b5576"
       }
     }
   }
